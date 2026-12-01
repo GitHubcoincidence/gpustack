@@ -7,7 +7,7 @@ use libloading::Library;
 use crate::RocmSmiError;
 
 const SUCCESS: i32 = 0;
-const INSUFFICIENT_SIZE: i32 = 8;
+const INSUFFICIENT_SIZE: i32 = 11;
 const VRAM: c_int = 0;
 const TEMP_EDGE: u32 = 0;
 const TEMP_CURRENT: c_int = 0;
