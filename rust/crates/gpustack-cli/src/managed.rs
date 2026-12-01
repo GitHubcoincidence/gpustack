@@ -436,9 +436,10 @@ pub async fn run_model_command_with_stream<T: Transport>(
     match arguments.command {
         ModelSubcommand::Deploy(arguments) => {
             let wait = arguments.wait;
-            let worker_selector = arguments.worker.clone();
-            let mut request = build_model_create(arguments)?;
+            let prepared = prepare_model_create(arguments)?;
+            let worker_selector = prepared.worker_selector.clone();
             let worker = resolve_worker(client, token, &worker_selector).await?;
+            let mut request = bind_model_create_to_worker(prepared, &worker)?;
             // Manual GPU IDs are validated within a cluster by the Server, so
             // the request must carry the cluster of the uniquely resolved Worker.
             request.cluster_id = Some(
@@ -877,7 +878,13 @@ pub async fn run_worker_maintenance_command<T: Transport>(
     render_maintenance_change(output_format, &before, &after)
 }
 
-fn build_model_create(arguments: ModelDeployArgs) -> Result<ModelCreate, ManagedError> {
+struct PreparedModelCreate {
+    request: ModelCreate,
+    worker_selector: String,
+    gpu_indexes: Vec<u32>,
+}
+
+fn prepare_model_create(arguments: ModelDeployArgs) -> Result<PreparedModelCreate, ManagedError> {
     if arguments.name.trim().is_empty()
         || arguments.name.trim() != arguments.name
         || arguments.name.chars().any(char::is_control)
@@ -953,37 +960,111 @@ fn build_model_create(arguments: ModelDeployArgs) -> Result<ModelCreate, Managed
         backend_parameters.push("--enforce-eager".to_owned());
     }
 
-    let gpu_ids = gpu_indexes
-        .iter()
-        .map(|index| format!("{}:cuda:{index}", arguments.worker))
-        .collect();
-    let mut worker_selector = BTreeMap::new();
-    worker_selector.insert("worker-name".to_owned(), arguments.worker);
+    let worker_selector = arguments.worker;
     let categories = arguments
         .category
         .into_iter()
         .map(|category| category.as_str().to_owned())
         .collect();
-    Ok(ModelCreate {
-        cluster_id: None,
-        name: arguments.name,
-        source: ModelSource("local_path".to_owned()),
-        categories,
-        local_path: arguments.local_path.display().to_string(),
-        replicas: 1,
-        backend: "vLLM".to_owned(),
-        image_name: arguments.image,
-        worker_selector,
-        gpu_selector: GpuSelector {
-            gpu_ids,
-            gpus_per_replica: tensor_parallel_size,
+    Ok(PreparedModelCreate {
+        request: ModelCreate {
+            cluster_id: None,
+            name: arguments.name,
+            source: ModelSource("local_path".to_owned()),
+            categories,
+            local_path: arguments.local_path.display().to_string(),
+            replicas: 1,
+            backend: "vLLM".to_owned(),
+            image_name: arguments.image,
+            worker_selector: BTreeMap::new(),
+            gpu_selector: GpuSelector {
+                // GPU IDs require the Server-reported accelerator type, which
+                // is resolved only after local CLI validation succeeds.
+                gpu_ids: Vec::new(),
+                gpus_per_replica: tensor_parallel_size,
+            },
+            backend_parameters,
+            distributed_inference_across_workers: false,
+            // Server exposes the route only after a healthy instance reaches
+            // RUNNING, so enabling it here does not bypass Worker readiness.
+            enable_model_route: true,
         },
-        backend_parameters,
-        distributed_inference_across_workers: false,
-        // Server exposes the route only after a healthy instance reaches
-        // RUNNING, so enabling it here does not bypass Worker readiness.
-        enable_model_route: true,
+        worker_selector,
+        gpu_indexes,
     })
+}
+
+fn bind_model_create_to_worker(
+    mut prepared: PreparedModelCreate,
+    worker: &WorkerPublic,
+) -> Result<ModelCreate, ManagedError> {
+    let backend = selected_accelerator_backend(worker, &prepared.gpu_indexes)?;
+    prepared
+        .request
+        .worker_selector
+        .insert("worker-name".to_owned(), worker.name.clone());
+    prepared.request.gpu_selector.gpu_ids = prepared
+        .gpu_indexes
+        .iter()
+        .map(|index| format!("{}:{backend}:{index}", worker.name))
+        .collect();
+    Ok(prepared.request)
+}
+
+fn selected_accelerator_backend(
+    worker: &WorkerPublic,
+    gpu_indexes: &[u32],
+) -> Result<String, ManagedError> {
+    let devices = worker
+        .status
+        .as_ref()
+        .and_then(|status| status.get("gpu_devices"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            ManagedError::InvalidArgument(format!(
+                "Worker '{}' has no GPU device inventory",
+                worker.name
+            ))
+        })?;
+    let mut selected_backends = BTreeSet::new();
+    for index in gpu_indexes {
+        let matches: Vec<&Value> = devices
+            .iter()
+            .filter(|device| device.get("index").and_then(Value::as_u64) == Some(u64::from(*index)))
+            .collect();
+        if matches.len() != 1 {
+            return Err(ManagedError::InvalidArgument(format!(
+                "Worker '{}' must report exactly one GPU with index {index}",
+                worker.name
+            )));
+        }
+        let backend = matches[0]
+            .get("type")
+            .and_then(Value::as_str)
+            .filter(|backend| {
+                !backend.is_empty()
+                    && backend.trim() == *backend
+                    && !backend.contains(':')
+                    && !backend.chars().any(char::is_control)
+            })
+            .ok_or_else(|| {
+                ManagedError::InvalidArgument(format!(
+                    "Worker '{}' GPU {index} has no valid accelerator type",
+                    worker.name
+                ))
+            })?;
+        selected_backends.insert(backend.to_owned());
+    }
+    if selected_backends.len() != 1 {
+        return Err(ManagedError::InvalidArgument(format!(
+            "Worker '{}' selected GPUs use more than one accelerator type",
+            worker.name
+        )));
+    }
+    Ok(selected_backends
+        .into_iter()
+        .next()
+        .expect("one selected accelerator type"))
 }
 
 async fn resolve_model<T: Transport>(
@@ -1908,10 +1989,39 @@ mod tests {
     }
 
     fn worker_page_with_cluster(name: &str, cluster_id: Option<i64>) -> Vec<u8> {
+        worker_page_with_cluster_and_gpus(name, cluster_id, &[(0, "cuda"), (1, "cuda")])
+    }
+
+    fn worker_page_with_cluster_and_gpus(
+        name: &str,
+        cluster_id: Option<i64>,
+        gpus: &[(u32, &str)],
+    ) -> Vec<u8> {
         let mut value: Value = serde_json::from_str(WORKERS_ME).expect("Worker page JSON");
         value["items"][0]["name"] = json!(name);
         value["items"][0]["cluster_id"] = json!(cluster_id);
+        value["items"][0]["status"]["gpu_devices"] = Value::Array(
+            gpus.iter()
+                .map(|(index, backend)| {
+                    json!({
+                        "index": index,
+                        "type": backend,
+                    })
+                })
+                .collect(),
+        );
         serde_json::to_vec(&value).expect("Worker page JSON")
+    }
+
+    fn worker_with_cluster_and_gpus(
+        name: &str,
+        cluster_id: Option<i64>,
+        gpus: &[(u32, &str)],
+    ) -> WorkerPublic {
+        let page: Value =
+            serde_json::from_slice(&worker_page_with_cluster_and_gpus(name, cluster_id, gpus))
+                .expect("Worker page JSON");
+        serde_json::from_value(page["items"][0].clone()).expect("Worker response")
     }
 
     #[test]
@@ -2486,6 +2596,171 @@ mod tests {
         assert!(!format!("{requests:?}").contains("operator-secret"));
     }
 
+    #[tokio::test]
+    async fn deploy_uses_the_worker_reported_dtk_accelerator_type() {
+        let transport = MockTransport::default();
+        transport.push_json(
+            200,
+            worker_page_with_cluster_and_gpus("hygon-worker", Some(11), &[(0, "dtk")]),
+        );
+        transport.push_json(200, item_from_page(MODEL_PAGE));
+        let client = ServerClient::new(
+            Url::parse("http://127.0.0.1/base").expect("URL"),
+            transport.clone(),
+        )
+        .expect("client");
+        let token = SecretToken::new("operator-secret").expect("token");
+        let cli = Cli::try_parse_from([
+            "gpustack-rs",
+            "model",
+            "deploy",
+            "dtk-demo",
+            "--worker",
+            "hygon-worker",
+            "--local-path",
+            "/models/dtk-demo",
+            "--image",
+            "runner@sha256:bbbb",
+            "--gpu",
+            "0",
+        ])
+        .expect("parse deploy");
+        let Command::Model(arguments) = cli.command else {
+            panic!("model command");
+        };
+
+        run_model_command(
+            OutputFormat::Json,
+            Duration::from_secs(1),
+            &client,
+            &token,
+            arguments,
+            None,
+        )
+        .await
+        .expect("deploy");
+
+        let requests = transport.requests();
+        assert_eq!(requests.len(), 2);
+        let body: Value =
+            serde_json::from_slice(requests[1].body.as_deref().expect("request body"))
+                .expect("request JSON");
+        assert_eq!(body["cluster_id"], 11);
+        assert_eq!(body["worker_selector"]["worker-name"], "hygon-worker");
+        assert_eq!(
+            body["gpu_selector"]["gpu_ids"],
+            json!(["hygon-worker:dtk:0"])
+        );
+    }
+
+    #[tokio::test]
+    async fn deploy_rejects_mixed_accelerator_types_before_model_creation() {
+        let transport = MockTransport::default();
+        transport.push_json(
+            200,
+            worker_page_with_cluster_and_gpus("mixed-worker", Some(12), &[(0, "cuda"), (1, "dtk")]),
+        );
+        let client = ServerClient::new(
+            Url::parse("http://127.0.0.1/base").expect("URL"),
+            transport.clone(),
+        )
+        .expect("client");
+        let token = SecretToken::new("operator-secret").expect("token");
+        let cli = Cli::try_parse_from([
+            "gpustack-rs",
+            "model",
+            "deploy",
+            "mixed-demo",
+            "--worker",
+            "mixed-worker",
+            "--local-path",
+            "/models/mixed-demo",
+            "--image",
+            "runner@sha256:cccc",
+            "--gpu",
+            "0",
+            "--gpu",
+            "1",
+        ])
+        .expect("parse deploy");
+        let Command::Model(arguments) = cli.command else {
+            panic!("model command");
+        };
+
+        let error = run_model_command(
+            OutputFormat::Json,
+            Duration::from_secs(1),
+            &client,
+            &token,
+            arguments,
+            None,
+        )
+        .await
+        .expect_err("mixed accelerator types");
+
+        assert!(matches!(
+            error,
+            ManagedError::InvalidArgument(ref message)
+                if message.contains("more than one accelerator type")
+        ));
+        let requests = transport.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, Method::Get);
+    }
+
+    #[tokio::test]
+    async fn deploy_rejects_an_unreported_gpu_index_before_model_creation() {
+        let transport = MockTransport::default();
+        transport.push_json(
+            200,
+            worker_page_with_cluster_and_gpus("hygon-worker", Some(11), &[(0, "dtk")]),
+        );
+        let client = ServerClient::new(
+            Url::parse("http://127.0.0.1/base").expect("URL"),
+            transport.clone(),
+        )
+        .expect("client");
+        let token = SecretToken::new("operator-secret").expect("token");
+        let cli = Cli::try_parse_from([
+            "gpustack-rs",
+            "model",
+            "deploy",
+            "missing-demo",
+            "--worker",
+            "hygon-worker",
+            "--local-path",
+            "/models/missing-demo",
+            "--image",
+            "runner@sha256:dddd",
+            "--gpu",
+            "1",
+        ])
+        .expect("parse deploy");
+        let Command::Model(arguments) = cli.command else {
+            panic!("model command");
+        };
+
+        let error = run_model_command(
+            OutputFormat::Json,
+            Duration::from_secs(1),
+            &client,
+            &token,
+            arguments,
+            None,
+        )
+        .await
+        .expect_err("unreported GPU index");
+
+        assert!(matches!(
+            error,
+            ManagedError::InvalidArgument(ref message)
+                if message.contains("exactly one GPU with index 1")
+        ));
+        let requests = transport.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, Method::Get);
+    }
+
     #[test]
     fn deploy_without_a_category_preserves_the_existing_llm_request_shape() {
         let cli = Cli::try_parse_from([
@@ -2510,7 +2785,9 @@ mod tests {
             panic!("model deploy command");
         };
 
-        let request = build_model_create(arguments).expect("model create request");
+        let prepared = prepare_model_create(arguments).expect("prepared model create request");
+        let worker = worker_with_cluster_and_gpus("rust-worker", Some(7), &[(0, "cuda")]);
+        let request = bind_model_create_to_worker(prepared, &worker).expect("model create request");
         let value = serde_json::to_value(request).expect("serialize request");
 
         assert!(value.get("categories").is_none());
