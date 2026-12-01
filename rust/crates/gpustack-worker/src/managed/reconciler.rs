@@ -23,6 +23,7 @@ use tokio::sync::watch;
 
 use crate::accelerator::{
     AcceleratorBackend, AcceleratorInventory, AcceleratorRegistry, BusyState,
+    ContainerInjectorRegistry,
 };
 use crate::config::WorkerConfig;
 use crate::control::DesiredState;
@@ -58,6 +59,7 @@ pub async fn run_production_managed_runtime<F>(
     shutdown: watch::Receiver<bool>,
     accelerators: Arc<AcceleratorRegistry>,
     registry: Arc<ManagedRuntimeRegistry>,
+    container_injectors: Arc<ContainerInjectorRegistry>,
     observe: F,
 ) -> Result<(), ManagedRuntimeError>
 where
@@ -88,7 +90,8 @@ where
         store,
         SystemManagedClock,
         Arc::clone(&registry),
-    );
+    )
+    .with_container_injectors(container_injectors);
     registry.set_available(true);
     let _availability = RuntimeAvailabilityGuard(registry);
     coordinator.run(desired, shutdown, observe).await;
@@ -219,8 +222,11 @@ impl ManagedGpuProbe for RegistryManagedGpuProbe {
                 }
             };
             gpus.push(ManagedGpu {
+                backend: device.backend,
                 host_index: device.host_index,
                 uuid: device.stable_id,
+                runtime_version: device.runtime_version,
+                arch_family: device.arch_family,
                 running_compute_processes,
             });
         }
@@ -326,6 +332,7 @@ pub struct ManagedRuntimeCoordinator<A, G, S, C> {
     store: Arc<S>,
     clock: Arc<C>,
     registry: Arc<ManagedRuntimeRegistry>,
+    container_injectors: Arc<ContainerInjectorRegistry>,
     log_tasks: Mutex<BTreeMap<i64, tokio::task::JoinHandle<()>>>,
     restart_backoffs: Mutex<BTreeMap<i64, RestartBackoff>>,
 }
@@ -367,9 +374,19 @@ where
             store: Arc::new(store),
             clock: Arc::new(clock),
             registry,
+            container_injectors: Arc::new(ContainerInjectorRegistry::nvidia()),
             log_tasks: Mutex::new(BTreeMap::new()),
             restart_backoffs: Mutex::new(BTreeMap::new()),
         }
+    }
+
+    #[must_use]
+    pub fn with_container_injectors(
+        mut self,
+        container_injectors: Arc<ContainerInjectorRegistry>,
+    ) -> Self {
+        self.container_injectors = container_injectors;
+        self
     }
 
     pub async fn reconcile_snapshot(&self, desired: &DesiredState) -> Vec<ManagedRuntimeResult> {
@@ -872,10 +889,15 @@ where
         }
 
         self.store.prepare_cache(refreshed.instance.id)?;
-        let created = self
-            .runtime
-            .create_container(&refreshed.spec.container_spec())
-            .await?;
+        let injection = self
+            .container_injectors
+            .plan(&refreshed.spec.accelerator_selections())
+            .map_err(|error| ManagedRuntimeError::Unsafe(error.to_string()))?;
+        let container_spec = refreshed
+            .spec
+            .container_spec(&injection)
+            .map_err(|error| ManagedRuntimeError::Unsafe(error.to_string()))?;
+        let created = self.runtime.create_container(&container_spec).await?;
         let mut manifest = ManagedRuntimeManifest {
             schema_version: MANAGED_MANIFEST_SCHEMA_VERSION,
             instance_id: refreshed.instance.id,
@@ -1902,15 +1924,21 @@ mod tests {
         fn snapshot(&self) -> Result<Vec<ManagedGpu>, ManagedRuntimeError> {
             Ok(vec![
                 ManagedGpu {
+                    backend: AcceleratorBackend::cuda(),
                     host_index: 0,
                     uuid: "GPU-test".to_string(),
+                    runtime_version: Some("13.0".to_owned()),
+                    arch_family: Some("Ampere".to_owned()),
                     running_compute_processes: self
                         .running_compute_processes
                         .load(Ordering::SeqCst),
                 },
                 ManagedGpu {
+                    backend: AcceleratorBackend::cuda(),
                     host_index: 1,
                     uuid: "GPU-test-second".to_string(),
+                    runtime_version: Some("13.0".to_owned()),
+                    arch_family: Some("Ampere".to_owned()),
                     running_compute_processes: self
                         .second_running_compute_processes
                         .load(Ordering::SeqCst),
@@ -2224,7 +2252,7 @@ mod tests {
         let runtime = fixture.runtime.state.lock().expect("runtime lock");
         let spec = runtime.created_specs.first().expect("created spec");
         assert_eq!(
-            spec.gpu_request.as_ref().expect("GPU request").device_ids,
+            spec.device_requests[0].device_ids,
             ["GPU-test", "GPU-test-second"]
         );
         assert!(

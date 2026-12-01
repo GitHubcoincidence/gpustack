@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -13,6 +14,10 @@ use super::{
     log_options,
 };
 use crate::WorkerConfig;
+use crate::accelerator::{AcceleratorRegistry, ContainerInjectorRegistry};
+use crate::runner::{
+    ExplicitRunnerResolver, RunnerCandidate, RunnerPlatform, RunnerResolveRequest, RunnerResolver,
+};
 use crate::runtime_core::{
     VllmHealthState, inspect_optional, observe_vllm_health, redact_diagnostic,
     resolve_immutable_image, workload_endpoint,
@@ -30,6 +35,8 @@ pub struct LabService<'a> {
     store: &'a dyn LabStore,
     paths: &'a dyn ModelPathResolver,
     gpus: &'a dyn LabGpuProbe,
+    container_injectors: &'a ContainerInjectorRegistry,
+    runners: &'a dyn RunnerResolver,
     ports: &'a dyn PortProbe,
     http: &'a dyn LabHttpClient,
     clock: &'a dyn LabClock,
@@ -45,6 +52,8 @@ impl<'a> LabService<'a> {
         store: &'a dyn LabStore,
         paths: &'a dyn ModelPathResolver,
         gpus: &'a dyn LabGpuProbe,
+        container_injectors: &'a ContainerInjectorRegistry,
+        runners: &'a dyn RunnerResolver,
         ports: &'a dyn PortProbe,
         http: &'a dyn LabHttpClient,
         clock: &'a dyn LabClock,
@@ -56,6 +65,8 @@ impl<'a> LabService<'a> {
             store,
             paths,
             gpus,
+            container_injectors,
+            runners,
             ports,
             http,
             clock,
@@ -80,8 +91,22 @@ impl<'a> LabService<'a> {
             .map(|deployment| deployment.lab_id.clone())
             .map_or_else(|| self.ids.next_id(), Ok)?;
         let model_path = self.paths.resolve(&request.model_path)?;
-        let image = self.resolve_image(&request.image).await?;
         let gpu = self.gpus.resolve(&request.gpu)?;
+        let platform =
+            RunnerPlatform::host_linux().map_err(|error| LabError::Invalid(error.to_string()))?;
+        let runner = self
+            .runners
+            .resolve(&RunnerResolveRequest {
+                explicit_image: Some(&request.image),
+                accelerator_backend: &gpu.backend,
+                backend_variant: None,
+                runtime_version: gpu.runtime_version.as_deref(),
+                service: "vllm",
+                service_version: None,
+                platform,
+            })
+            .map_err(|error| LabError::Invalid(error.to_string()))?;
+        let image = self.resolve_image(&runner).await?;
         let port = match (request.port, existing.as_ref()) {
             (Some(port), _) => port,
             (None, Some(deployment)) => deployment.spec.service_port,
@@ -479,10 +504,12 @@ impl<'a> LabService<'a> {
             deployment.last_error = None;
             deployment.updated_at_unix = self.clock.now_unix();
             session.save_deployment(deployment)?;
-            let created = self
-                .runtime
-                .create_container(&deployment.spec.container_spec())
-                .await?;
+            let injection = self
+                .container_injectors
+                .plan(&deployment.spec.accelerator_selections())
+                .map_err(|error| LabError::Gpu(error.to_string()))?;
+            let container_spec = deployment.spec.container_spec(&injection)?;
+            let created = self.runtime.create_container(&container_spec).await?;
             deployment.container_id = Some(created.id.clone());
             deployment.state = LabState::Starting;
             deployment.updated_at_unix = self.clock.now_unix();
@@ -603,8 +630,8 @@ impl<'a> LabService<'a> {
             .map_err(Into::into)
     }
 
-    async fn resolve_image(&self, requested: &str) -> Result<String, LabError> {
-        resolve_immutable_image(self.runtime, requested)
+    async fn resolve_image(&self, runner: &RunnerCandidate) -> Result<String, LabError> {
+        resolve_immutable_image(self.runtime, &runner.image, &runner.platform)
             .await
             .map_err(Into::into)
     }
@@ -640,6 +667,8 @@ pub struct LabEnvironment {
     store: FsLabStore,
     paths: FsModelPathResolver,
     gpus: RegistryLabGpuProbe,
+    container_injectors: ContainerInjectorRegistry,
+    runners: ExplicitRunnerResolver,
     ports: TcpPortProbe,
     http: ReqwestLabHttpClient,
     clock: SystemLabClock,
@@ -649,11 +678,16 @@ pub struct LabEnvironment {
 
 impl LabEnvironment {
     pub fn new(config: &WorkerConfig, request_timeout: Duration) -> Result<Self, LabError> {
+        let accelerators = Arc::new(
+            AcceleratorRegistry::nvidia().map_err(|error| LabError::Gpu(error.to_string()))?,
+        );
         Ok(Self {
             runtime: DockerRuntime::connect(&config.docker_socket, request_timeout)?,
             store: FsLabStore::new(config.data_dir.join("lab")),
             paths: FsModelPathResolver,
-            gpus: RegistryLabGpuProbe::nvidia()?,
+            gpus: RegistryLabGpuProbe::new(accelerators),
+            container_injectors: ContainerInjectorRegistry::nvidia(),
+            runners: ExplicitRunnerResolver,
             ports: TcpPortProbe,
             http: ReqwestLabHttpClient::new(request_timeout)?,
             clock: SystemLabClock,
@@ -669,6 +703,8 @@ impl LabEnvironment {
             &self.store,
             &self.paths,
             &self.gpus,
+            &self.container_injectors,
+            &self.runners,
             &self.ports,
             &self.http,
             &self.clock,
@@ -1222,8 +1258,11 @@ mod tests {
     impl LabGpuProbe for FakeGpu {
         fn resolve(&self, _selector: &str) -> Result<LabGpu, LabError> {
             Ok(LabGpu {
+                backend: crate::accelerator::AcceleratorBackend::cuda(),
                 host_index: 0,
                 uuid: "GPU-example".to_string(),
+                runtime_version: Some("13.0".to_owned()),
+                arch_family: Some("Ampere".to_owned()),
                 running_compute_processes: self.processes,
             })
         }
@@ -1296,6 +1335,8 @@ mod tests {
         http: FakeHttp,
         clock: FakeClock,
         ids: FakeIds,
+        container_injectors: ContainerInjectorRegistry,
+        runners: ExplicitRunnerResolver,
         container_user: String,
     }
 
@@ -1316,6 +1357,8 @@ mod tests {
                     "lab-a".to_string(),
                     "lab-b".to_string(),
                 ]))),
+                container_injectors: ContainerInjectorRegistry::nvidia(),
+                runners: ExplicitRunnerResolver,
                 container_user: "1004:1004".to_string(),
             }
         }
@@ -1326,6 +1369,8 @@ mod tests {
                 &self.store,
                 &self.path,
                 &self.gpu,
+                &self.container_injectors,
+                &self.runners,
                 &self.ports,
                 &self.http,
                 &self.clock,

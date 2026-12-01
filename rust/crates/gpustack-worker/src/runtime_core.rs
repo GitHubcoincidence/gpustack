@@ -10,6 +10,7 @@ use gpustack_runtime::docker::{
 };
 use thiserror::Error;
 
+use crate::runner::RunnerPlatform;
 use crate::workload::WorkloadSpecV2;
 
 pub type VllmHealthFuture<'a> =
@@ -61,6 +62,7 @@ pub async fn inspect_optional(
 pub async fn resolve_immutable_image(
     runtime: &dyn ContainerRuntime,
     requested: &str,
+    platform: &RunnerPlatform,
 ) -> Result<String, RuntimeCoreError> {
     let requested_digest = image_digest(requested).ok_or_else(|| {
         RuntimeCoreError::Unsafe("runner image must use an immutable SHA-256 digest".to_string())
@@ -71,12 +73,13 @@ pub async fn resolve_immutable_image(
             "local image identity does not match the requested immutable digest".to_string(),
         ));
     }
-    if identity.os.as_deref() != Some("linux")
-        || !matches!(identity.architecture.as_deref(), Some("amd64" | "x86_64"))
+    if identity.os.as_deref() != Some(platform.os.as_str())
+        || identity.architecture.as_deref() != Some(platform.architecture.as_str())
     {
-        return Err(RuntimeCoreError::Unsafe(
-            "runner image must target Linux amd64".to_string(),
-        ));
+        return Err(RuntimeCoreError::Unsafe(format!(
+            "runner image must target {}/{}",
+            platform.os, platform.architecture
+        )));
     }
     Ok(requested.to_string())
 }

@@ -7,8 +7,9 @@ use std::time::Duration;
 use bollard::container::LogOutput;
 use bollard::errors::Error as BollardError;
 use bollard::models::{
-    ContainerCreateBody, ContainerInspectResponse, ContainerSummary, DeviceRequest, HostConfig,
-    ImageInspect, Mount, MountType, RestartPolicy, RestartPolicyNameEnum, SystemVersion,
+    ContainerCreateBody, ContainerInspectResponse, ContainerSummary, DeviceMapping, DeviceRequest,
+    HostConfig, ImageInspect, Mount, MountType, RestartPolicy, RestartPolicyNameEnum,
+    SystemVersion,
 };
 use bollard::query_parameters::{
     CreateContainerOptionsBuilder, ListContainersOptionsBuilder, LogsOptionsBuilder,
@@ -129,10 +130,17 @@ pub struct BindMountSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GpuDeviceRequest {
+pub struct ContainerDeviceRequest {
     pub driver: String,
     pub device_ids: Vec<String>,
     pub capabilities: Vec<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContainerDeviceMapping {
+    pub path_on_host: PathBuf,
+    pub path_in_container: PathBuf,
+    pub cgroup_permissions: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,7 +162,9 @@ pub struct ContainerSpec {
     pub shm_size_bytes: u64,
     pub privileged: bool,
     pub security_options: Vec<String>,
-    pub gpu_request: Option<GpuDeviceRequest>,
+    pub device_requests: Vec<ContainerDeviceRequest>,
+    pub device_mappings: Vec<ContainerDeviceMapping>,
+    pub runtime: Option<String>,
     pub restart_policy: ContainerRestartPolicy,
     pub auto_remove: bool,
     pub stop_timeout_secs: u64,
@@ -467,13 +477,26 @@ fn build_create_body(spec: &ContainerSpec) -> Result<ContainerCreateBody, Runtim
             ..Default::default()
         })
         .collect();
-    let device_requests = spec.gpu_request.as_ref().map(|request| {
-        vec![DeviceRequest {
-            driver: Some(request.driver.clone()),
-            device_ids: Some(request.device_ids.clone()),
-            capabilities: Some(request.capabilities.clone()),
-            ..Default::default()
-        }]
+    let device_requests = (!spec.device_requests.is_empty()).then(|| {
+        spec.device_requests
+            .iter()
+            .map(|request| DeviceRequest {
+                driver: Some(request.driver.clone()),
+                device_ids: Some(request.device_ids.clone()),
+                capabilities: Some(request.capabilities.clone()),
+                ..Default::default()
+            })
+            .collect()
+    });
+    let devices = (!spec.device_mappings.is_empty()).then(|| {
+        spec.device_mappings
+            .iter()
+            .map(|mapping| DeviceMapping {
+                path_on_host: Some(mapping.path_on_host.display().to_string()),
+                path_in_container: Some(mapping.path_in_container.display().to_string()),
+                cgroup_permissions: Some(mapping.cgroup_permissions.clone()),
+            })
+            .collect()
     });
     let restart_policy = match spec.restart_policy {
         ContainerRestartPolicy::No => RestartPolicyNameEnum::NO,
@@ -505,6 +528,8 @@ fn build_create_body(spec: &ContainerSpec) -> Result<ContainerCreateBody, Runtim
             auto_remove: Some(spec.auto_remove),
             mounts: Some(mounts),
             device_requests,
+            devices,
+            runtime: spec.runtime.clone(),
             privileged: Some(spec.privileged),
             security_opt: Some(spec.security_options.clone()),
             shm_size: Some(shm_size),
@@ -546,13 +571,48 @@ fn validate_container_spec(spec: &ContainerSpec) -> Result<(), RuntimeError> {
             ));
         }
     }
-    if let Some(request) = &spec.gpu_request
-        && (request.driver.is_empty()
+    for request in &spec.device_requests {
+        if request.driver.trim().is_empty()
+            || request.driver.contains('\0')
             || request.device_ids.is_empty()
-            || request.capabilities.is_empty())
+            || request
+                .device_ids
+                .iter()
+                .any(|device_id| device_id.trim().is_empty() || device_id.contains('\0'))
+            || request.capabilities.is_empty()
+            || request
+                .capabilities
+                .iter()
+                .any(|group| group.is_empty() || group.iter().any(String::is_empty))
+        {
+            return Err(RuntimeError::InvalidSpec(
+                "device request must include a valid driver, device IDs, and capabilities"
+                    .to_string(),
+            ));
+        }
+    }
+    for mapping in &spec.device_mappings {
+        if !mapping.path_on_host.is_absolute()
+            || !mapping.path_in_container.is_absolute()
+            || mapping.cgroup_permissions.is_empty()
+            || mapping
+                .cgroup_permissions
+                .bytes()
+                .any(|byte| !matches!(byte, b'r' | b'w' | b'm'))
+        {
+            return Err(RuntimeError::InvalidSpec(
+                "device mapping paths must be absolute and permissions must use r, w, or m"
+                    .to_string(),
+            ));
+        }
+    }
+    if spec
+        .runtime
+        .as_deref()
+        .is_some_and(|runtime| runtime.trim().is_empty() || runtime.contains('\0'))
     {
         return Err(RuntimeError::InvalidSpec(
-            "GPU request must include driver, device IDs, and capabilities".to_string(),
+            "container runtime must be non-empty and contain no NUL".to_string(),
         ));
     }
     Ok(())
@@ -607,11 +667,13 @@ mod tests {
             shm_size_bytes: 10 * 1024 * 1024 * 1024,
             privileged: false,
             security_options: vec!["no-new-privileges:true".to_string()],
-            gpu_request: Some(GpuDeviceRequest {
+            device_requests: vec![ContainerDeviceRequest {
                 driver: "nvidia".to_string(),
                 device_ids: vec!["GPU-example".to_string()],
                 capabilities: vec![vec!["gpu".to_string()]],
-            }),
+            }],
+            device_mappings: Vec::new(),
+            runtime: None,
             restart_policy: ContainerRestartPolicy::No,
             auto_remove: false,
             stop_timeout_secs: 30,

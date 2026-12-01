@@ -167,8 +167,11 @@ pub struct LabCleanupPlan {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabGpu {
+    pub backend: crate::accelerator::AcceleratorBackend,
     pub host_index: u32,
     pub uuid: String,
+    pub runtime_version: Option<String>,
+    pub arch_family: Option<String>,
     pub running_compute_processes: usize,
 }
 

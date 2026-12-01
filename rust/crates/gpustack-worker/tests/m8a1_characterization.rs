@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use gpustack_runtime::docker::ContainerRestartPolicy;
+use gpustack_worker::accelerator::ContainerInjectorRegistry;
 use gpustack_worker::workload::{
     LABEL_COMPONENT, LABEL_IMPLEMENTATION, LABEL_MODE, LABEL_MODEL_INSTANCE_ID, LABEL_OWNER_ID,
     LABEL_SCHEMA_VERSION, LABEL_SPEC_HASH, LABEL_WORKER_UUID, OwnershipError, VllmDtype,
@@ -51,6 +52,13 @@ fn gpu(uuid: &str, host_index: u32) -> WorkloadGpu {
     }
 }
 
+fn container_spec(spec: &WorkloadSpecV2) -> gpustack_runtime::docker::ContainerSpec {
+    let injection = ContainerInjectorRegistry::nvidia()
+        .plan(&spec.accelerator_selections())
+        .expect("NVIDIA injection");
+    spec.container_spec(&injection).expect("container spec")
+}
+
 #[test]
 fn m7_single_gpu_managed_contract_is_stable() {
     let mut request = managed_request(vec![gpu(GPU_0, 0)]);
@@ -59,7 +67,7 @@ fn m7_single_gpu_managed_contract_is_stable() {
     request.cache_path =
         PathBuf::from("/home/wujiaxing2/.local/state/gpustack-rust-worker/1/managed/cache/41");
     let spec = WorkloadSpecV2::build(request).expect("frozen single-GPU workload");
-    let container = spec.container_spec();
+    let container = container_spec(&spec);
 
     assert_eq!(
         spec.spec_hash,
@@ -74,13 +82,7 @@ fn m7_single_gpu_managed_contract_is_stable() {
     assert!(!container.privileged);
     assert!(!container.auto_remove);
     assert_eq!(container.security_options, ["no-new-privileges:true"]);
-    assert_eq!(
-        container
-            .gpu_request
-            .expect("single GPU request")
-            .device_ids,
-        [GPU_0]
-    );
+    assert_eq!(container.device_requests[0].device_ids, [GPU_0]);
     assert!(
         spec.vllm_command()
             .windows(2)
@@ -93,7 +95,7 @@ fn m7_single_gpu_managed_contract_is_stable() {
 fn m7_dual_gpu_managed_contract_is_stable() {
     let spec = WorkloadSpecV2::build(managed_request(vec![gpu(GPU_0, 0), gpu(GPU_1, 1)]))
         .expect("frozen dual-GPU workload");
-    let container = spec.container_spec();
+    let container = container_spec(&spec);
 
     assert_eq!(
         spec.spec_hash,
@@ -101,10 +103,7 @@ fn m7_dual_gpu_managed_contract_is_stable() {
     );
     assert_eq!(spec.tensor_parallel_size, 2);
     assert_eq!(spec.gpus, vec![gpu(GPU_0, 0), gpu(GPU_1, 1)]);
-    assert_eq!(
-        container.gpu_request.expect("dual GPU request").device_ids,
-        [GPU_0, GPU_1]
-    );
+    assert_eq!(container.device_requests[0].device_ids, [GPU_0, GPU_1]);
     assert!(
         spec.vllm_command()
             .windows(2)

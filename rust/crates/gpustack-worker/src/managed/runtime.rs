@@ -4,11 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpustack_client::types::{ModelInstancePublic, ModelInstanceUpdate, ModelPublic};
 use gpustack_runtime::docker::ContainerRuntime;
 use thiserror::Error;
 
+use crate::accelerator::AcceleratorBackend;
+use crate::runner::{ExplicitRunnerResolver, RunnerPlatform, RunnerResolveRequest, RunnerResolver};
 use crate::runtime_core::{
     OwnedContainer, RuntimeCoreError, discover_owned_container, resolve_immutable_image,
 };
@@ -21,8 +24,11 @@ use super::{LocalModelResolver, MANAGED_PORT_END, MANAGED_PORT_START, ResolveErr
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagedGpu {
+    pub backend: AcceleratorBackend,
     pub host_index: u32,
     pub uuid: String,
+    pub runtime_version: Option<String>,
+    pub arch_family: Option<String>,
     pub running_compute_processes: usize,
 }
 
@@ -34,6 +40,7 @@ pub struct ManagedWorkloadPlanner {
     cache_root: PathBuf,
     container_user: String,
     gpus: Vec<ManagedGpu>,
+    runners: Arc<dyn RunnerResolver>,
 }
 
 impl ManagedWorkloadPlanner {
@@ -56,7 +63,14 @@ impl ManagedWorkloadPlanner {
             cache_root,
             container_user,
             gpus,
+            runners: Arc::new(ExplicitRunnerResolver),
         }
+    }
+
+    #[must_use]
+    pub fn with_runner_resolver(mut self, runners: Arc<dyn RunnerResolver>) -> Self {
+        self.runners = runners;
+        self
     }
 
     pub fn plan(
@@ -154,11 +168,27 @@ impl ManagedWorkloadPlanner {
             ));
         }
 
-        let image = model
-            .image_name
-            .as_deref()
-            .ok_or_else(|| contract("Managed Model requires a Runner image"))?;
-        require_immutable_digest(image)?;
+        let selected_gpu = workload_gpus
+            .first()
+            .and_then(|selected| {
+                self.gpus
+                    .iter()
+                    .find(|gpu| gpu.host_index == selected.host_index)
+            })
+            .ok_or_else(|| contract("Managed workload has no selected accelerator"))?;
+        let platform = RunnerPlatform::host_linux().map_err(|error| contract(error.to_string()))?;
+        let runner = self
+            .runners
+            .resolve(&RunnerResolveRequest {
+                explicit_image: model.image_name.as_deref(),
+                accelerator_backend: &selected_gpu.backend,
+                backend_variant: None,
+                runtime_version: selected_gpu.runtime_version.as_deref(),
+                service: "vllm",
+                service_version: model.backend_version.as_deref(),
+                platform,
+            })
+            .map_err(|error| contract(error.to_string()))?;
         let vllm =
             parse_vllm_parameters(model.backend_parameters.as_deref(), tensor_parallel_size)?;
 
@@ -170,8 +200,8 @@ impl ManagedWorkloadPlanner {
             model_path: canonical_path,
             cache_path: self.cache_root.join(instance.id.to_string()),
             served_model_name: model.name.clone(),
-            requested_image: image.to_string(),
-            resolved_image_digest: image.to_string(),
+            requested_image: runner.image.clone(),
+            resolved_image_digest: runner.image,
             gpus: workload_gpus,
             service_host: self.worker_ip.to_string(),
             service_port: port,
@@ -208,7 +238,8 @@ impl ManagedWorkloadPlanner {
         runtime: &dyn ContainerRuntime,
         spec: &WorkloadSpecV2,
     ) -> Result<(), ManagedRuntimePlanError> {
-        resolve_immutable_image(runtime, &spec.requested_image).await?;
+        let platform = RunnerPlatform::host_linux().map_err(|error| contract(error.to_string()))?;
+        resolve_immutable_image(runtime, &spec.requested_image, &platform).await?;
         Ok(())
     }
 
@@ -532,18 +563,6 @@ fn require_flag(flag: &str, values: &[&str]) -> Result<(), ManagedRuntimePlanErr
     Ok(())
 }
 
-fn require_immutable_digest(image: &str) -> Result<(), ManagedRuntimePlanError> {
-    let digest = image.rsplit_once("@sha256:").map(|(_, digest)| digest);
-    if digest.is_none_or(|digest| {
-        digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-    }) {
-        return Err(contract(
-            "Managed Runner image must include an immutable SHA-256 digest",
-        ));
-    }
-    Ok(())
-}
-
 fn contract(message: impl Into<String>) -> ManagedRuntimePlanError {
     ManagedRuntimePlanError::Contract(message.into())
 }
@@ -574,11 +593,19 @@ mod tests {
     };
 
     use super::*;
+    use crate::accelerator::ContainerInjectorRegistry;
     use crate::managed::store::{MANAGED_MANIFEST_SCHEMA_VERSION, ManagedRuntimeManifest};
     use crate::workload::{LABEL_SPEC_HASH, VllmDtype};
 
     const IMAGE: &str =
         "runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    fn container_spec(spec: &WorkloadSpecV2) -> ContainerSpec {
+        let injection = ContainerInjectorRegistry::nvidia()
+            .plan(&spec.accelerator_selections())
+            .expect("NVIDIA injection");
+        spec.container_spec(&injection).expect("container spec")
+    }
 
     struct Fixture {
         _root: tempfile::TempDir,
@@ -626,8 +653,11 @@ mod tests {
                 root.path().join("cache"),
                 "1004:1004".to_string(),
                 vec![ManagedGpu {
+                    backend: AcceleratorBackend::cuda(),
                     host_index: 0,
                     uuid: "GPU-example".to_string(),
+                    runtime_version: Some("13.0".to_owned()),
+                    arch_family: Some("Ampere".to_owned()),
                     running_compute_processes: 0,
                 }],
             );
@@ -664,8 +694,11 @@ mod tests {
                 "--enforce-eager".to_string(),
             ]);
             self.planner.gpus.push(ManagedGpu {
+                backend: AcceleratorBackend::cuda(),
                 host_index: 1,
                 uuid: "GPU-second".to_string(),
+                runtime_version: Some("13.0".to_owned()),
+                arch_family: Some("Ampere".to_owned()),
                 running_compute_processes: 0,
             });
         }
@@ -885,10 +918,7 @@ mod tests {
         );
         assert_eq!(spec.tensor_parallel_size, 2);
         assert_eq!(
-            spec.container_spec()
-                .gpu_request
-                .expect("GPU request")
-                .device_ids,
+            container_spec(&spec).device_requests[0].device_ids,
             ["GPU-example", "GPU-second"]
         );
     }

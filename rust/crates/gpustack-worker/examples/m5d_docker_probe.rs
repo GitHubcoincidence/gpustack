@@ -410,7 +410,9 @@ fn build_probe_spec(image: &str, run_id: &str) -> Result<ContainerSpec, ProbeErr
         shm_size_bytes: 64 * 1024 * 1024,
         privileged: false,
         security_options: vec!["no-new-privileges:true".to_string()],
-        gpu_request: None,
+        device_requests: Vec::new(),
+        device_mappings: Vec::new(),
+        runtime: None,
         restart_policy: ContainerRestartPolicy::No,
         auto_remove: false,
         stop_timeout_secs: STOP_TIMEOUT_SECS,
@@ -579,7 +581,9 @@ mod tests {
 
         assert_eq!(spec.network_mode, "none");
         assert!(spec.mounts.is_empty());
-        assert!(spec.gpu_request.is_none());
+        assert!(spec.device_requests.is_empty());
+        assert!(spec.device_mappings.is_empty());
+        assert!(spec.runtime.is_none());
         assert!(!spec.privileged);
         assert!(!spec.auto_remove);
         assert_eq!(spec.restart_policy, ContainerRestartPolicy::No);

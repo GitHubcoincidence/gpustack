@@ -2,13 +2,14 @@
 
 mod nvidia;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
+use gpustack_runtime::docker::{BindMountSpec, ContainerDeviceMapping, ContainerDeviceRequest};
 use thiserror::Error;
 
-pub use nvidia::NvidiaProvider;
+pub use nvidia::{NvidiaContainerInjector, NvidiaProvider};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AcceleratorBackend(String);
@@ -80,6 +81,22 @@ pub struct AcceleratorSnapshot {
     pub devices: Vec<AcceleratorDevice>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceleratorSelection {
+    pub backend: AcceleratorBackend,
+    pub host_index: u32,
+    pub stable_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContainerInjectionPlan {
+    pub device_requests: Vec<ContainerDeviceRequest>,
+    pub device_mappings: Vec<ContainerDeviceMapping>,
+    pub environment: BTreeMap<String, String>,
+    pub mounts: Vec<BindMountSpec>,
+    pub runtime: Option<String>,
+}
+
 pub trait AcceleratorInventory: Send + Sync {
     fn snapshot(&self) -> Result<AcceleratorSnapshot, AcceleratorError>;
 }
@@ -96,6 +113,87 @@ where
 pub trait AcceleratorProvider: Send + Sync {
     fn backend(&self) -> &AcceleratorBackend;
     fn snapshot(&self) -> Result<Vec<AcceleratorDevice>, AcceleratorError>;
+}
+
+pub trait ContainerInjector: Send + Sync {
+    fn backend(&self) -> &AcceleratorBackend;
+    fn plan(
+        &self,
+        selections: &[AcceleratorSelection],
+    ) -> Result<ContainerInjectionPlan, AcceleratorError>;
+}
+
+pub struct ContainerInjectorRegistry {
+    injectors: Vec<Arc<dyn ContainerInjector>>,
+}
+
+impl ContainerInjectorRegistry {
+    pub fn new(injectors: Vec<Arc<dyn ContainerInjector>>) -> Result<Self, AcceleratorError> {
+        let mut backends = BTreeSet::new();
+        for injector in &injectors {
+            if !backends.insert(injector.backend().clone()) {
+                return Err(AcceleratorError::DuplicateInjector(
+                    injector.backend().clone(),
+                ));
+            }
+        }
+        Ok(Self { injectors })
+    }
+
+    pub fn nvidia() -> Self {
+        Self {
+            injectors: vec![Arc::new(NvidiaContainerInjector::new())],
+        }
+    }
+
+    pub fn plan(
+        &self,
+        selections: &[AcceleratorSelection],
+    ) -> Result<ContainerInjectionPlan, AcceleratorError> {
+        let Some(first) = selections.first() else {
+            return Err(AcceleratorError::InvalidSelection(
+                "at least one accelerator must be selected".to_owned(),
+            ));
+        };
+        if selections
+            .iter()
+            .any(|selection| selection.backend != first.backend)
+        {
+            return Err(AcceleratorError::MixedSelectionBackends);
+        }
+        let mut ordered = selections.to_vec();
+        ordered.sort_by(|left, right| {
+            (left.host_index, &left.stable_id).cmp(&(right.host_index, &right.stable_id))
+        });
+        let mut indexes = BTreeSet::new();
+        let mut stable_ids = BTreeSet::new();
+        for selection in &ordered {
+            if selection.stable_id.trim().is_empty() {
+                return Err(AcceleratorError::InvalidSelection(format!(
+                    "accelerator {}:{} has an empty stable ID",
+                    selection.backend, selection.host_index
+                )));
+            }
+            if !indexes.insert(selection.host_index) {
+                return Err(AcceleratorError::InvalidSelection(format!(
+                    "accelerator backend {} repeats host index {}",
+                    selection.backend, selection.host_index
+                )));
+            }
+            if !stable_ids.insert(selection.stable_id.as_str()) {
+                return Err(AcceleratorError::InvalidSelection(format!(
+                    "accelerator backend {} repeats stable ID {}",
+                    selection.backend, selection.stable_id
+                )));
+            }
+        }
+        let injector = self
+            .injectors
+            .iter()
+            .find(|injector| injector.backend() == &first.backend)
+            .ok_or_else(|| AcceleratorError::MissingInjector(first.backend.clone()))?;
+        injector.plan(&ordered)
+    }
 }
 
 pub struct AcceleratorRegistry {
@@ -183,6 +281,14 @@ pub enum AcceleratorError {
     InvalidBackend(String),
     #[error("accelerator provider for backend {0} is registered more than once")]
     DuplicateProvider(AcceleratorBackend),
+    #[error("container injector for backend {0} is registered more than once")]
+    DuplicateInjector(AcceleratorBackend),
+    #[error("no container injector is registered for backend {0}")]
+    MissingInjector(AcceleratorBackend),
+    #[error("selected accelerators use more than one backend")]
+    MixedSelectionBackends,
+    #[error("invalid accelerator selection: {0}")]
+    InvalidSelection(String),
     #[error("accelerator provider {provider} returned a device for backend {device}")]
     ProviderBackendMismatch {
         provider: AcceleratorBackend,
@@ -343,6 +449,36 @@ mod tests {
         assert!(matches!(
             registry.snapshot(),
             Err(AcceleratorError::DuplicateIndex { .. })
+        ));
+    }
+
+    #[test]
+    fn injector_registry_rejects_unknown_and_mixed_backends() {
+        let registry = ContainerInjectorRegistry::nvidia();
+        let dtk = AcceleratorBackend::new(AcceleratorBackend::DTK).expect("DTK");
+
+        assert!(matches!(
+            registry.plan(&[AcceleratorSelection {
+                backend: dtk.clone(),
+                host_index: 0,
+                stable_id: "DCU-0".to_owned(),
+            }]),
+            Err(AcceleratorError::MissingInjector(_))
+        ));
+        assert!(matches!(
+            registry.plan(&[
+                AcceleratorSelection {
+                    backend: AcceleratorBackend::cuda(),
+                    host_index: 0,
+                    stable_id: "GPU-0".to_owned(),
+                },
+                AcceleratorSelection {
+                    backend: dtk,
+                    host_index: 1,
+                    stable_id: "DCU-1".to_owned(),
+                },
+            ]),
+            Err(AcceleratorError::MixedSelectionBackends)
         ));
     }
 }

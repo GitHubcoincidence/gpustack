@@ -1,9 +1,65 @@
+use gpustack_runtime::docker::ContainerDeviceRequest;
 use nvml_wrapper::Nvml;
 use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 
 use super::{
-    AcceleratorBackend, AcceleratorDevice, AcceleratorError, AcceleratorProvider, BusyState,
+    AcceleratorBackend, AcceleratorDevice, AcceleratorError, AcceleratorProvider,
+    AcceleratorSelection, BusyState, ContainerInjectionPlan, ContainerInjector,
 };
+
+pub struct NvidiaContainerInjector {
+    backend: AcceleratorBackend,
+}
+
+impl NvidiaContainerInjector {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            backend: AcceleratorBackend::cuda(),
+        }
+    }
+}
+
+impl Default for NvidiaContainerInjector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ContainerInjector for NvidiaContainerInjector {
+    fn backend(&self) -> &AcceleratorBackend {
+        &self.backend
+    }
+
+    fn plan(
+        &self,
+        selections: &[AcceleratorSelection],
+    ) -> Result<ContainerInjectionPlan, AcceleratorError> {
+        if selections.is_empty() {
+            return Err(AcceleratorError::InvalidSelection(
+                "NVIDIA injection requires at least one accelerator".to_owned(),
+            ));
+        }
+        if selections.iter().any(|selection| {
+            selection.backend != self.backend || !selection.stable_id.starts_with("GPU-")
+        }) {
+            return Err(AcceleratorError::InvalidSelection(
+                "NVIDIA injection requires CUDA devices with stable GPU UUIDs".to_owned(),
+            ));
+        }
+        Ok(ContainerInjectionPlan {
+            device_requests: vec![ContainerDeviceRequest {
+                driver: "nvidia".to_owned(),
+                device_ids: selections
+                    .iter()
+                    .map(|selection| selection.stable_id.clone())
+                    .collect(),
+                capabilities: vec![vec!["gpu".to_owned()]],
+            }],
+            ..ContainerInjectionPlan::default()
+        })
+    }
+}
 
 pub struct NvidiaProvider {
     backend: AcceleratorBackend,
@@ -126,5 +182,25 @@ mod tests {
         assert_eq!(format_cuda_version(13_000), "13.0");
         assert_eq!(infer_nvidia_arch("NVIDIA A100 80GB PCIe"), Some("Ampere"));
         assert_eq!(infer_nvidia_arch("NVIDIA H100 80GB HBM3"), None);
+    }
+
+    #[test]
+    fn container_injection_preserves_the_nvidia_device_request() {
+        let plan = NvidiaContainerInjector::new()
+            .plan(&[AcceleratorSelection {
+                backend: AcceleratorBackend::cuda(),
+                host_index: 0,
+                stable_id: "GPU-example".to_owned(),
+            }])
+            .expect("NVIDIA injection");
+
+        assert_eq!(plan.device_requests.len(), 1);
+        assert_eq!(plan.device_requests[0].driver, "nvidia");
+        assert_eq!(plan.device_requests[0].device_ids, ["GPU-example"]);
+        assert_eq!(plan.device_requests[0].capabilities, [["gpu"]]);
+        assert!(plan.device_mappings.is_empty());
+        assert!(plan.environment.is_empty());
+        assert!(plan.mounts.is_empty());
+        assert!(plan.runtime.is_none());
     }
 }

@@ -20,7 +20,7 @@ use thiserror::Error;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch};
 
-use crate::accelerator::{AcceleratorBackend, AcceleratorRegistry};
+use crate::accelerator::{AcceleratorBackend, AcceleratorRegistry, ContainerInjectorRegistry};
 use crate::config::WorkerConfig;
 use crate::control::{ControlLoopConfig, ControlLoopConfigError, WorkerControlPlane};
 use crate::identity::{
@@ -481,6 +481,7 @@ where
     let registration_token = CredentialStore::new(token_file).load()?;
     let resolver = LocalModelResolver::new();
     let accelerators = Arc::new(AcceleratorRegistry::nvidia().map_err(ResourceError::from)?);
+    let container_injectors = Arc::new(ContainerInjectorRegistry::nvidia());
     let mut collector = ResourceCollector::new(
         SysinfoProbe::new(),
         AcceleratorGpuProbe::new(Arc::clone(&accelerators)),
@@ -647,6 +648,7 @@ where
     let runtime_worker_ip = profile.worker_ip;
     let runtime_worker_id = identity.id;
     let runtime_accelerators = Arc::clone(&accelerators);
+    let runtime_container_injectors = Arc::clone(&container_injectors);
     let runtime_registry_for_task = Arc::clone(&runtime_registry);
     supervisor.add("managed_runtime", async move {
         run_production_managed_runtime(
@@ -660,6 +662,7 @@ where
             runtime_shutdown,
             runtime_accelerators,
             runtime_registry_for_task,
+            runtime_container_injectors,
             |result| {
                 let _ = runtime_tx.send(result);
             },

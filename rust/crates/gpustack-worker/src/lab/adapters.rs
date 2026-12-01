@@ -94,8 +94,11 @@ impl LabGpuProbe for RegistryLabGpuProbe {
                     }
                 };
                 selected = Some(LabGpu {
+                    backend: device.backend,
                     host_index: device.host_index,
                     uuid: device.stable_id,
+                    runtime_version: device.runtime_version,
+                    arch_family: device.arch_family,
                     running_compute_processes,
                 });
             }

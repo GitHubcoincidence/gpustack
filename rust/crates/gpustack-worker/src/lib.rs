@@ -13,6 +13,7 @@ pub mod metrics;
 pub mod readiness;
 pub mod resources;
 pub mod run;
+pub mod runner;
 pub mod runtime_core;
 pub mod signal;
 mod supervisor;

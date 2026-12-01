@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use gpustack_runtime::docker::{
-    BindMountSpec, ContainerRestartPolicy, ContainerSpec, GpuDeviceRequest,
-};
+use gpustack_runtime::docker::{BindMountSpec, ContainerRestartPolicy, ContainerSpec};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+
+use crate::accelerator::{AcceleratorBackend, AcceleratorSelection, ContainerInjectionPlan};
 
 pub const WORKLOAD_SCHEMA_VERSION: u8 = 2;
 pub const LABEL_IMPLEMENTATION: &str = "io.gpustack.implementation";
@@ -318,36 +318,79 @@ impl WorkloadSpecV2 {
         command
     }
 
-    pub fn container_spec(&self) -> ContainerSpec {
-        ContainerSpec {
+    /// Schema v2 is the frozen CUDA workload contract; later backends require a new schema.
+    pub fn accelerator_selections(&self) -> Vec<AcceleratorSelection> {
+        self.gpus
+            .iter()
+            .map(|gpu| AcceleratorSelection {
+                backend: AcceleratorBackend::cuda(),
+                host_index: gpu.host_index,
+                stable_id: gpu.uuid.clone(),
+            })
+            .collect()
+    }
+
+    pub fn container_spec(
+        &self,
+        injection: &ContainerInjectionPlan,
+    ) -> Result<ContainerSpec, WorkloadError> {
+        let mut environment = self.environment.clone();
+        for (key, value) in &injection.environment {
+            if environment.insert(key.clone(), value.clone()).is_some() {
+                return invalid(format!(
+                    "accelerator injection conflicts with environment variable {key}"
+                ));
+            }
+        }
+        let mut mounts: Vec<BindMountSpec> = self
+            .mounts
+            .iter()
+            .map(|mount| BindMountSpec {
+                source: PathBuf::from(&mount.source),
+                target: PathBuf::from(&mount.target),
+                read_only: mount.read_only,
+            })
+            .collect();
+        let mut mount_targets: BTreeSet<PathBuf> =
+            mounts.iter().map(|mount| mount.target.clone()).collect();
+        for mount in &injection.mounts {
+            if !mount_targets.insert(mount.target.clone()) {
+                return invalid(format!(
+                    "accelerator injection conflicts with mount target {}",
+                    mount.target.display()
+                ));
+            }
+            mounts.push(mount.clone());
+        }
+        mounts.sort_by(|left, right| left.target.cmp(&right.target));
+        let mut device_targets = BTreeSet::new();
+        for mapping in &injection.device_mappings {
+            if !device_targets.insert(mapping.path_in_container.as_path()) {
+                return invalid(format!(
+                    "accelerator injection repeats device target {}",
+                    mapping.path_in_container.display()
+                ));
+            }
+        }
+        Ok(ContainerSpec {
             name: self.container_name.clone(),
             image: self.resolved_image_digest.clone(),
             command: self.vllm_command(),
             user: Some(self.container_user.clone()),
-            environment: self.environment.clone(),
+            environment,
             labels: self.labels.clone(),
-            mounts: self
-                .mounts
-                .iter()
-                .map(|mount| BindMountSpec {
-                    source: PathBuf::from(&mount.source),
-                    target: PathBuf::from(&mount.target),
-                    read_only: mount.read_only,
-                })
-                .collect(),
+            mounts,
             network_mode: self.network_mode.clone(),
             shm_size_bytes: self.shm_size_bytes,
             privileged: self.privileged,
             security_options: self.security_options.clone(),
-            gpu_request: Some(GpuDeviceRequest {
-                driver: "nvidia".to_string(),
-                device_ids: self.gpus.iter().map(|gpu| gpu.uuid.clone()).collect(),
-                capabilities: vec![vec!["gpu".to_string()]],
-            }),
+            device_requests: injection.device_requests.clone(),
+            device_mappings: injection.device_mappings.clone(),
+            runtime: injection.runtime.clone(),
             restart_policy: ContainerRestartPolicy::No,
             auto_remove: false,
             stop_timeout_secs: STOP_TIMEOUT_SECS,
-        }
+        })
     }
 
     /// Verifies that persisted workload identity still matches its normalized contents.
@@ -756,9 +799,17 @@ fn hex_lower(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accelerator::ContainerInjectorRegistry;
 
     const DIGEST: &str =
         "runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    fn container_spec(spec: &WorkloadSpecV2) -> ContainerSpec {
+        let injection = ContainerInjectorRegistry::nvidia()
+            .plan(&spec.accelerator_selections())
+            .expect("NVIDIA injection");
+        spec.container_spec(&injection).expect("container spec")
+    }
 
     fn request() -> WorkloadBuildRequest {
         WorkloadBuildRequest {
@@ -994,7 +1045,7 @@ mod tests {
     #[test]
     fn container_plan_uses_digest_uuid_and_least_privilege_defaults() {
         let spec = WorkloadSpecV2::build(request()).expect("build workload");
-        let container = spec.container_spec();
+        let container = container_spec(&spec);
 
         assert_eq!(container.image, DIGEST);
         assert_eq!(container.user.as_deref(), Some("1004:1004"));
@@ -1004,7 +1055,7 @@ mod tests {
         assert!(!container.auto_remove);
         assert_eq!(container.security_options, vec!["no-new-privileges:true"]);
         assert_eq!(
-            container.gpu_request.expect("GPU request").device_ids,
+            container.device_requests[0].device_ids,
             vec!["GPU-52e4ed55-c51a-56cc-7478-44e056a0b3b3"]
         );
         let model_mount = container
@@ -1025,6 +1076,26 @@ mod tests {
             container.environment.get("HOME").map(String::as_str),
             Some("/state/cache/deployment-1/home")
         );
+    }
+
+    #[test]
+    fn accelerator_injection_cannot_override_workload_identity() {
+        let spec = WorkloadSpecV2::build(request()).expect("build workload");
+        let environment_conflict = ContainerInjectionPlan {
+            environment: BTreeMap::from([("HOME".to_owned(), "/other".to_owned())]),
+            ..ContainerInjectionPlan::default()
+        };
+        let mount_conflict = ContainerInjectionPlan {
+            mounts: vec![BindMountSpec {
+                source: PathBuf::from("/other"),
+                target: PathBuf::from(&spec.model_path),
+                read_only: true,
+            }],
+            ..ContainerInjectionPlan::default()
+        };
+
+        assert!(spec.container_spec(&environment_conflict).is_err());
+        assert!(spec.container_spec(&mount_conflict).is_err());
     }
 
     #[test]
@@ -1073,10 +1144,7 @@ mod tests {
                 .any(|pair| pair == ["--tensor-parallel-size", "2"])
         );
         assert_eq!(
-            spec.container_spec()
-                .gpu_request
-                .expect("GPU request")
-                .device_ids,
+            container_spec(&spec).device_requests[0].device_ids,
             [
                 "GPU-52e4ed55-c51a-56cc-7478-44e056a0b3b3",
                 "GPU-b1f89e65-e9c4-26f5-a306-8a520df07708",
