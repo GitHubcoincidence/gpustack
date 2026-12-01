@@ -96,7 +96,7 @@ R1 部署输入包括：
 - 模型名称；
 - 目标 Worker 名称；
 - 本地模型目录；
-- 显式 Runner 镜像或配置的默认镜像；
+- 可选的显式 Runner 镜像；省略时由目标 Worker 按固定 v2.2.3 Runner catalog 行为自动解析；
 - 一张或两张本地 GPU 的 index；
 - 使用两张 GPU 时的 tensor parallel size；
 - 已支持的结构化 vLLM 选项；
@@ -107,6 +107,8 @@ CLI 把友好的 GPU 参数转换为现有 Server selector 形式，例如 `work
 并随 `INITIALIZING` 写回 Server；CLI 不指定或预留该端口。`worker maintenance` 由 Context
 中的运维身份调用 Server，只修改精确目标 Worker，默认输出修改前后状态；Worker 进程
 本身不得为获取调度任务而静默解除 maintenance。
+
+M8-ACC 将 `model deploy --image` 从必填参数改为可选参数。显式提供时保持最高优先级并用于运维覆盖；省略时 CLI 不猜测镜像，也不访问 Docker，而是让 Server 保存空 `image_name`，由收到 ModelInstance 的目标 Worker 根据真实设备后端、变体、运行时、vLLM 版本和平台完成解析、拉取及 digest 固定。Lab 在正式 Managed 自动选择通过前继续要求显式镜像，后续可单独增加 `--image auto`，不能让 Lab 成为 Managed catalog 行为的替代证据。
 
 `model file get <id>` 读取精确 ModelFile，供运维人员核对 Worker、来源、本地路径、状态、
 大小和 resolved paths。`model file delete <id>` 只清理由 M6-A 支持的本地路径元数据：它

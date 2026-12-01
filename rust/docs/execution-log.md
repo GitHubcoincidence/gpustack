@@ -8788,3 +8788,26 @@
 - 当前停止位置：`M8-EMB.7 worker_diagnostic accepted / server_state_contract FAIL`。本阶段没有活动
   凭据、授权或实验资源。下一步须先讨论并冻结是推动Rust Server三项缺陷修复复测，还是进入后续
   M8阶段；本次验收不自动授权任何Server修改、维护窗口、容器或GPU操作。
+
+### 2026-12-01：M8-ACC多加速卡与Runner策略冻结
+
+- 用户决策：在M8-B真实Worker容器化前插入M8-ACC，首批支持NVIDIA CUDA、海光DCU/DTK与
+  昇腾910B3/CANN；分别使用可发现、可调度、可运行三个能力等级。国产卡首期只要求单Worker、
+  单后端、单设备vLLM，不扩展Kubernetes、跨Worker、混合后端或重写Runner镜像。
+- 架构冻结：把NVML/NVIDIA直接依赖收敛到Provider，实现通用AcceleratorProvider、registry、
+  container injector与Runner resolver。允许厂商Provider隔离层受控动态加载SDK；生产路径仍禁止
+  Python subprocess和PyO3，厂商CLI只作诊断oracle。
+- Runner裁决：当前Rust显式digest且仅检查本地镜像的行为不等同原版。后续以GPUStack v2.2.3
+  commit`1cfcbbff02aacdb51f0a390378dd7bcddd9bf365`及
+  `gpustack-runner==0.1.27.post4`为oracle，复现显式Model镜像、后端版本配置、Worker自动catalog、
+  无候选硬失败的优先级和匹配规则。Rust使用版本化catalog数据，不执行Python；选定标签由Worker
+  受控拉取、inspect并固定digest。Server保留规格、调度和显式覆盖职责，不替目标Worker完成最终
+  解析。
+- 环境前提：106 Rust Server、海光节点与昇腾节点已通过Tailscale互通；该事实只解除控制面网络
+  阻塞，不证明厂商SDK、容器注入、Runner镜像或设备空闲，也不授权任何容器和计算操作。
+- 漂移裁决：本阶段是用户明确接受的范围修订；D341、D343、D345分别修订D003、D007、D006，
+  D342、D344、D346补充新架构和阶段边界。原NVIDIA实验和M8-A/API/EMB证据保持有效，Rust
+  Server完整七状态契约仍为独立FAIL/开放项。
+- 当前停止位置：`M8-ACC.0 accepted / governance checkpoint in progress`。下一步只允许提交并同步
+  本文档检查点，然后进行代码基线审计和两台国产卡主机只读环境盘点；不得自动启动容器、修改
+  Server、占用GPU/NPU或执行模型推理。

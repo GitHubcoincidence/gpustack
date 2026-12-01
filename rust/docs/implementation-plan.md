@@ -22,6 +22,7 @@
 | M8-API Worker接口契约 | OpenAPI 3.1生成、Swagger UI、静态规范、人工使用指南和漂移门 | M8-A已接受、M8-B尚未开始 | 可在线交互且可离线消费的Worker API文档 | 规范解析、路由覆盖、认证/错误/流式契约、artifact一致性、完整离线质量门 |
 | M8-RS Rust Server联调 | 以原GPUStack v2.2.3为标准，核对Rust Worker与Rust Server的身份、控制资源、watch、状态机和推理契约 | M8-API实现完成、M8-B尚未开始 | 可归因、可重复、可清理的双Rust联调证据与差异闭环 | 原始源码/90 Python oracle对照、离线矩阵、隔离注册、空载Worker、GPU0端到端、清理与凭据退役 |
 | M8-EMB embedding横切能力 | 在唯一`worker run`中补齐Model category、vLLM pooling参数、Worker代理和CLI | M8-A/M8-API已接受，D320安全参数透传已实现，M8-B尚未开始 | 通过Server托管流程部署并调用文本embedding模型 | 离线契约/代理/CLI回归、90 Python Server兼容门、106 Rust Server端到端门、清理与文档一致性 |
+| M8-ACC 多加速卡扩展 | 在保留NVIDIA基线的同时增加海光DTK与昇腾CANN Provider、调度语义、Runner自动解析和单设备vLLM路径 | M8-EMB Worker诊断已接受、M8-B尚未开始、三台主机已通过Tailscale互通 | CUDA/DTK/CANN统一抽象及海光、昇腾可发现/可调度/可运行证据 | Python v2.2.3 Runner选择oracle、Provider对照、Server干跑、无模型容器注入、两种国产卡单设备端到端和三后端回归 |
 
 ## M1 门禁
 
@@ -325,10 +326,12 @@ M7-A～C 每个实现阶段继续执行完整 workspace fmt、Clippy、test 和 
 
 ## M8 Worker 容器与 R1 candidate 门禁
 
-M8 把 M7 已接受的宿主机 Rust Worker 封装为正式 Worker 容器，并用该容器重新取得最终 R1
-证据。M8 不增加产品能力：仍固定 GPUStack Server v2.2.3、本地 Docker、固定 vLLM Runner、
-Qwen2.5-0.5B 本地模型、单 Worker、GPU0 单卡及 GPU0/GPU1 有序双卡 TP=2；Kubernetes、
-Podman、其他后端、其他 GPU 厂商和跨 Worker 分布式推理继续排除。
+M8 最初把 M7 已接受的宿主机 Rust Worker 封装为正式 NVIDIA Worker 容器，并用该容器重新取得
+NVIDIA R1证据。2026-12-01用户在M8-B前接受插入M8-ACC多加速卡扩展：固定GPUStack Server
+v2.2.3、本地Docker、vLLM、本地模型和单Worker边界保持不变，但设备范围增加海光DTK与昇腾
+CANN。M8-B～G原有内容继续描述NVIDIA candidate，不自动充当国产卡容器化证据；M8-ACC.8
+另行处理厂商与多架构Worker容器化。Kubernetes、Podman、其他推理后端和跨Worker分布式推理
+继续排除。
 
 容器化实现使用独立的 Rust Worker 多阶段 Dockerfile 和受保护部署脚本，不修改现有大型
 Python/Server `pack/Dockerfile`。首个候选先冻结并证明 Dockerfile 与动态 UID/GID/socket GID
@@ -481,6 +484,48 @@ readiness。M8-EMB按以下门禁顺序推进：
 首版明确排除rerank、私有pooling接口、多模态/稀疏embedding、token ID输入、跨Worker分布式、
 embedding专用Lab命令、其他推理后端和自动语义质量评测。单个embedding模型是否RUNNING不决定
 整个Worker readiness。M8-EMB接受后，M8-B必须从包含该能力和更新OpenAPI的新HEAD构建候选镜像。
+
+### M8-ACC 多加速卡扩展门禁
+
+M8-ACC是对D003、D006、D007和原R1非目标的有意修订，不回写或提升既有NVIDIA实验结论。首批
+产品目标固定为NVIDIA CUDA、海光DCU/DTK和昇腾910B3/CANN；每种后端分别报告
+`discoverable`、`schedulable`与`runnable`，不能把设备可见性直接称为推理支持。国产卡首期只要求
+单Worker、单一后端、单设备vLLM；多卡、混合后端实例、Kubernetes、跨Worker分布式和重写Runner
+镜像均不在本阶段。
+
+1. **M8-ACC.0设计冻结**：冻结Provider/Injector/RunnerResolver边界、Server与Worker职责、
+   GPUStack v2.2.3 Python Worker镜像选择oracle、三台环境、证据等级和安全门。只修改治理文档，
+   不改代码、不启动容器、不使用设备计算。
+2. **M8-ACC.1通用抽象与NVIDIA回归**：引入`AcceleratorProvider`、设备通用模型、Provider
+   registry、容器注入计划和Runner解析接口；把NVML/NVIDIA直接依赖移到Provider内部。现有CUDA
+   WorkloadSpec、所有权、恢复、CLI/API和推理测试必须无回归，不能同时实现两种国产运行时。
+3. **M8-ACC.2海光与昇腾只读Provider**：分别在海光x86_64和昇腾arm64主机核对SDK、驱动、
+   runtime、容器工具及空闲状态；实现设备身份、运行时、显存、利用率、健康和可选指标采集，并与
+   厂商工具逐项对照。此门不创建容器、不写Server调度资源。
+4. **M8-ACC.3 Server状态与调度干跑**：让Rust Server正确保存和筛选`cuda`、`dtk`、`cann`，
+   国产卡不要求CUDA compute capability；验证同一实例只含单一后端，Runner候选可判定，但不启动
+   Docker或模型。
+5. **M8-ACC.4容器设备注入诊断**：在重新确认设备空闲并取得明确授权后，分别创建唯一、无模型的
+   厂商诊断容器，证明只注入指定设备、容器内运行时可见、停止删除和零残留；不得触碰其他用户
+   进程或未授权设备。
+6. **M8-ACC.5首个国产后端单设备vLLM**：在只读调查后选择镜像、Docker注入和空闲设备证据最
+   完整的一方，完成Managed部署、完整Worker拥有状态、推理、日志、停止和清理。
+7. **M8-ACC.6第二个国产后端单设备vLLM**：使用独立授权和证据对另一后端执行相同门禁，不复用
+   前一厂商的运行时假设。
+8. **M8-ACC.7三后端恢复与回归**：验证CUDA、DTK、CANN的选择、所有权、恢复、故障和清理互不
+   回归；任何后端缺少证据时只降低该后端能力等级。
+9. **M8-ACC.8厂商与多架构Worker容器化**：在宿主机进程路径通过后，再冻结`linux/amd64`与
+   `linux/arm64`构建、厂商SDK挂载和运行身份；原M8-A.6 NVIDIA镜像不能直接提升为国产卡证据。
+
+Runner行为以固定v2.2.3和`gpustack-runner==0.1.27.post4`为oracle。优先级为显式Model镜像、
+推理后端版本镜像、Worker按设备后端/变体/运行时/服务版本/平台查询版本化catalog、无候选硬失败。
+Rust使用原生catalog数据和算法，不执行Python；Worker负责最终选择、`if-missing`拉取、inspect及
+digest固定，Server负责模型规格、显式覆盖和调度约束。`model deploy --image`改为可选；Lab在
+Managed路径通过前仍要求显式镜像。
+
+M8-ACC.0现为`accepted`。下一步只允许完成本治理检查点，然后执行不改变外部状态的代码基线审计
+与两台国产卡主机只读环境盘点，形成M8-ACC.1接口和M8-ACC.2 Provider输入清单；不得由文档验收
+自动启动容器、修改Server、占用设备或进入真实推理。
 
 每个真实阶段都使用独立 preflight、窗口外 watchdog、正常 cleanup 和独立 post-audit。M8-C～F
 分别需要精确授权；前一阶段通过不能自动授权下一阶段。非特权 NVML 失败时必须停在诊断边界，

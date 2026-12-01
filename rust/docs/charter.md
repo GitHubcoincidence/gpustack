@@ -2,7 +2,7 @@
 
 ## 一句话目标
 
-以渐进方式使用 Rust 重写 GPUStack。第一步实现一个 CLI-first 的 Worker：它兼容现有 GPUStack Server，并能在 NVIDIA 宿主机上通过本地 Docker 容器可靠运行 vLLM。
+以渐进方式使用 Rust 重写 GPUStack。第一步实现一个 CLI-first 的 Worker：它兼容现有 GPUStack Server，先建立 NVIDIA 基线，再通过统一加速卡架构在 NVIDIA CUDA、海光 DTK 与昇腾 CANN 宿主机上使用本地 Docker 可靠运行 vLLM。
 
 ## 动机与用户
 
@@ -23,15 +23,16 @@ GPUStack 坚持 CLI-first：
 
 R1 包含：
 
-- Linux x86_64 与 NVIDIA GPU，并在一台双 A100 主机上完成正式验证。
+- Linux x86_64 与 NVIDIA GPU，并在一台双 A100 主机上保留最初的正式兼容基线。
+- M8-ACC 在不改写 NVIDIA 证据的前提下增加海光 DCU/DTK（Linux x86_64）与昇腾 910B3/CANN（Linux arm64）；每个后端分别经过可发现、可调度和可运行三个能力门。
 - 一个兼容该主机现有 Server 版本的 Rust Worker。M1 用证据冻结准确版本、镜像摘要与 commit。
-- 原生 Rust 实现的 `gpustack-runtime` 子集，负责系统信息、NVML 与 Docker Engine 工作负载生命周期。
+- 原生 Rust 实现的 `gpustack-runtime` 子集，负责系统信息、加速卡 Provider 与 Docker Engine 工作负载生命周期。生产路径不依赖 Python subprocess 或 PyO3；厂商 SDK 只能通过隔离适配层受控加载。
 - vLLM 是唯一推理后端。
 - Docker 是唯一工作负载运行时。
 - 本地模型目录是唯一模型来源。
-- 一个 Worker 使用一张或两张本地 GPU，包括跨两张 GPU 的 tensor parallelism。
-- 复用现有 `gpustack/runner` 镜像作为 vLLM 执行环境。
-- 优先使用模型请求显式指定的镜像，否则使用配置中的默认 vLLM 镜像；缺失或不兼容时直接报错。
+- NVIDIA 基线支持一个 Worker 使用一张或两张本地 GPU，包括跨两张 GPU 的 tensor parallelism；国产卡首期只要求单 Worker、单一加速卡后端和单设备实例，多卡扩展另立门禁。
+- 复用现有厂商兼容的 `gpustack/runner` 镜像作为 vLLM 执行环境，不重写镜像载荷。
+- Runner 选择行为以固定 GPUStack v2.2.3 Python Worker 为兼容标准：模型显式镜像优先，其次推理后端版本配置，最后由 Worker 根据设备后端、变体、运行时、服务版本与平台查询固定 Runner catalog；无兼容项时直接报错。选定镜像拉取后锁定不可变 digest 再创建容器。
 - Server 托管的生产模式与相互隔离的本地 Lab 模式；两者共享相同的工作负载规划器、运行时、健康检查、日志和协调器。
 - 统一的 Rust CLI，覆盖 Worker 运维、Lab 演示、Server 托管模型操作与推理请求。
 - 最小化且经过认证的 Worker HTTP API，用于健康、就绪、版本、本地模型检查、模型日志、配置查看、令牌验证和指标。
@@ -43,14 +44,14 @@ R1 包含：
 R1 不包含：
 
 - Kubernetes、Podman 或远程容器运行时。
-- AMD、Ascend、MUSA 或其他加速器厂商。
+- 通用 AMD ROCm、MUSA、MetaX、Iluvatar、Cambricon、T-Head 或 M8-ACC 首批 CUDA/DTK/CANN 之外的其他加速器后端。
 - SGLang、VoxBox、MindIE、自定义后端或任意命令。
 - 跨 Worker 分布式推理或 Ray 集群。
 - Hugging Face 或 ModelScope 下载、缓存管理或下载进度。
 - LoRA、GGUF 解析、speculative decoding 或扩展 KV cache 服务。
 - Benchmark Manager 或 Cache Service Manager。
 - Worker 推理代理、tunnel 模式或 cluster proxy。
-- 自动选择 Runner catalog 或 Runner override 条目。
+- Server 代替 Worker 根据宿主机运行时完成最终 Runner 选择；Server catalog override 与 OTA 更新属于首轮 v2.2.3 行为对齐后的增量能力。
 - 使用 Rust 重写 vLLM 或 Runner 容器镜像中的载荷。
 - 在 R1 重写全部 Server 管理能力；CLI 覆盖面随以后被重写的模块逐步扩展。
 
@@ -78,9 +79,11 @@ R1 不包含：
 - Rust CLI 可以从已记录的 commit 和 `Cargo.lock` 可重复构建。
 - Worker 能针对已冻结的 Server 基线完成注册、认证、心跳、状态上报与事件流恢复。
 - Server 能准确看到两张 A100。
+- 海光与昇腾 Provider 的设备身份、运行时和指标与厂商工具一致，Rust Server 能按 `dtk`、`cann` 正确区分并调度，而不要求 CUDA compute capability。
 - Lab 模式可以完全通过 CLI 部署、检查、调用、查看日志并移除一个 vLLM 模型。
 - Managed 模式可以完全通过 CLI 和 Server 部署、检查、调用、查看日志并移除同类模型。
 - 单 GPU 和双 GPU tensor-parallel 部署都能进入 `RUNNING` 并返回有效推理结果。
+- 海光 DCU 与昇腾 910B3 各自完成至少一次经授权的单设备 vLLM Managed 部署、推理、停止和零残留清理；它们不能共用或混合到同一实例。
 - 进程重启和 Worker 容器重启后，能够接管已有的健康工作负载，而不是重复创建或误删。
 - Server 与事件流恢复连接后，能通过一次权威全量协调重新收敛。
 - 删除模型后不遗留任何归属本 Worker 的孤儿容器或保留端口。
@@ -99,4 +102,4 @@ R1 不包含：
 
 ## 预期最终能力
 
-完成 R1 后，GPUStack 可以声明：选定的 Server 版本能够使用容器化 Rust Worker，在一张或两张 NVIDIA GPU 上管理基于本地 Docker 的 vLLM 推理；完整 R1 流程可以通过稳定 CLI 操作，无需 Web UI。
+完成扩展后的 R1 后，GPUStack 可以声明：选定的 Server 版本能够使用 Rust Worker，在 NVIDIA CUDA、海光 DTK 与昇腾 CANN 节点上管理基于本地 Docker 的 vLLM 推理；NVIDIA 路径同时完成 Worker 容器化，国产卡路径按 M8-ACC 的多架构门完成相应容器化验证。完整流程可以通过稳定 CLI 操作，无需 Web UI。

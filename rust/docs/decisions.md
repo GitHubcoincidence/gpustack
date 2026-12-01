@@ -1559,3 +1559,14 @@ M8-A.1现有行为特征测试；不得跳到统一入口、CLI删除、Dockerfi
 | D339 | attempt 4双结论裁决 | attempt 4技术结果进入`ready_for_review`：Worker embedding诊断PASS，覆盖核心五状态、固定pooling容器/GPU0、Server float/base64、Worker直连和三次幂等；Rust Server完整七状态契约继续FAIL，明确缺少`analyzing/downloading`。不得把前一结论用于宣称Server状态机、API Key或多租户正式兼容。cleanup、精确数据库兜底和独立post-audit均须作为Worker诊断PASS的组成部分 | D335预先冻结了双结论解释，attempt 4证据满足全部Worker诊断门且完整恢复现场，同时再次稳定复现Server拥有状态缺失。分别报告可以确认Worker能力而不改写已知Server缺陷。用户审阅详细报告并退役管理员session材料后，才把M8-EMB.7诊断标记为`accepted`。 |
 
 | D340 | M8-EMB.7 Worker诊断验收与session退役 | 用户审阅attempt 4详细报告后确认没有问题，Worker embedding诊断由`ready_for_review`更新为`accepted`。管理员session先调用`POST /auth/logout`并把清除响应写回受保护cookie jar，同一cookie访问Model list由200变401后删除文件；可选Bearer token和一次性授权均不存在。Rust Server完整状态契约、API Key和多租户兼容仍保持FAIL/开放，不因诊断验收关闭 | logout接口通过响应清除客户端cookie；写回jar后再验证401可证明本地会话材料已失效。凭据退役、独立清单校验和五端点健康复核闭合了诊断生命周期，同时保留双结论边界。 |
+
+## 2026-12-01 M8-ACC多加速卡范围与Runner行为冻结
+
+| ID | 决策项 | 已接受方案 | 理由 |
+|---|---|---|---|
+| D341 | R1多加速卡范围修订 | 在M8-B前插入M8-ACC，保留NVIDIA CUDA/A100全部既有证据并增加海光DCU/DTK x86_64与昇腾910B3/CANN arm64。每种后端分别报告可发现、可调度、可运行；国产卡首期只做单Worker、单一后端、单设备vLLM。通用AMD ROCm、其他国产厂商、Kubernetes、跨Worker和混合后端实例继续排除 | 三台主机已通过Tailscale建立控制面连通，用户要求继续纳管海光和昇腾。分级能力和独立证据避免把设备枚举误报为完整推理支持，也不改写原NVIDIA结论。本决策显式修订D003和原R1非目标。 |
+| D342 | 加速卡Provider架构 | Worker拆分`AcceleratorProvider`、`AcceleratorRegistry`、`ContainerInjector`和`RunnerCompatibility/Resolver`。设备模型区分逻辑index、稳定物理ID、运行时ID和容器注入ID；compute capability及温度、功耗等厂商字段均按能力可选。一个workload只能使用同一accelerator backend | 当前NVML、`GPU-` UUID和NVIDIA DeviceRequest假设横跨资源、planner与runtime，单加命令解析不能形成可运行支持。统一抽象先保持CUDA回归，再按Provider隔离厂商差异。 |
+| D343 | 厂商探测与原生边界 | 生产实现不依赖Python subprocess或PyO3；允许Provider隔离层动态加载厂商管理SDK并把`unsafe`/FFI限制在适配边界。`npu-smi`等CLI解析只用于只读诊断、环境盘点和早期oracle，不作为稳定生产契约 | 厂商管理库是可靠身份、指标和运行时信息的权威接口；完全禁止FFI会迫使生产代码依赖易漂移的命令文本。本决策窄化修订D007，同时保留Rust独立部署目标。 |
+| D344 | Server与Worker职责 | Server继续拥有模型规格、显式镜像覆盖、调度位置、设备类型约束和期望生命周期；Worker拥有真实硬件/运行时检测、最终Runner解析、镜像拉取与digest固定、容器注入和运行状态。注册兼容仍只校验`version`，设备/Runner兼容属于调度与启动门，不重新引入git commit身份校验 | 同一模型可能落到CUDA、DTK或CANN以及amd64/arm64，只有目标Worker知道实时运行时和平台。Server必须防止混合后端调度，但不能用全局Model镜像替各节点推导最终Runner。 |
+| D345 | Runner选择对齐Python v2.2.3 | 以部署基线commit`1cfcbbff02aacdb51f0a390378dd7bcddd9bf365`和`gpustack-runner==0.1.27.post4`为行为oracle。选择优先级固定为显式`Model.image_name`、推理后端版本配置、Worker按backend/variant/runtime/service version/platform查询catalog、无候选硬失败。Rust使用版本化catalog数据和原生算法，不执行Python；catalog标签经registry规则解析并在`if-missing`拉取后inspect为不可变digest，实际容器及本地manifest使用digest。`model deploy --image`改为可选，Lab暂时保留显式镜像 | 当前Rust只接受CLI/Server显式digest且只inspect本地镜像，与原Worker自动选择和拉取不一致。直接复现原优先级和匹配规则可以支持CUDA/DTK/CANN并保持兼容；本地digest固定增强可复现性而不改变外部选择语义。本决策取代D006作为当前Runner规则，并扩展D005。 |
+| D346 | M8-ACC阶段与真实操作边界 | M8-ACC按设计冻结、通用抽象/NVIDIA回归、双厂商只读Provider、Server调度干跑、无模型容器注入、两个独立单设备vLLM、三后端回归、多架构容器化顺序推进。先在宿主机进程验证硬件支持，再处理Worker容器化；第一种端到端国产后端在只读盘点后按镜像、注入、空闲设备证据选择。每次容器或设备操作仍需独立授权和现场空闲复核 | 海光为x86_64、昇腾为arm64，若同时引入硬件后端和Worker容器架构会难以归因。分阶段和按证据选择首个后端可降低变量；网络互通不构成GPU/NPU使用授权。 |

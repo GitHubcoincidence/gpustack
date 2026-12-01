@@ -4,7 +4,7 @@
 
 Rust Worker 负责节点资源盘点、连接 Server、提供 Worker HTTP API、协调期望状态与实际状态、管理 Docker 工作负载生命周期、检查 vLLM 健康状态、提供日志以及故障恢复。它不负责模型业务状态、调度策略、网关路由、用户授权或 vLLM 本身的实现。
 
-现有 Server 仍是 Managed 模型规格、调度位置和期望生命周期的权威来源。Runner 镜像继续承载 Python/CUDA/vLLM。Rust runtime 只替换 R1 所需的 Docker、NVML 与系统功能。
+现有 Server 仍是 Managed 模型规格、调度位置和期望生命周期的权威来源。Runner 镜像继续承载 Python、vLLM 与厂商运行时。Rust runtime 只替换所需的 Docker、加速卡资源与系统功能。
 
 ## Workspace 边界
 
@@ -27,7 +27,7 @@ rust/
 - `gpustack-cli`：命令解析、context、输出、退出码与命令路由。
 - `gpustack-client`：类型化 Server REST、watch stream、Worker 注册与 OpenAI-compatible 推理客户端。
 - `gpustack-worker`：supervisor、HTTP API、期望状态来源、reconciler、vLLM 规划、状态上报、本地状态与日志服务。
-- `gpustack-runtime`：Docker Engine API、NVML、宿主机资源信息、工作负载状态与日志原语。
+- `gpustack-runtime`：Docker Engine API、厂商加速卡适配、宿主机资源信息、工作负载状态与日志原语。
 
 在出现明确且有证据支持的依赖边界前，不增加 `common` 或 `types` crate。
 
@@ -371,7 +371,11 @@ ownership labels
 spec hash
 ```
 
-镜像选择顺序为：模型显式指定镜像、配置中的默认 vLLM 镜像、硬失败。R1 实现不导入也不调用 Python Runner catalog。
+镜像选择与固定 GPUStack v2.2.3 Python Worker 对齐，优先级依次为：模型显式 `image_name`、推理后端指定版本镜像、Worker 自动查询 Runner catalog、无兼容项时硬失败。Rust 不导入或执行 Python `gpustack-runner`，而是读取与 `gpustack-runner==0.1.27.post4` 对应的版本化 catalog 数据，并原生实现相同匹配规则。
+
+自动查询输入固定包含设备后端、设备变体、宿主运行时版本、推理服务、可选服务版本和系统平台。首批映射为 `cuda`、`dtk` 与 `cann`；昇腾还使用 `910b` 变体，平台至少区分 `linux/amd64` 与 `linux/arm64`。用户显式镜像始终具有最高优先级。最终选择发生在 Worker，因为只有 Worker 拥有实时的设备、运行时与平台事实；Server 保存模型配置、显式覆盖和调度约束，但不替各 Worker 推导最终镜像。
+
+catalog 可以返回标签。Worker 按配置应用 registry override，在镜像缺失时执行受控拉取，inspect 后把实际引用固定为 `repository@sha256:<digest>`，再写入 WorkloadSpec、spec hash 和本地 manifest。全局 `Model.image_name` 不回写某台 Worker 的解析 digest，避免同一模型跨不同加速卡类型部署时相互覆盖。后端服务版本按 Python Worker 语义回写 Model/ModelInstance；无候选项、平台不匹配、拉取失败或镜像身份不一致均 fail closed。
 
 结构化选项包括 tensor parallel size、maximum model length、GPU memory utilization、dtype、served model name、trust remote code 与 eager execution。允许重复传入受控的原始 vLLM 参数，但这些参数不能覆盖由 Worker 管理的模型路径、服务端口、GPU 分配、容器身份或 mount。
 
@@ -413,11 +417,11 @@ container ID、实时状态、错误文本以及 `spec-hash` 标签本身不参�
 ### Docker runtime 边界
 
 M5 的 `gpustack-runtime` 通过 `/var/run/docker.sock` 直接调用 Docker Engine API，
-不执行 `docker` CLI，也不依赖 Python `gpustack-runtime`、subprocess、PyO3 或 FFI。
+不执行 `docker` CLI，也不依赖 Python `gpustack-runtime`、subprocess 或 PyO3。M8-ACC 允许厂商 Provider 在隔离适配层中动态加载管理 SDK；`unsafe`/FFI 不得扩散到资源、调度、协调或容器生命周期模块，命令行文本解析只作为诊断和早期对照，不作为稳定生产契约。
 其 R1 子集包括 daemon/version 探测、image inspect/resolve、按标签枚举、container
 create/start/inspect/stop/remove、stdout/stderr log stream，以及把 Docker 状态转换为
 稳定内部类型。镜像拉取策略支持 `never`、`if-missing` 和 `always`，正式 M5 smoke
-固定为 `never` 并要求冻结 digest 已存在。
+固定为 `never` 并要求冻结 digest 已存在；M8-ACC 自动解析路径使用受控 `if-missing`，拉取后仍必须转换并固定不可变 digest。
 
 Python Worker 和已安装的第三方 `gpustack-runtime` 只作为行为 oracle。M5 不复制其
 Kubernetes、Podman、pause container、多组件 workload、CDI 抽象或不健康辅助容器；
