@@ -1,18 +1,21 @@
-//! Typed host and NVIDIA GPU resource collection.
+//! Typed host and accelerator resource collection.
 
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use std::thread;
 
 use gpustack_client::types::{
     CpuInfo, GpuCoreInfo, GpuDeviceInfo, KernelInfo, MemoryInfo, MountPointInfo,
     OperatingSystemInfo, SwapInfo, UptimeInfo, WorkerResourceStatus,
 };
-use nvml_wrapper::Nvml;
-use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 use serde::Serialize;
 use sysinfo::{Disks, System};
 use thiserror::Error;
+
+use crate::accelerator::{
+    AcceleratorDevice, AcceleratorError, AcceleratorInventory, AcceleratorRegistry,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CollectedResources {
@@ -26,6 +29,26 @@ pub trait SystemProbe: Send {
 
 pub trait GpuProbe: Send + Sync {
     fn collect_gpus(&self) -> Result<Vec<GpuDeviceInfo>, ResourceError>;
+}
+
+pub struct AcceleratorGpuProbe {
+    inventory: Arc<dyn AcceleratorInventory>,
+}
+
+impl AcceleratorGpuProbe {
+    pub fn new<I>(inventory: Arc<I>) -> Self
+    where
+        I: AcceleratorInventory + 'static,
+    {
+        Self { inventory }
+    }
+}
+
+impl GpuProbe for AcceleratorGpuProbe {
+    fn collect_gpus(&self) -> Result<Vec<GpuDeviceInfo>, ResourceError> {
+        let snapshot = self.inventory.snapshot()?;
+        Ok(snapshot.devices.iter().map(to_gpu_device_info).collect())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -230,105 +253,47 @@ fn filesystem_space_fallback(total: u64, available: u64) -> FilesystemSpace {
     }
 }
 
-pub struct NvmlGpuProbe {
-    nvml: Nvml,
-    driver_version: String,
-    runtime_version: String,
-}
-
-impl NvmlGpuProbe {
-    pub fn new() -> Result<Self, ResourceError> {
-        // A single NVML handle is retained because repeatedly loading and
-        // shutting down the driver library races concurrent API/metrics reads.
-        let nvml = Nvml::init().map_err(|error| ResourceError::Nvml(error.to_string()))?;
-        let driver_version = nvml
-            .sys_driver_version()
-            .map_err(|error| ResourceError::Nvml(error.to_string()))?;
-        let runtime_version = format_cuda_version(
-            nvml.sys_cuda_driver_version()
-                .map_err(|error| ResourceError::Nvml(error.to_string()))?,
-        );
-        Ok(Self {
-            nvml,
-            driver_version,
-            runtime_version,
-        })
-    }
-}
-
-impl GpuProbe for NvmlGpuProbe {
-    fn collect_gpus(&self) -> Result<Vec<GpuDeviceInfo>, ResourceError> {
-        let count = self
-            .nvml
-            .device_count()
-            .map_err(|error| ResourceError::Nvml(error.to_string()))?;
-        let mut devices = Vec::with_capacity(count as usize);
-        for index in 0..count {
-            let device =
-                self.nvml
-                    .device_by_index(index)
-                    .map_err(|error| ResourceError::GpuField {
-                        index,
-                        field: "device",
-                        message: error.to_string(),
-                    })?;
-            let name = required_gpu_field(index, "name", device.name())?;
-            let uuid = required_gpu_field(index, "uuid", device.uuid())?;
-            let memory = required_gpu_field(index, "memory", device.memory_info())?;
-            let capability = required_gpu_field(
-                index,
-                "compute_capability",
-                device.cuda_compute_capability(),
-            )?;
-            let cores = required_gpu_field(index, "cores", device.num_cores())?;
-            let utilization = device.utilization_rates().ok();
-            let temperature = device.temperature(TemperatureSensor::Gpu).ok();
-            devices.push(GpuDeviceInfo {
-                vendor: Some("NVIDIA".to_owned()),
-                device_type: Some("cuda".to_owned()),
-                index: Some(index),
-                device_index: index,
-                device_chip_index: 0,
-                arch_family: infer_nvidia_arch(&name).map(str::to_owned),
-                name,
-                uuid: Some(uuid),
-                driver_version: Some(self.driver_version.clone()),
-                runtime_version: Some(self.runtime_version.clone()),
-                compute_capability: Some(format!("{}.{}", capability.major, capability.minor)),
-                core: Some(GpuCoreInfo {
-                    total: Some(u64::from(cores)),
-                    utilization_rate: utilization.as_ref().map(|value| f64::from(value.gpu)),
-                }),
-                memory: Some(MemoryInfo {
-                    allocated: None,
-                    is_unified_memory: false,
-                    total: Some(memory.total),
-                    used: Some(memory.used),
-                    utilization_rate: percentage(memory.used, memory.total),
-                }),
-                temperature: temperature.map(f64::from),
-                network: None,
-            });
-        }
-        Ok(devices)
-    }
-}
-
-/// Collects the current NVIDIA inventory for the explicit diagnostic CLI command.
+/// Collects the current accelerator inventory for the explicit diagnostic CLI command.
 pub fn collect_gpu_inventory() -> Result<Vec<GpuDeviceInfo>, ResourceError> {
-    NvmlGpuProbe::new()?.collect_gpus()
+    let registry = Arc::new(AcceleratorRegistry::nvidia()?);
+    AcceleratorGpuProbe::new(registry).collect_gpus()
 }
 
-fn required_gpu_field<T>(
-    index: u32,
-    field: &'static str,
-    result: Result<T, nvml_wrapper::error::NvmlError>,
-) -> Result<T, ResourceError> {
-    result.map_err(|error| ResourceError::GpuField {
-        index,
-        field,
-        message: error.to_string(),
-    })
+fn to_gpu_device_info(device: &AcceleratorDevice) -> GpuDeviceInfo {
+    let core = (device.core_total.is_some() || device.core_utilization_rate.is_some()).then(|| {
+        GpuCoreInfo {
+            total: device.core_total,
+            utilization_rate: device.core_utilization_rate,
+        }
+    });
+    let memory =
+        (device.memory_total.is_some() || device.memory_used.is_some()).then(|| MemoryInfo {
+            allocated: None,
+            is_unified_memory: false,
+            total: device.memory_total,
+            used: device.memory_used,
+            utilization_rate: device
+                .memory_used
+                .zip(device.memory_total)
+                .and_then(|(used, total)| percentage(used, total)),
+        });
+    GpuDeviceInfo {
+        vendor: Some(device.vendor.clone()),
+        device_type: Some(device.backend.as_str().to_owned()),
+        index: Some(device.host_index),
+        device_index: device.device_index,
+        device_chip_index: device.device_chip_index,
+        arch_family: device.arch_family.clone(),
+        name: device.name.clone(),
+        uuid: Some(device.stable_id.clone()),
+        driver_version: device.driver_version.clone(),
+        runtime_version: device.runtime_version.clone(),
+        compute_capability: device.compute_capability.clone(),
+        core,
+        memory,
+        temperature: device.temperature,
+        network: None,
+    }
 }
 
 fn percentage(used: u64, total: u64) -> Option<f64> {
@@ -340,20 +305,6 @@ fn read_trimmed(path: &Path) -> Option<String> {
         .ok()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
-}
-
-fn format_cuda_version(value: i32) -> String {
-    let major = value / 1000;
-    let minor = value % 1000 / 10;
-    format!("{major}.{minor}")
-}
-
-fn infer_nvidia_arch(name: &str) -> Option<&'static str> {
-    if name.contains("A100") || name.contains("A30") || name.contains("A10") {
-        Some("Ampere")
-    } else {
-        None
-    }
 }
 
 pub(crate) fn unix_seconds_to_rfc3339(seconds: u64) -> String {
@@ -381,21 +332,16 @@ pub(crate) fn unix_seconds_to_rfc3339(seconds: u64) -> String {
 
 #[derive(Debug, Error)]
 pub enum ResourceError {
-    #[error("failed to initialize or query NVML: {0}")]
-    Nvml(String),
-    #[error("GPU {index} is missing required field {field}: {message}")]
-    GpuField {
-        index: u32,
-        field: &'static str,
-        message: String,
-    },
-    #[error("NVML returned no GPU devices")]
+    #[error(transparent)]
+    Accelerator(#[from] AcceleratorError),
+    #[error("accelerator inventory returned no devices")]
     NoGpu,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accelerator::{AcceleratorBackend, AcceleratorSnapshot, BusyState};
 
     struct FakeSystem;
 
@@ -454,6 +400,14 @@ mod tests {
         }
     }
 
+    struct FakeInventory(AcceleratorSnapshot);
+
+    impl AcceleratorInventory for FakeInventory {
+        fn snapshot(&self) -> Result<AcceleratorSnapshot, AcceleratorError> {
+            Ok(self.0.clone())
+        }
+    }
+
     #[test]
     fn fake_collectors_match_the_frozen_status_fixture() {
         let fixture: serde_json::Value = serde_json::from_slice(include_bytes!(
@@ -481,10 +435,58 @@ mod tests {
     }
 
     #[test]
-    fn timestamp_and_cuda_formatting_are_stable() {
+    fn accelerator_snapshot_preserves_the_frozen_nvidia_wire_shape() {
+        let fixture: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../../../fixtures/server-v2.2.3/worker-status-resource.request.json"
+        ))
+        .expect("resource status fixture");
+        let mut expected: Vec<GpuDeviceInfo> =
+            serde_json::from_value(fixture["status"]["gpu_devices"].clone())
+                .expect("typed GPU fixture");
+        expected.truncate(1);
+        let expected_device = expected[0].clone();
+        let expected_core = expected_device.core.as_ref().expect("GPU core fixture");
+        let expected_memory = expected_device.memory.as_ref().expect("GPU memory fixture");
+        let inventory = Arc::new(FakeInventory(AcceleratorSnapshot {
+            devices: vec![AcceleratorDevice {
+                backend: AcceleratorBackend::new(
+                    expected_device
+                        .device_type
+                        .clone()
+                        .expect("GPU backend fixture"),
+                )
+                .expect("GPU backend"),
+                vendor: expected_device.vendor.clone().expect("GPU vendor fixture"),
+                host_index: expected_device.index.expect("GPU index fixture"),
+                device_index: expected_device.device_index,
+                device_chip_index: expected_device.device_chip_index,
+                name: expected_device.name.clone(),
+                stable_id: expected_device.uuid.clone().expect("GPU UUID fixture"),
+                driver_version: expected_device.driver_version.clone(),
+                runtime_version: expected_device.runtime_version.clone(),
+                arch_family: expected_device.arch_family.clone(),
+                compute_capability: expected_device.compute_capability.clone(),
+                core_total: expected_core.total,
+                core_utilization_rate: expected_core.utilization_rate,
+                memory_total: expected_memory.total,
+                memory_used: expected_memory.used,
+                temperature: expected_device.temperature,
+                busy: BusyState::Unknown {
+                    reason: "not needed for resource reporting".to_owned(),
+                },
+            }],
+        }));
+
+        let actual = AcceleratorGpuProbe::new(inventory)
+            .collect_gpus()
+            .expect("mapped GPU inventory");
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn timestamp_formatting_is_stable() {
         assert_eq!(unix_seconds_to_rfc3339(0), "1970-01-01T00:00:00Z");
-        assert_eq!(format_cuda_version(13_000), "13.0");
-        assert_eq!(infer_nvidia_arch("NVIDIA A100 80GB PCIe"), Some("Ampere"));
     }
 
     #[test]

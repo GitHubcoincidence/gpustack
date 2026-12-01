@@ -9,7 +9,8 @@ use super::{
     LAB_SCHEMA_VERSION, LabCleanupPlan, LabClock, LabDeployRequest, LabDeployment, LabError,
     LabGpu, LabGpuProbe, LabHttpClient, LabIdSource, LabInferRequest, LabInferenceResponse,
     LabLogLine, LabOwner, LabState, LabStatus, LabStore, LabStoreSession, ModelPathResolver,
-    NvmlLabGpuProbe, PortProbe, ReqwestLabHttpClient, SystemLabClock, TcpPortProbe, log_options,
+    PortProbe, RegistryLabGpuProbe, ReqwestLabHttpClient, SystemLabClock, TcpPortProbe,
+    log_options,
 };
 use crate::WorkerConfig;
 use crate::runtime_core::{
@@ -638,7 +639,7 @@ pub struct LabEnvironment {
     runtime: DockerRuntime,
     store: FsLabStore,
     paths: FsModelPathResolver,
-    gpus: NvmlLabGpuProbe,
+    gpus: RegistryLabGpuProbe,
     ports: TcpPortProbe,
     http: ReqwestLabHttpClient,
     clock: SystemLabClock,
@@ -652,7 +653,7 @@ impl LabEnvironment {
             runtime: DockerRuntime::connect(&config.docker_socket, request_timeout)?,
             store: FsLabStore::new(config.data_dir.join("lab")),
             paths: FsModelPathResolver,
-            gpus: NvmlLabGpuProbe,
+            gpus: RegistryLabGpuProbe::nvidia()?,
             ports: TcpPortProbe,
             http: ReqwestLabHttpClient::new(request_timeout)?,
             clock: SystemLabClock,

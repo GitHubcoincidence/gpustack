@@ -18,7 +18,7 @@ pub use port::{
 };
 pub use reconciler::{
     ManagedClock, ManagedGpuProbe, ManagedRuntimeApi, ManagedRuntimeCoordinator,
-    ManagedRuntimeError, ManagedRuntimeOutcome, ManagedRuntimeResult, NvmlManagedGpuProbe,
+    ManagedRuntimeError, ManagedRuntimeOutcome, ManagedRuntimeResult, RegistryManagedGpuProbe,
     SystemManagedClock, run_production_managed_runtime,
 };
 pub use registry::{ManagedRegistryError, ManagedRoute, ManagedRuntimeRegistry};

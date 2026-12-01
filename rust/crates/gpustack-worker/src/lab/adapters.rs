@@ -1,13 +1,16 @@
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use nvml_wrapper::Nvml;
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::accelerator::{
+    AcceleratorBackend, AcceleratorInventory, AcceleratorRegistry, BusyState,
+};
 use crate::runtime_core::{VllmHealthFuture, VllmHealthProbe};
 
 use super::{
@@ -41,37 +44,59 @@ impl ModelPathResolver for FsModelPathResolver {
     }
 }
 
-#[derive(Debug, Default)]
-pub struct NvmlLabGpuProbe;
+#[derive(Clone)]
+pub struct RegistryLabGpuProbe {
+    inventory: Arc<dyn AcceleratorInventory>,
+}
 
-impl LabGpuProbe for NvmlLabGpuProbe {
+impl RegistryLabGpuProbe {
+    pub fn nvidia() -> Result<Self, LabError> {
+        let registry =
+            AcceleratorRegistry::nvidia().map_err(|error| LabError::Gpu(error.to_string()))?;
+        Ok(Self::new(Arc::new(registry)))
+    }
+
+    pub fn new<I>(inventory: Arc<I>) -> Self
+    where
+        I: AcceleratorInventory + 'static,
+    {
+        Self { inventory }
+    }
+}
+
+impl LabGpuProbe for RegistryLabGpuProbe {
     fn resolve(&self, selector: &str) -> Result<LabGpu, LabError> {
-        let nvml = Nvml::init().map_err(|error| LabError::Gpu(error.to_string()))?;
-        let count = nvml
-            .device_count()
+        let snapshot = self
+            .inventory
+            .snapshot()
             .map_err(|error| LabError::Gpu(error.to_string()))?;
         let index_selector = selector.parse::<u32>().ok();
         let mut selected = None;
-        for index in 0..count {
-            let device = nvml
-                .device_by_index(index)
-                .map_err(|error| LabError::Gpu(error.to_string()))?;
-            let uuid = device
-                .uuid()
-                .map_err(|error| LabError::Gpu(error.to_string()))?;
-            if index_selector == Some(index) || selector == uuid {
+        for device in snapshot
+            .devices
+            .into_iter()
+            .filter(|device| device.backend.as_str() == AcceleratorBackend::CUDA)
+        {
+            if index_selector == Some(device.host_index) || selector == device.stable_id {
                 if selected.is_some() {
                     return Err(LabError::Gpu(
                         "GPU selector matched more than one device".to_string(),
                     ));
                 }
-                let processes = device
-                    .running_compute_processes()
-                    .map_err(|error| LabError::Gpu(error.to_string()))?;
+                let running_compute_processes = match device.busy {
+                    BusyState::Idle => 0,
+                    BusyState::Busy { process_count } => process_count,
+                    BusyState::Unknown { reason } => {
+                        return Err(LabError::Gpu(format!(
+                            "cannot determine whether CUDA accelerator {} is idle: {reason}",
+                            device.stable_id
+                        )));
+                    }
+                };
                 selected = Some(LabGpu {
-                    host_index: index,
-                    uuid,
-                    running_compute_processes: processes.len(),
+                    host_index: device.host_index,
+                    uuid: device.stable_id,
+                    running_compute_processes,
                 });
             }
         }
@@ -236,6 +261,64 @@ impl LabHttpClient for ReqwestLabHttpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accelerator::{AcceleratorDevice, AcceleratorError, AcceleratorSnapshot};
+
+    struct FakeInventory(AcceleratorSnapshot);
+
+    impl AcceleratorInventory for FakeInventory {
+        fn snapshot(&self) -> Result<AcceleratorSnapshot, AcceleratorError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    fn cuda_device(busy: BusyState) -> AcceleratorDevice {
+        AcceleratorDevice {
+            backend: AcceleratorBackend::cuda(),
+            vendor: "NVIDIA".to_owned(),
+            host_index: 0,
+            device_index: 0,
+            device_chip_index: 0,
+            name: "NVIDIA A100".to_owned(),
+            stable_id: "GPU-fixture".to_owned(),
+            driver_version: Some("580.178.04".to_owned()),
+            runtime_version: Some("13.0".to_owned()),
+            arch_family: Some("Ampere".to_owned()),
+            compute_capability: Some("8.0".to_owned()),
+            core_total: Some(6912),
+            core_utilization_rate: Some(0.0),
+            memory_total: Some(80 * 1024 * 1024 * 1024),
+            memory_used: Some(0),
+            temperature: Some(30.0),
+            busy,
+        }
+    }
+
+    #[test]
+    fn registry_gpu_probe_maps_known_busy_state() {
+        let probe = RegistryLabGpuProbe::new(Arc::new(FakeInventory(AcceleratorSnapshot {
+            devices: vec![cuda_device(BusyState::Busy { process_count: 2 })],
+        })));
+
+        let gpu = probe.resolve("0").expect("resolved CUDA device");
+
+        assert_eq!(gpu.uuid, "GPU-fixture");
+        assert_eq!(gpu.running_compute_processes, 2);
+    }
+
+    #[test]
+    fn registry_gpu_probe_fails_closed_when_busy_state_is_unknown() {
+        let probe = RegistryLabGpuProbe::new(Arc::new(FakeInventory(AcceleratorSnapshot {
+            devices: vec![cuda_device(BusyState::Unknown {
+                reason: "process query unavailable".to_owned(),
+            })],
+        })));
+
+        let error = probe
+            .resolve("GPU-fixture")
+            .expect_err("unknown busy state");
+
+        assert!(error.to_string().contains("cannot determine"));
+    }
 
     #[test]
     fn model_path_resolver_follows_symlinks_to_visible_directories() {

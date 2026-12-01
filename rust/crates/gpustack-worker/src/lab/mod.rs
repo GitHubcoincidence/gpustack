@@ -19,8 +19,8 @@ use crate::runtime_core::{RuntimeCoreError, VllmHealthProbe};
 use crate::workload::{VllmOptions, WorkloadError, WorkloadSpecV2};
 
 pub use adapters::{
-    FsModelPathResolver, KernelUuidSource, NvmlLabGpuProbe, ReqwestLabHttpClient, SystemLabClock,
-    TcpPortProbe,
+    FsModelPathResolver, KernelUuidSource, RegistryLabGpuProbe, ReqwestLabHttpClient,
+    SystemLabClock, TcpPortProbe,
 };
 pub use service::{LabEnvironment, LabService};
 pub use store::FsLabStore;

@@ -18,10 +18,12 @@ use gpustack_runtime::docker::{
     ContainerLogOptions, ContainerRuntime, ContainerState, DockerRuntime, RuntimeError,
     RuntimeLogStreamKind,
 };
-use nvml_wrapper::Nvml;
 use thiserror::Error;
 use tokio::sync::watch;
 
+use crate::accelerator::{
+    AcceleratorBackend, AcceleratorInventory, AcceleratorRegistry, BusyState,
+};
 use crate::config::WorkerConfig;
 use crate::control::DesiredState;
 use crate::lab::ReqwestLabHttpClient;
@@ -54,6 +56,7 @@ pub async fn run_production_managed_runtime<F>(
     config: WorkerConfig,
     desired: watch::Receiver<DesiredState>,
     shutdown: watch::Receiver<bool>,
+    accelerators: Arc<AcceleratorRegistry>,
     registry: Arc<ManagedRuntimeRegistry>,
     observe: F,
 ) -> Result<(), ManagedRuntimeError>
@@ -81,7 +84,7 @@ where
         current_container_user()?,
         runtime,
         health,
-        NvmlManagedGpuProbe,
+        RegistryManagedGpuProbe::new(accelerators),
         store,
         SystemManagedClock,
         Arc::clone(&registry),
@@ -179,30 +182,46 @@ pub trait ManagedGpuProbe: Send + Sync + 'static {
     fn snapshot(&self) -> Result<Vec<ManagedGpu>, ManagedRuntimeError>;
 }
 
-#[derive(Debug, Default)]
-pub struct NvmlManagedGpuProbe;
+#[derive(Clone)]
+pub struct RegistryManagedGpuProbe {
+    inventory: Arc<dyn AcceleratorInventory>,
+}
 
-impl ManagedGpuProbe for NvmlManagedGpuProbe {
+impl RegistryManagedGpuProbe {
+    pub fn new<I>(inventory: Arc<I>) -> Self
+    where
+        I: AcceleratorInventory + 'static,
+    {
+        Self { inventory }
+    }
+}
+
+impl ManagedGpuProbe for RegistryManagedGpuProbe {
     fn snapshot(&self) -> Result<Vec<ManagedGpu>, ManagedRuntimeError> {
-        let nvml = Nvml::init().map_err(|error| ManagedRuntimeError::Gpu(error.to_string()))?;
-        let count = nvml
-            .device_count()
+        let snapshot = self
+            .inventory
+            .snapshot()
             .map_err(|error| ManagedRuntimeError::Gpu(error.to_string()))?;
-        let mut gpus = Vec::with_capacity(count as usize);
-        for index in 0..count {
-            let device = nvml
-                .device_by_index(index)
-                .map_err(|error| ManagedRuntimeError::Gpu(error.to_string()))?;
-            let uuid = device
-                .uuid()
-                .map_err(|error| ManagedRuntimeError::Gpu(error.to_string()))?;
-            let processes = device
-                .running_compute_processes()
-                .map_err(|error| ManagedRuntimeError::Gpu(error.to_string()))?;
+        let mut gpus = Vec::new();
+        for device in snapshot
+            .devices
+            .into_iter()
+            .filter(|device| device.backend.as_str() == AcceleratorBackend::CUDA)
+        {
+            let running_compute_processes = match device.busy {
+                BusyState::Idle => 0,
+                BusyState::Busy { process_count } => process_count,
+                BusyState::Unknown { reason } => {
+                    return Err(ManagedRuntimeError::Gpu(format!(
+                        "cannot determine whether CUDA accelerator {} is idle: {reason}",
+                        device.stable_id
+                    )));
+                }
+            };
             gpus.push(ManagedGpu {
-                host_index: index,
-                uuid,
-                running_compute_processes: processes.len(),
+                host_index: device.host_index,
+                uuid: device.stable_id,
+                running_compute_processes,
             });
         }
         Ok(gpus)
@@ -1537,7 +1556,65 @@ mod tests {
     };
 
     use super::*;
+    use crate::accelerator::{AcceleratorDevice, AcceleratorError, AcceleratorSnapshot};
     use crate::workload::{LABEL_MODE, LABEL_SPEC_HASH};
+
+    struct FakeAcceleratorInventory(AcceleratorSnapshot);
+
+    impl AcceleratorInventory for FakeAcceleratorInventory {
+        fn snapshot(&self) -> Result<AcceleratorSnapshot, AcceleratorError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    fn cuda_device(busy: BusyState) -> AcceleratorDevice {
+        AcceleratorDevice {
+            backend: AcceleratorBackend::cuda(),
+            vendor: "NVIDIA".to_owned(),
+            host_index: 0,
+            device_index: 0,
+            device_chip_index: 0,
+            name: "NVIDIA A100".to_owned(),
+            stable_id: "GPU-fixture".to_owned(),
+            driver_version: Some("580.178.04".to_owned()),
+            runtime_version: Some("13.0".to_owned()),
+            arch_family: Some("Ampere".to_owned()),
+            compute_capability: Some("8.0".to_owned()),
+            core_total: Some(6912),
+            core_utilization_rate: Some(0.0),
+            memory_total: Some(80 * 1024 * 1024 * 1024),
+            memory_used: Some(0),
+            temperature: Some(30.0),
+            busy,
+        }
+    }
+
+    #[test]
+    fn registry_gpu_probe_maps_known_busy_state() {
+        let probe =
+            RegistryManagedGpuProbe::new(Arc::new(FakeAcceleratorInventory(AcceleratorSnapshot {
+                devices: vec![cuda_device(BusyState::Busy { process_count: 2 })],
+            })));
+
+        let gpus = probe.snapshot().expect("managed CUDA inventory");
+
+        assert_eq!(gpus[0].uuid, "GPU-fixture");
+        assert_eq!(gpus[0].running_compute_processes, 2);
+    }
+
+    #[test]
+    fn registry_gpu_probe_fails_closed_when_busy_state_is_unknown() {
+        let probe =
+            RegistryManagedGpuProbe::new(Arc::new(FakeAcceleratorInventory(AcceleratorSnapshot {
+                devices: vec![cuda_device(BusyState::Unknown {
+                    reason: "process query unavailable".to_owned(),
+                })],
+            })));
+
+        let error = probe.snapshot().expect_err("unknown busy state");
+
+        assert!(error.to_string().contains("cannot determine"));
+    }
 
     #[derive(Clone)]
     struct FakeApi {

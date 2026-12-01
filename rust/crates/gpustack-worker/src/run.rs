@@ -20,6 +20,7 @@ use thiserror::Error;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch};
 
+use crate::accelerator::{AcceleratorBackend, AcceleratorRegistry};
 use crate::config::WorkerConfig;
 use crate::control::{ControlLoopConfig, ControlLoopConfigError, WorkerControlPlane};
 use crate::identity::{
@@ -34,7 +35,7 @@ use crate::managed::{
 use crate::metrics::{MetricIdentity, MetricsState, router as metrics_router};
 use crate::readiness::{ReadinessGate, WorkerReadiness};
 use crate::resources::{
-    CollectedResources, NvmlGpuProbe, ResourceCollector, ResourceError, SysinfoProbe,
+    AcceleratorGpuProbe, CollectedResources, ResourceCollector, ResourceError, SysinfoProbe,
 };
 use crate::signal::{ShutdownSignal, wait_for_shutdown};
 use crate::supervisor::{SupervisedTaskExit, WorkerSupervisor};
@@ -479,7 +480,11 @@ where
         .ok_or(WorkerRunError::MissingConfiguration("token_file"))?;
     let registration_token = CredentialStore::new(token_file).load()?;
     let resolver = LocalModelResolver::new();
-    let mut collector = ResourceCollector::new(SysinfoProbe::new(), NvmlGpuProbe::new()?);
+    let accelerators = Arc::new(AcceleratorRegistry::nvidia().map_err(ResourceError::from)?);
+    let mut collector = ResourceCollector::new(
+        SysinfoProbe::new(),
+        AcceleratorGpuProbe::new(Arc::clone(&accelerators)),
+    );
     let initial_resources = collector.collect()?;
     verify_gpu_inventory(&initial_resources)?;
     set_readiness(&readiness, ReadinessGate::Resources, true);
@@ -641,6 +646,7 @@ where
     let runtime_worker_uuid = identity.worker_uuid.clone();
     let runtime_worker_ip = profile.worker_ip;
     let runtime_worker_id = identity.id;
+    let runtime_accelerators = Arc::clone(&accelerators);
     let runtime_registry_for_task = Arc::clone(&runtime_registry);
     supervisor.add("managed_runtime", async move {
         run_production_managed_runtime(
@@ -652,6 +658,7 @@ where
             runtime_config,
             desired_runtime,
             runtime_shutdown,
+            runtime_accelerators,
             runtime_registry_for_task,
             |result| {
                 let _ = runtime_tx.send(result);
@@ -922,17 +929,22 @@ fn verify_gpu_inventory(resources: &CollectedResources) -> Result<(), WorkerRunE
         ));
     }
     if gpus.iter().any(|gpu| {
-        gpu.name.is_empty()
+        let common_identity_is_incomplete = gpu.name.is_empty()
+            || gpu.vendor.as_deref().is_none_or(str::is_empty)
+            || gpu.device_type.as_deref().is_none_or(str::is_empty)
             || gpu.uuid.as_deref().is_none_or(str::is_empty)
             || gpu
                 .memory
                 .as_ref()
                 .and_then(|memory| memory.total)
-                .is_none()
-            || gpu.compute_capability.as_deref().is_none_or(str::is_empty)
+                .is_none();
+        let provider_identity_is_incomplete = gpu.device_type.as_deref()
+            == Some(AcceleratorBackend::CUDA)
+            && gpu.compute_capability.as_deref().is_none_or(str::is_empty);
+        common_identity_is_incomplete || provider_identity_is_incomplete
     }) {
         return Err(WorkerRunError::SafetyInvariant(
-            "GPU identity fields must be complete",
+            "accelerator identity fields must be complete",
         ));
     }
     Ok(())
@@ -1175,6 +1187,31 @@ mod tests {
             .expect("GPU devices")
             .clear();
         assert!(verify_gpu_inventory(&resources).is_err());
+    }
+
+    #[test]
+    fn non_cuda_inventory_does_not_require_compute_capability() {
+        let status: WorkerResourceStatus = serde_json::from_slice(include_bytes!(
+            "../../../fixtures/server-v2.2.3/worker-status-resource.request.json"
+        ))
+        .map(|value: serde_json::Value| serde_json::from_value(value["status"].clone()))
+        .expect("fixture envelope")
+        .expect("fixture status");
+        let mut resources = CollectedResources {
+            machine_id: Some("contract-machine-id".to_owned()),
+            status,
+        };
+        let device = resources
+            .status
+            .gpu_devices
+            .as_mut()
+            .and_then(|devices| devices.first_mut())
+            .expect("accelerator fixture");
+        device.vendor = Some("Huawei".to_owned());
+        device.device_type = Some(AcceleratorBackend::CANN.to_owned());
+        device.compute_capability = None;
+
+        verify_gpu_inventory(&resources).expect("provider-neutral inventory");
     }
 
     #[test]
