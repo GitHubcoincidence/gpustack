@@ -529,9 +529,16 @@ M8-ACC.0现为`accepted`。M8-ACC.1按D347拆分：1A已在提交`8655c45b`和li
 `RunnerResolver`及显式digest候选，并让Managed与Lab共用这些边界。`WorkloadSpecV2`仍是CUDA
 兼容格式，序列化、spec hash、ownership和NVIDIA DeviceRequest保持不变。90服务器使用Rust
 1.99.1完成格式、工作区编译、271项测试及全target Clippy验证；M8-ACC.1现为
-`implemented_and_verified`。下一步进入M8-ACC.2，只允许先盘点海光与昇腾只读Provider输入并
-冻结各自SDK适配边界；任何文档或离线验收均不得自动启动容器、修改Server、占用设备或进入真实
-推理。
+`implemented_and_verified`。
+
+M8-ACC.2按D349拆分厂商子门。海光子门已在提交`607e3e3e`、格式提交`7b522168`和进程快照修复
+`b5a8496a`实现并验证：新增隔离的最小ROCm SMI动态FFI、`HygonProvider`与系统registry自动发现，
+Worker资源采集、统一`worker run`和Lab共享同一Provider。90服务器使用Rust 1.99.1通过格式、
+工作区编译、274项测试和全target Clippy；最终二进制在海光Z100L双卡主机与`hy-smi`逐字段对照
+通过，海光能力等级为`discoverable`。昇腾子门因主机暂时不可连接保持
+`waiting_for_connectivity`，所以M8-ACC.2总状态仍为`partially_implemented`。海光下一步最多进入
+M8-ACC.3H Server状态与调度干跑讨论；未完成独立门和授权前不得创建容器、修改Server、占用设备
+或进入推理，也不得把海光结果外推为昇腾证据。
 
 每个真实阶段都使用独立 preflight、窗口外 watchdog、正常 cleanup 和独立 post-audit。M8-C～F
 分别需要精确授权；前一阶段通过不能自动授权下一阶段。非特权 NVML 失败时必须停在诊断边界，

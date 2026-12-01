@@ -8852,3 +8852,38 @@
 - 当前停止位置：`M8-ACC.1 implemented_and_verified / M8-ACC.2 pending`。下一步先分别审计海光
   x86_64与昇腾arm64的SDK、驱动、运行时和只读管理库输入，再冻结Provider实现方案；该状态不授权
   容器、Server写入或设备计算。
+
+### 2026-12-01：M8-ACC.2H海光DTK只读Provider
+
+- 范围裁决：昇腾主机暂时不可连接，按D349把M8-ACC.2拆为独立厂商子门，先完成海光而不把总阶段
+  标为完成。本次只读取海光硬件与管理库并执行跨主机二进制探测，没有注册Worker、修改Server、
+  创建容器、拉取镜像或执行设备计算。
+- 环境盘点：海光主机`openeuler-dcu`为openEuler 24.03、x86_64、glibc 2.38；安装HYHAL
+  6.3.31-V1.5.4、ROCM-SMI-LIB 7.6.0-0.9和`librocm_smi64.so`。两张PCI设备`1d94:55b7`
+  映射为`0000:05:00.0`/`card1`/`renderD128`和`0000:06:00.0`/`card2`/`renderD129`；Docker只
+  配置`runc`，本门未尝试厂商容器runtime。
+- 实现：提交`607e3e3e`新增内部crate`gpustack-accelerator-smi`，以私有FFI模块动态加载最小ROCm
+  SMI ABI；安全包装层和其余crate拒绝`unsafe`。`HygonProvider`产出vendor=`hygon`、backend=`dtk`、
+  稳定`GPU-{unique_id_hex}`、BDF对应card index、驱动/runtime、gfx、计算单元、显存、利用率、温度
+  及`Idle/Busy/Unknown`。提交`7b522168`完成格式化，提交`b5a8496a`按厂商枚举值处理
+  `RSMI_STATUS_INSUFFICIENT_SIZE=11`并重试变化中的进程快照，查询失败保持`Unknown`。
+- 代码接入：`AcceleratorRegistry::system()`在管理库存在时加载海光Provider，并保留NVIDIA Provider；
+  Worker资源采集、统一`worker run`、Lab探测和Lab服务均切换到系统registry。NVIDIA注入器、
+  `WorkloadSpecV2`、spec hash和ownership未改变；海光ContainerInjector、Runner catalog和Server线
+  协议不属于本门。
+- 90构建门：最终代码HEAD`b5a8496aa4b7b39be3e9d1ac34de5bad732a4c03`使用Rust/Cargo 1.99.1
+  通过`cargo fmt --check`、`cargo check --workspace --locked --offline`、全工作区274项测试及
+  `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`；单/双GPU NVIDIA
+  characterization hash保持稳定。最终debug二进制SHA-256为
+  `9ccee887a6f4c790210cc6a3c6983f07ff1a16d8283f75f05d78214d064283b9`。
+- 真实主机对照：该二进制在海光节点执行`worker gpu list --output json`发现两张`ZIFANG`/Z100L，
+  stable ID分别为`GPU-6f0cb08eb50618c1`和`GPU-6f8750a19eee21e1`，host index为0/1、device
+  index为1/2、gfx为`gfx916`、每卡60个计算单元、总显存34,342,961,152字节、已用2,150,400
+  字节、利用率0%、温度31°C且占用为空闲。紧邻执行的`hy-smi`在唯一ID、PCI、计算单元、可用显存、
+  利用率、温度和无KFD进程上逐项一致。
+- 后置审计：海光节点两个精确临时二进制已删除；`gpustack-rs`和Cargo进程、运行容器及KFD计算进程
+  均为零。未停止或修改任何既有服务。Windows工作站生成的传输副本位于仓库外临时目录，不属于Git
+  工作树或服务器运行态。
+- 当前停止位置：`M8-ACC.2H discoverable implemented_and_verified / M8-ACC.2A
+  waiting_for_connectivity / M8-ACC.2 partially_implemented`。下一步先评审M8-ACC.3H海光Server状态与
+  调度干跑；`schedulable`和`runnable`仍未获得证据。
