@@ -73,32 +73,21 @@ impl Api {
             message: error.to_string(),
         })?;
         let init = load_required::<InitFn>(&library, b"rsmi_init\0", "rsmi_init")?;
-        let shutdown = load_required::<ShutdownFn>(
-            &library,
-            b"rsmi_shut_down\0",
-            "rsmi_shut_down",
-        )?;
+        let shutdown =
+            load_required::<ShutdownFn>(&library, b"rsmi_shut_down\0", "rsmi_shut_down")?;
         let api = Self {
             device_count: load_required(
                 &library,
                 b"rsmi_num_monitor_devices\0",
                 "rsmi_num_monitor_devices",
             )?,
-            device_name: load_required(
-                &library,
-                b"rsmi_dev_name_get\0",
-                "rsmi_dev_name_get",
-            )?,
+            device_name: load_required(&library, b"rsmi_dev_name_get\0", "rsmi_dev_name_get")?,
             unique_id: load_required(
                 &library,
                 b"rsmi_dev_unique_id_get\0",
                 "rsmi_dev_unique_id_get",
             )?,
-            pci_id: load_required(
-                &library,
-                b"rsmi_dev_pci_id_get\0",
-                "rsmi_dev_pci_id_get",
-            )?,
+            pci_id: load_required(&library, b"rsmi_dev_pci_id_get\0", "rsmi_dev_pci_id_get")?,
             memory_total: load_required(
                 &library,
                 b"rsmi_dev_memory_total_get\0",
@@ -119,10 +108,7 @@ impl Api {
                 b"rsmi_dev_temp_metric_get\0",
                 "rsmi_dev_temp_metric_get",
             )?,
-            graphics_version: load_optional(
-                &library,
-                b"rsmi_dev_target_graphics_version_get\0",
-            ),
+            graphics_version: load_optional(&library, b"rsmi_dev_target_graphics_version_get\0"),
             compute_units: load_optional(&library, b"rsmi_dev_cu_num_get\0"),
             process_info: load_required(
                 &library,
@@ -202,16 +188,8 @@ impl Api {
             name,
             unique_id: required_u64("rsmi_dev_unique_id_get", self.unique_id, index)?,
             bdf_id: required_u64("rsmi_dev_pci_id_get", self.pci_id, index)?,
-            memory_total: required_memory(
-                "rsmi_dev_memory_total_get",
-                self.memory_total,
-                index,
-            )?,
-            memory_used: required_memory(
-                "rsmi_dev_memory_usage_get",
-                self.memory_used,
-                index,
-            )?,
+            memory_total: required_memory("rsmi_dev_memory_total_get", self.memory_total, index)?,
+            memory_used: required_memory("rsmi_dev_memory_usage_get", self.memory_used, index)?,
             utilization_percent: optional_u32(self.busy_percent, index),
             temperature_millicelsius: optional_temperature(self.temperature, index),
             graphics_version: self
@@ -255,11 +233,7 @@ fn check(operation: &'static str, status: i32) -> Result<(), RocmSmiError> {
         .ok_or_else(|| RocmSmiError::status(operation, status))
 }
 
-fn required_u64(
-    operation: &'static str,
-    function: U64Fn,
-    index: u32,
-) -> Result<u64, RocmSmiError> {
+fn required_u64(operation: &'static str, function: U64Fn, index: u32) -> Result<u64, RocmSmiError> {
     let mut value = 0;
     check(operation, unsafe { function(index, &mut value) })?;
     Ok(value)
@@ -307,7 +281,5 @@ fn load_required<T: Copy>(
 
 fn load_optional<T: Copy>(library: &Library, symbol: &'static [u8]) -> Option<T> {
     // SAFETY: Optional symbols use the same header-derived signatures as required ones.
-    unsafe { library.get::<T>(symbol) }
-        .ok()
-        .map(|value| *value)
+    unsafe { library.get::<T>(symbol) }.ok().map(|value| *value)
 }

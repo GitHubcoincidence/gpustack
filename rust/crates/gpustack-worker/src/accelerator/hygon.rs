@@ -32,8 +32,8 @@ impl HygonProvider {
 
     fn from_path(path: &Path) -> Result<Self, AcceleratorError> {
         let backend = AcceleratorBackend::new(AcceleratorBackend::DTK)?;
-        let smi = RocmSmi::open(path)
-            .map_err(|error| AcceleratorError::provider(&backend, error))?;
+        let smi =
+            RocmSmi::open(path).map_err(|error| AcceleratorError::provider(&backend, error))?;
         Ok(Self {
             backend,
             smi,
@@ -62,8 +62,7 @@ impl AcceleratorProvider for HygonProvider {
             .into_iter()
             .map(|device| {
                 let bdf = format_bdf(device.bdf_id);
-                let card_index = drm_index(&self.sysfs_root, &bdf, "card")
-                    .unwrap_or(device.index);
+                let card_index = drm_index(&self.sysfs_root, &bdf, "card").unwrap_or(device.index);
                 let busy = match device.process_count {
                     Some(0) => BusyState::Idle,
                     Some(process_count) => BusyState::Busy { process_count },
@@ -176,7 +175,10 @@ mod tests {
         assert_eq!(format_bdf(0x600), "0000:06:00.0");
         assert_eq!(format_graphics_version(916), "gfx916");
         assert_eq!(format_graphics_version(0x24a0), "gfx24a0");
-        assert_eq!(brief_version("6.3.31-V1.5.4 20260815"), Some("6.3".to_owned()));
+        assert_eq!(
+            brief_version("6.3.31-V1.5.4 20260815"),
+            Some("6.3".to_owned())
+        );
     }
 
     #[test]
@@ -187,9 +189,6 @@ mod tests {
         fs::create_dir_all(drm.join("renderD128")).expect("render directory");
 
         assert_eq!(drm_index(temp.path(), "0000:05:00.0", "card"), Some(1));
-        assert_eq!(
-            drm_index(temp.path(), "0000:05:00.0", "renderD"),
-            Some(128)
-        );
+        assert_eq!(drm_index(temp.path(), "0000:05:00.0", "renderD"), Some(128));
     }
 }
