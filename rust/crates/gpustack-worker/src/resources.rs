@@ -260,7 +260,7 @@ pub fn collect_gpu_inventory() -> Result<Vec<GpuDeviceInfo>, ResourceError> {
 }
 
 fn to_gpu_device_info(device: &AcceleratorDevice) -> GpuDeviceInfo {
-    let core = (device.core_total.is_some() || device.core_utilization_rate.is_some()).then(|| {
+    let core = (device.core_total.is_some() || device.core_utilization_rate.is_some()).then_some({
         GpuCoreInfo {
             total: device.core_total,
             utilization_rate: device.core_utilization_rate,
