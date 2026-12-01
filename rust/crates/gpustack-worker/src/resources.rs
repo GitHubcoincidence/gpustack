@@ -255,7 +255,7 @@ fn filesystem_space_fallback(total: u64, available: u64) -> FilesystemSpace {
 
 /// Collects the current accelerator inventory for the explicit diagnostic CLI command.
 pub fn collect_gpu_inventory() -> Result<Vec<GpuDeviceInfo>, ResourceError> {
-    let registry = Arc::new(AcceleratorRegistry::nvidia()?);
+    let registry = Arc::new(AcceleratorRegistry::system()?);
     AcceleratorGpuProbe::new(registry).collect_gpus()
 }
 

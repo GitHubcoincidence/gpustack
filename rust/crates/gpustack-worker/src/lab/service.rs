@@ -679,7 +679,7 @@ pub struct LabEnvironment {
 impl LabEnvironment {
     pub fn new(config: &WorkerConfig, request_timeout: Duration) -> Result<Self, LabError> {
         let accelerators = Arc::new(
-            AcceleratorRegistry::nvidia().map_err(|error| LabError::Gpu(error.to_string()))?,
+            AcceleratorRegistry::system().map_err(|error| LabError::Gpu(error.to_string()))?,
         );
         Ok(Self {
             runtime: DockerRuntime::connect(&config.docker_socket, request_timeout)?,

@@ -480,7 +480,7 @@ where
         .ok_or(WorkerRunError::MissingConfiguration("token_file"))?;
     let registration_token = CredentialStore::new(token_file).load()?;
     let resolver = LocalModelResolver::new();
-    let accelerators = Arc::new(AcceleratorRegistry::nvidia().map_err(ResourceError::from)?);
+    let accelerators = Arc::new(AcceleratorRegistry::system().map_err(ResourceError::from)?);
     let container_injectors = Arc::new(ContainerInjectorRegistry::nvidia());
     let mut collector = ResourceCollector::new(
         SysinfoProbe::new(),

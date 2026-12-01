@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 axum.workspace = true
 futures-util.workspace = true
+gpustack-accelerator-smi = { path = "../gpustack-accelerator-smi" }
 gpustack-client = { path = "../gpustack-client" }
 gpustack-runtime = { path = "../gpustack-runtime" }
 nvml-wrapper.workspace = true

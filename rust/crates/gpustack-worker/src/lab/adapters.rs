@@ -52,7 +52,7 @@ pub struct RegistryLabGpuProbe {
 impl RegistryLabGpuProbe {
     pub fn nvidia() -> Result<Self, LabError> {
         let registry =
-            AcceleratorRegistry::nvidia().map_err(|error| LabError::Gpu(error.to_string()))?;
+            AcceleratorRegistry::system().map_err(|error| LabError::Gpu(error.to_string()))?;
         Ok(Self::new(Arc::new(registry)))
     }
 

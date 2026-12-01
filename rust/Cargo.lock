@@ -700,6 +700,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpustack-accelerator-smi"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "gpustack-cli"
 version = "0.1.0"
 dependencies = [
@@ -748,6 +756,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "futures-util",
+ "gpustack-accelerator-smi",
  "gpustack-client",
  "gpustack-runtime",
  "libc",

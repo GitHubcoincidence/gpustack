@@ -1,5 +1,6 @@
 //! Vendor-neutral accelerator discovery and inventory contracts.
 
+mod hygon;
 mod nvidia;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,6 +10,7 @@ use std::sync::Arc;
 use gpustack_runtime::docker::{BindMountSpec, ContainerDeviceMapping, ContainerDeviceRequest};
 use thiserror::Error;
 
+pub use hygon::HygonProvider;
 pub use nvidia::{NvidiaContainerInjector, NvidiaProvider};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -215,6 +217,19 @@ impl AcceleratorRegistry {
 
     pub fn nvidia() -> Result<Self, AcceleratorError> {
         Self::new(vec![Arc::new(NvidiaProvider::new()?)])
+    }
+
+    pub fn system() -> Result<Self, AcceleratorError> {
+        let mut providers: Vec<Arc<dyn AcceleratorProvider>> = Vec::new();
+        if let Some(provider) = HygonProvider::discover()? {
+            providers.push(Arc::new(provider));
+        }
+        match NvidiaProvider::new() {
+            Ok(provider) => providers.push(Arc::new(provider)),
+            Err(error) if providers.is_empty() => return Err(error),
+            Err(_) => {}
+        }
+        Self::new(providers)
     }
 }
 
