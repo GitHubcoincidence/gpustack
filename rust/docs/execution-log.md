@@ -8811,3 +8811,20 @@
 - 当前停止位置：`M8-ACC.0 accepted / governance checkpoint in progress`。下一步只允许提交并同步
   本文档检查点，然后进行代码基线审计和两台国产卡主机只读环境盘点；不得自动启动容器、修改
   Server、占用GPU/NPU或执行模型推理。
+
+### 2026-12-01：M8-ACC.1A统一加速卡盘点层与NVIDIA回归
+
+- 实现：提交`8655c45b`增加厂商无关的`AcceleratorProvider`、`AcceleratorRegistry`、设备快照和
+  `Idle/Busy/Unknown`占用状态；NVML只保留在NVIDIA Provider。Worker资源上报与Managed运行时
+  共享同一registry，Lab独立进程复用同一Provider实现；lint修复提交为`86b942e6`。
+- 兼容边界：现有`GpuDeviceInfo`线形状、WorkloadSpec、NVIDIA Docker DeviceRequest、spec hash、
+  ownership标签和CUDA readiness要求保持不变。通用identity允许非CUDA设备不提供compute
+  capability；Managed和Lab遇到占用状态`Unknown`时拒绝部署，不把不确定状态当空闲。
+- 验证：90服务器在最终HEAD`86b942e6656f30afb05f10169dca16c2096c7108`使用Rust/Cargo 1.99.1
+  完成`cargo fmt --check`、`cargo check --workspace --locked --offline`、全工作区266项测试，以及
+  `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`；工作树干净并与origin一致。
+- 外部状态：本阶段只做代码构建和离线测试，没有停止或启动Worker、没有创建Docker容器，也没有
+  使用GPU/NPU。M8-ACC.1A不构成海光或昇腾的discoverable/schedulable/runnable证据。
+- 当前停止位置：`M8-ACC.1A implemented_and_verified / M8-ACC.1B pending`。下一步先讨论并实现
+  ContainerInjector与RunnerResolver接口；完成NVIDIA回归后才能进入两台国产卡主机的只读Provider
+  盘点，不自动授权任何容器、Server写入或设备计算。

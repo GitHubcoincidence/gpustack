@@ -523,9 +523,12 @@ Rust使用原生catalog数据和算法，不执行Python；Worker负责最终选
 digest固定，Server负责模型规格、显式覆盖和调度约束。`model deploy --image`改为可选；Lab在
 Managed路径通过前仍要求显式镜像。
 
-M8-ACC.0现为`accepted`。下一步只允许完成本治理检查点，然后执行不改变外部状态的代码基线审计
-与两台国产卡主机只读环境盘点，形成M8-ACC.1接口和M8-ACC.2 Provider输入清单；不得由文档验收
-自动启动容器、修改Server、占用设备或进入真实推理。
+M8-ACC.0现为`accepted`。M8-ACC.1按D347拆分：1A已在提交`8655c45b`和lint修复`86b942e6`
+实现并在90以Rust 1.99.1完成工作区格式、编译、266项测试和全target Clippy验证；它只建立统一
+Provider/Registry、NVIDIA回归和占用失败关闭语义，不改变线协议、WorkloadSpec或Docker设备注入。
+M8-ACC.1B仍需实现ContainerInjector和RunnerResolver接口，之后才进入两台国产卡主机的只读
+Provider输入盘点与M8-ACC.2；任何文档或离线验收均不得自动启动容器、修改Server、占用设备或
+进入真实推理。
 
 每个真实阶段都使用独立 preflight、窗口外 watchdog、正常 cleanup 和独立 post-audit。M8-C～F
 分别需要精确授权；前一阶段通过不能自动授权下一阶段。非特权 NVML 失败时必须停在诊断边界，
