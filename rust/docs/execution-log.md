@@ -8911,3 +8911,35 @@
   partially_implemented`。该结果证明CLI能构造DTK调度输入，不证明Rust Server已正确保存、筛选或
   评估DTK，也不把海光能力从`discoverable`提升为`schedulable`。下一步先冻结隔离Server干跑资源、
   凭据与清理边界，再单独取得写入授权；仍不得启动Docker或模型。
+
+### 2026-12-01：M8-ACC.3H-C海光DTK Server调度干跑
+
+- 授权与环境：用户明确同意在106 Rust Server上创建并清理隔离控制面资源，不启动Worker、Docker、
+  模型或设备计算。Server为`v2.2.3`、implementation=`rust`、commit=`3438a8e`；新建短期平台管理
+  Key ID 437，Server报告scope=`["*"]`、到期时间2026-12-08，完整值只存在106的0600单链接文件。
+- 只读门：健康、版本、Cluster和Worker接口均为200；基线为3个Cluster、4个Worker。冻结名称
+  `m8acc3h-dtk-cluster-a1`与`m8acc3h-dtk-worker-a1`均零匹配，证据目录此前不存在。旧管理Key
+  返回401且其认证临时文件已逐个删除；新Key权限和认证通过后才进入写入。
+- 写入输入：创建非默认Docker Cluster 5及READY synthetic Worker 422。Worker状态只含一张
+  vendor=`Hygon`、type=`dtk`、index=0、arch=`gfx916`、32 GiB显存的synthetic设备，刻意不提供
+  CUDA compute capability；地址使用文档网段`192.0.2.35`和未监听端口29950/29951，不启动进程。
+- 保存与查询：Worker详情原样返回一张`dtk`设备且compute capability缺失；`GET /v2/gpu-devices`
+  返回同一UUID、Worker 422、Cluster 5和type=`dtk`。因此Rust Server保存和GPU视图没有把海光
+  改写为CUDA，也没有错误要求CUDA专用字段。
+- Runner与评估：内置vLLM backend为DTK列出`0.8.5`、`0.9.2`、`0.11.0`和`0.18.1`，本次固定
+  `0.8.5`的唯一framework为`dtk`。Model evaluation输入使用
+  `m8acc3h-dtk-worker-a1:dtk:0`、local-path synthetic spec和跳过真实模型元数据的环境开关；返回
+  HTTP 200、compatible=true、无compatibility error，并为Cluster 5声明RAM 2,940,000,000字节、
+  VRAM 20,381,870,912字节。调度消息明确选择GPU 0并识别32.0 GiB可用显存。
+- 非阻塞契约差异：`GET /v2/inference-backends/all`的OpenAPI响应声明为分页通用对象，运行时实际
+  返回四元素JSON数组。第一次取证按分页形状得到空集合；识别真实形状后只读重取并通过DTK catalog
+  门。该差异不影响本次调度功能结果，但保留为Rust Server OpenAPI待修项。
+- 清理与审计：Worker 422和Cluster 5逆序DELETE均为204，之后按ID GET均为404；同名Cluster、
+  Worker、synthetic GPU、evaluation Model/Instance均为0。独立post-audit恢复3个Cluster、4个
+  Worker，Server及既有Worker health/metrics均为200，目标端口空闲且目标容器/进程均为0。
+  证据目录含11个受保护文件，精确密钥和通用token扫描均为0命中；manifest文件SHA-256为
+  `6dcc1fbbc7b88e36ebfb1f0a1c9bf934a7a06dba0e043ed6a43fe65d05ef17f6`。
+- 结论：`M8-ACC.3H implemented_and_verified`，海光能力从`discoverable`提升为`schedulable`，
+  仍不具备`runnable`证据。昇腾M8-ACC.2A/3A仍未完成，M8-ACC.3总状态保持
+  `partially_implemented`。Key ID 437和本地密钥文件暂留到用户审阅，接受后精确删除并验证旧密钥
+  返回401；该凭据不得用于后续容器、模型或设备阶段。

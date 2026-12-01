@@ -544,9 +544,12 @@ M8-ACC.3H拆成不写Server的客户端子门与隔离真实干跑。提交`30da
 部署参数校验，再解析唯一Worker并从其Server状态中的设备清单读取所选index的backend，生成
 `resolved-worker-name:type:index`；缺失、重复、非法或混合backend都在Model POST前失败。CUDA
 既有形状与DTK请求均有回归覆盖，90服务器使用Rust 1.99.1通过格式、工作区编译、277项测试和
-全target Clippy。该结果只完成客户端selector门，M8-ACC.3H仍为`partially_implemented`；3H-C须在
-独立Rust Server资源中验证DTK状态保存、筛选和Model evaluation，且不启动Docker或模型，完成前
-海光仍只标记`discoverable`。
+全target Clippy。3H-C随后在Rust Server `3438a8e`创建并清理唯一synthetic Cluster 5/Worker 422：
+Server原样保存不含compute capability的`dtk`设备，GPU设备API返回同一backend；内置vLLM catalog
+为`0.8.5`列出唯一`dtk`框架，显式`worker:dtk:0`的Model evaluation返回compatible及Cluster 5
+资源声明。没有创建Model/Instance、Worker进程或容器，删除和独立post-audit恢复3个Cluster、4个
+Worker基线。M8-ACC.3H现为`implemented_and_verified`，海光提升为`schedulable`但仍非`runnable`；
+昇腾子门仍等待真实Provider验证，所以M8-ACC.3总状态保持`partially_implemented`。
 
 每个真实阶段都使用独立 preflight、窗口外 watchdog、正常 cleanup 和独立 post-audit。M8-C～F
 分别需要精确授权；前一阶段通过不能自动授权下一阶段。非特权 NVML 失败时必须停在诊断边界，
