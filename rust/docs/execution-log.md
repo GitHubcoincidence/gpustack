@@ -8828,3 +8828,27 @@
 - 当前停止位置：`M8-ACC.1A implemented_and_verified / M8-ACC.1B pending`。下一步先讨论并实现
   ContainerInjector与RunnerResolver接口；完成NVIDIA回归后才能进入两台国产卡主机的只读Provider
   盘点，不自动授权任何容器、Server写入或设备计算。
+
+### 2026-12-01：M8-ACC.1B容器注入与Runner解析接口
+
+- 实现：提交`70bc0a2f`增加`ContainerInjector`、白名单`ContainerInjectionPlan`和registry；
+  NVIDIA注入器继续按稳定GPU UUID生成原有Docker DeviceRequest。通用Docker spec支持设备请求、
+  `/dev`映射和可选runtime。Managed与Lab在创建容器前都先通过同一injector registry生成计划，
+  混合backend、重复设备、未知backend和注入冲突均失败关闭。
+- Runner边界：新增`RunnerResolver`、宿主平台模型和显式不可变digest resolver；Managed与Lab向
+  resolver传入accelerator backend/runtime、vLLM服务和真实`linux/amd64|arm64`平台，再由现有
+  runtime层inspect所选镜像。本阶段没有实现catalog、拉取或标签解析，Python v2.2.3完整选择优先级
+  仍属于后续Runner增量。因现有Server模型没有推理后端版本字段，提交`2f6a2def`把该可选输入留空，
+  没有扩张线协议。
+- 兼容性：`WorkloadSpecV2`内容和序列化未增加backend字段，继续明确解释为CUDA/NVIDIA兼容路径；
+  characterization验证单GPU、双GPU spec hash和身份漂移失败闭合均保持稳定。容器镜像、命令、网络、
+  labels和privileged不在injector权限内，现有ownership与恢复语义没有变化。
+- 验证：90服务器最终代码HEAD`2f6a2def`使用Rust/Cargo 1.99.1通过`cargo fmt --check`、
+  `cargo check --workspace --locked --offline`、全工作区271项测试，以及
+  `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`。本地与origin代码一致；
+  用户的`output/`目录保持未跟踪且未修改。
+- 外部状态：本阶段只同步源码、编译和运行离线测试，没有启动或停止Worker/Server，没有创建或删除
+  Docker容器，没有拉取镜像，也没有占用GPU/NPU或执行推理。
+- 当前停止位置：`M8-ACC.1 implemented_and_verified / M8-ACC.2 pending`。下一步先分别审计海光
+  x86_64与昇腾arm64的SDK、驱动、运行时和只读管理库输入，再冻结Provider实现方案；该状态不授权
+  容器、Server写入或设备计算。

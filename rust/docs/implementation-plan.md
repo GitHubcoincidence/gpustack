@@ -524,11 +524,14 @@ digest固定，Server负责模型规格、显式覆盖和调度约束。`model d
 Managed路径通过前仍要求显式镜像。
 
 M8-ACC.0现为`accepted`。M8-ACC.1按D347拆分：1A已在提交`8655c45b`和lint修复`86b942e6`
-实现并在90以Rust 1.99.1完成工作区格式、编译、266项测试和全target Clippy验证；它只建立统一
-Provider/Registry、NVIDIA回归和占用失败关闭语义，不改变线协议、WorkloadSpec或Docker设备注入。
-M8-ACC.1B仍需实现ContainerInjector和RunnerResolver接口，之后才进入两台国产卡主机的只读
-Provider输入盘点与M8-ACC.2；任何文档或离线验收均不得自动启动容器、修改Server、占用设备或
-进入真实推理。
+实现统一Provider/Registry、NVIDIA回归和占用失败关闭语义。1B已在提交`70bc0a2f`及编译修复
+`2f6a2def`实现白名单`ContainerInjector`、NVIDIA注入器、通用Docker device/runtime字段、
+`RunnerResolver`及显式digest候选，并让Managed与Lab共用这些边界。`WorkloadSpecV2`仍是CUDA
+兼容格式，序列化、spec hash、ownership和NVIDIA DeviceRequest保持不变。90服务器使用Rust
+1.99.1完成格式、工作区编译、271项测试及全target Clippy验证；M8-ACC.1现为
+`implemented_and_verified`。下一步进入M8-ACC.2，只允许先盘点海光与昇腾只读Provider输入并
+冻结各自SDK适配边界；任何文档或离线验收均不得自动启动容器、修改Server、占用设备或进入真实
+推理。
 
 每个真实阶段都使用独立 preflight、窗口外 watchdog、正常 cleanup 和独立 post-audit。M8-C～F
 分别需要精确授权；前一阶段通过不能自动授权下一阶段。非特权 NVML 失败时必须停在诊断边界，
