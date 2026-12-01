@@ -102,7 +102,10 @@ R1 部署输入包括：
 - 已支持的结构化 vLLM 选项；
 - 使用 `--wait` 跟踪 ModelInstance，并显示 `SCHEDULED`、`INITIALIZING`、`DOWNLOADING`、`STARTING` 等中间状态，直至进入 `RUNNING` 或 `ERROR`。
 
-CLI 把友好的 GPU 参数转换为现有 Server selector 形式，例如 `worker-name:cuda:0`。
+CLI 先解析唯一目标 Worker，再从 Server 返回的该 Worker 设备清单读取所选 index 的真实
+accelerator type，把友好的 GPU 参数转换为 `resolved-worker-name:type:index`，例如
+`nvidia-worker:cuda:0`或`hygon-worker:dtk:0`。每个 index 必须恰好存在一次，且一次部署只能选择
+同一种 type；CLI 不从本机硬件探测、用户输入或默认值猜测远端 Worker 的设备类型。
 准确兼容行为以固定 v2.2.3 Worker 为准：服务端口由目标 Worker 从 `40000-40063` 分配，
 并随 `INITIALIZING` 写回 Server；CLI 不指定或预留该端口。`worker maintenance` 由 Context
 中的运维身份调用 Server，只修改精确目标 Worker，默认输出修改前后状态；Worker 进程

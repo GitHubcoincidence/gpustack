@@ -8887,3 +8887,27 @@
 - 当前停止位置：`M8-ACC.2H discoverable implemented_and_verified / M8-ACC.2A
   waiting_for_connectivity / M8-ACC.2 partially_implemented`。下一步先评审M8-ACC.3H海光Server状态与
   调度干跑；`schedulable`和`runnable`仍未获得证据。
+
+### 2026-12-01：M8-ACC.3H-A/B模型部署设备类型绑定
+
+- 问题定位：Rust CLI的`model deploy`虽然会先解析目标Worker，但GPU selector仍固定拼成
+  `worker:cuda:index`。该行为对NVIDIA成立，却会把Server已经上报为`dtk`的海光设备错误声明为
+  CUDA；错误位于CLI请求构造，不需要修改Worker发现Provider。
+- 实现：提交`30da2e16`把请求构造拆为本地参数准备与Worker绑定两个阶段。本地名称、路径、GPU
+  index、tensor parallel和vLLM参数继续在任何网络请求前校验；解析唯一Worker后，从其
+  `status.gpu_devices`逐个查找所选index的`type`，使用Server返回的精确Worker名称生成
+  `resolved-worker-name:type:index`。设备缺失、同一index重复、类型非法或一次选择混合backend时，
+  命令在Model创建请求前失败。
+- 回归：既有CUDA双卡测试继续固定`rust-worker:cuda:0/1`；新增DTK单卡测试固定
+  `hygon-worker:dtk:0`，并验证cluster与worker selector；混合CUDA/DTK和未上报index两项测试均
+  证明只发出Worker GET、不发送Model POST。无category的既有LLM请求形状保持不变。
+- 验证：90服务器在代码HEAD`30da2e168cf2d2ce3fff766b5fdaf4b25173568c`使用Rust/Cargo 1.99.1
+  通过`cargo fmt --all -- --check`、`cargo check --workspace --locked --offline`、全工作区277项测试，
+  以及`cargo clippy --workspace --all-targets --locked --offline -- -D warnings`。本地、origin与90代码
+  一致，用户的`output/`目录保持未跟踪且未修改。
+- 外部状态：本子门没有访问或修改Rust Server，没有注册Worker、创建Model、启动Worker、创建
+  Docker容器、拉取镜像、占用GPU/DCU或执行推理。
+- 当前停止位置：`M8-ACC.3H-A/B implemented_and_verified / M8-ACC.3H-C pending / M8-ACC.3
+  partially_implemented`。该结果证明CLI能构造DTK调度输入，不证明Rust Server已正确保存、筛选或
+  评估DTK，也不把海光能力从`discoverable`提升为`schedulable`。下一步先冻结隔离Server干跑资源、
+  凭据与清理边界，再单独取得写入授权；仍不得启动Docker或模型。

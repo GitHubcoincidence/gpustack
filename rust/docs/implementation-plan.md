@@ -540,6 +540,14 @@ Worker资源采集、统一`worker run`和Lab共享同一Provider。90服务器�
 M8-ACC.3H Server状态与调度干跑讨论；未完成独立门和授权前不得创建容器、修改Server、占用设备
 或进入推理，也不得把海光结果外推为昇腾证据。
 
+M8-ACC.3H拆成不写Server的客户端子门与隔离真实干跑。提交`30da2e16`已完成3H-A/B：CLI先完成
+部署参数校验，再解析唯一Worker并从其Server状态中的设备清单读取所选index的backend，生成
+`resolved-worker-name:type:index`；缺失、重复、非法或混合backend都在Model POST前失败。CUDA
+既有形状与DTK请求均有回归覆盖，90服务器使用Rust 1.99.1通过格式、工作区编译、277项测试和
+全target Clippy。该结果只完成客户端selector门，M8-ACC.3H仍为`partially_implemented`；3H-C须在
+独立Rust Server资源中验证DTK状态保存、筛选和Model evaluation，且不启动Docker或模型，完成前
+海光仍只标记`discoverable`。
+
 每个真实阶段都使用独立 preflight、窗口外 watchdog、正常 cleanup 和独立 post-audit。M8-C～F
 分别需要精确授权；前一阶段通过不能自动授权下一阶段。非特权 NVML 失败时必须停在诊断边界，
 不得静默加入 `--privileged`。Docker socket 能力按宿主机高权限边界审计，Worker 容器不得带有
