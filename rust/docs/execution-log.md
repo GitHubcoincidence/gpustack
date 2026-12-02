@@ -8974,3 +8974,38 @@
 - 当前停止位置：`M8-ACC.4H code_verified / real_diagnostic_pending`。海光仍为`schedulable`，
   尚不能标记`runnable`；昇腾M8-ACC.2A仍等待真实Provider验证。下一步须先复核海光设备空闲和
   目标容器零冲突，并取得独立明确授权，才能创建、检查、停止并删除唯一无模型诊断容器和验证零残留。
+
+### 2026-12-02：M8-ACC.4H真实诊断attempt 1在容器创建前中断
+
+- 授权与固定身份：用户同意创建、启动、检查、停止并删除唯一无模型诊断容器，只使用DCU0且不得
+  触碰DCU1、其他容器或用户进程。冻结容器名`gpustack-rs-m8acc4h-dcu0-a1`、run ID
+  `dcu0-a1`、证据目录`/root/.local/state/gpustack-rust-worker/evidence/m8acc4h-formal-a1`，镜像为
+  `harbor.sourcefind.cn:5443/hcu/admin/base/vllm@sha256:42450e69ac1b74c48b10f1990b762b2823a85cb36590a96b27cdc6387c0bc212`。
+- 访问边界：106生成仅用于本次诊断的临时ED25519密钥并由用户把公钥加入海光root授权文件；私钥
+  位于106的0700目录且自身为0600。该密钥只授权SSH传输和本次诊断，不扩大容器或设备范围。
+- 只读preflight：2026-12-02 09:51 CST海光主机`openeuler-dcu`仍为x86_64、Docker 25.0.3、默认
+  `runc`、SELinux Enforcing。目标容器和证据目录均零冲突；固定镜像repo digest匹配且本地image ID
+  为`sha256:46e8dc8f78ef6378b499cd31d4ca72992b45ba12e21cbbe0fb06a50187db0dc0`。DCU0保持
+  `card1/renderD128`、DCU1保持`card2/renderD129`，两卡均为0% VRAM/0%利用率，KFD进程为空。
+- 诊断工具：提交`0eb1759a062b12844cd5c707d46120780ef82667`新增
+  `m8acc4h_hygon_probe`，它要求显式`--execute`，再次使用真实Provider验证目标空闲，调用生产
+  Injector生成四个设备映射，并通过生产DockerRuntime创建容器；网络固定为none、非privileged，
+  容器内断言未选择的DCU1节点不存在。失败清理必须先验证完整ownership tuple。新增3项专用测试，
+  90服务器使用Rust/Cargo 1.99.1通过格式、离线workspace build、全工作区287项测试和全target
+  `-D warnings` Clippy。
+- 二进制身份：从冻结HEAD构建的debug二进制SHA-256为
+  `b7377b585d9122c8d76bde880f6122d6a2a8875e45aa5a412726d079ce805754`；仅剥离调试符号的传输
+  二进制为8,068,672字节，SHA-256为
+  `a0525d72441c3264ae970c849dbfbdd2746d67c994bd37094c40360dd9d3e6bb`。其2,348,905字节gzip包在
+  106验证为`4ffc9d135d0ed27189bb2e773800e074841aec470af53fb9b2a1abee2817f383`。
+- 中断与裁决：经Tailscale DERP向海光传输时连接在约96%后停滞；中断后peer仍显示active/relay，
+  但SSH端口一次30秒及连续五次5秒探测均超时，物理地址从106也不可达。容器创建命令从未执行，
+  Docker、DCU和既有容器均未发生变更；attempt 1状态为
+  `interrupted_before_mutation / non-scoring / waiting_for_connectivity`，不能算作Injector运行证据。
+- 清理与残留：90的三个可重建传输副本已按精确路径删除，Git工作树干净。为便于恢复，106暂留
+  完整受保护gzip包和临时私钥；海光暂留用户添加的对应公钥、已创建的0700证据目录和一个不完整
+  `probe.stripped.gz`。因SSH不可达，不能在本次安全删除或验证其精确大小；这些均为已知残留，网络
+  恢复后须优先核对、替换并在实验结束后退役。
+- 当前停止位置：`M8-ACC.4H code_verified / real_diagnostic waiting_for_connectivity`。下一步只允许
+  在海光SSH恢复后校验上述固定路径和凭据，重跑DCU0空闲/容器零冲突preflight，再从同一提交继续
+  attempt 1；不得在网络恢复前宣称容器注入、隔离、可见性或零残留通过。

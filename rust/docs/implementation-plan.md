@@ -561,6 +561,14 @@ Rust 1.99.1通过格式检查、离线workspace build、全工作区284项测试
 能力仍为`schedulable`而非`runnable`。下一步只有在重新确认设备空闲并取得独立明确授权后，才可
 执行唯一无模型诊断容器的注入、可见性和零残留门。
 
+用户随后授权真实诊断，提交`0eb1759a`增加默认拒绝执行的`m8acc4h_hygon_probe` example，使正式门
+直接经过`HygonProvider -> HygonContainerInjector -> DockerRuntime`，并以完整所有权标签保护失败
+清理。90服务器通过格式、离线build、全工作区287项测试和严格Clippy；海光只读preflight也确认
+DCU0空闲、目标名无冲突、固定镜像已缓存及设备拓扑未漂移。二进制传输到海光节点时Tailscale DERP
+中断，随后SSH端口持续超时；容器创建尚未发生。因此真实诊断保持
+`interrupted_before_mutation / waiting_for_connectivity`，网络恢复后必须先核对并替换证据目录中的
+部分传输文件、重跑preflight，再使用同一提交和身份继续，不能把preflight提升为注入通过证据。
+
 每个真实阶段都使用独立 preflight、窗口外 watchdog、正常 cleanup 和独立 post-audit。M8-C～F
 分别需要精确授权；前一阶段通过不能自动授权下一阶段。非特权 NVML 失败时必须停在诊断边界，
 不得静默加入 `--privileged`。Docker socket 能力按宿主机高权限边界审计，Worker 容器不得带有
