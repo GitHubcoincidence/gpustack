@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use gpustack_runtime::docker::{
-    ContainerDetails, ContainerDeviceMapping, ContainerLogOptions, ContainerRestartPolicy,
-    ContainerRuntime, ContainerSpec, ContainerState, DockerDaemonInfo, DockerRuntime,
-    ImageIdentity, RuntimeError,
+    BindMountSpec, ContainerDetails, ContainerDeviceMapping, ContainerLogOptions,
+    ContainerRestartPolicy, ContainerRuntime, ContainerSpec, ContainerState, DockerDaemonInfo,
+    DockerRuntime, ImageIdentity, RuntimeError,
 };
 use gpustack_worker::accelerator::{
     AcceleratorBackend, AcceleratorError, AcceleratorInventory, AcceleratorRegistry,
@@ -74,6 +74,7 @@ struct DiagnosticIdentity<'a> {
     environment: &'a BTreeMap<String, String>,
     security_options: &'a [String],
     device_mappings: &'a [ContainerDeviceMapping],
+    mounts: &'a [BindMountSpec],
     network_mode: &'static str,
     privileged: bool,
 }
@@ -92,6 +93,7 @@ struct ProbeReport {
     running_state: ContainerState,
     exited_state: ContainerState,
     device_mappings: Vec<ContainerDeviceMapping>,
+    mounts: Vec<BindMountSpec>,
     environment: BTreeMap<String, String>,
     security_options: Vec<String>,
     logs: String,
@@ -300,6 +302,7 @@ async fn run_lifecycle(
         running_state: running.state,
         exited_state: exited.state,
         device_mappings: spec.device_mappings.clone(),
+        mounts: spec.mounts.clone(),
         environment: spec.environment.clone(),
         security_options: spec.security_options.clone(),
         logs,
@@ -345,8 +348,13 @@ fn validate_injection_plan(plan: &ContainerInjectionPlan) -> Result<(), ProbeErr
         .iter()
         .map(|mapping| mapping.path_on_host.as_path())
         .collect::<Vec<_>>();
+    let expected_mount = BindMountSpec {
+        source: PathBuf::from("/usr/local/hyhal"),
+        target: PathBuf::from("/opt/hyhal"),
+        read_only: true,
+    };
     if !plan.device_requests.is_empty()
-        || !plan.mounts.is_empty()
+        || plan.mounts != [expected_mount]
         || plan.runtime.is_some()
         || plan.device_mappings.len() != 4
         || plan.environment != expected_environment
@@ -401,6 +409,7 @@ fn build_probe_spec(
         environment: &injection.environment,
         security_options: &security_options,
         device_mappings: &injection.device_mappings,
+        mounts: &injection.mounts,
         network_mode: "none",
         privileged: false,
     };
@@ -427,7 +436,7 @@ fn build_probe_spec(
         user: None,
         environment: injection.environment,
         labels,
-        mounts: Vec::new(),
+        mounts: injection.mounts,
         network_mode: "none".to_string(),
         shm_size_bytes: 64 * 1024 * 1024,
         privileged: false,
@@ -703,6 +712,11 @@ mod tests {
                 "HYGON_VISIBLE_DEVICES".to_string(),
                 "void".to_string(),
             )]),
+            mounts: vec![BindMountSpec {
+                source: PathBuf::from("/usr/local/hyhal"),
+                target: PathBuf::from("/opt/hyhal"),
+                read_only: true,
+            }],
             security_options: vec![
                 "seccomp=unconfined".to_string(),
                 "label=disable".to_string(),
@@ -750,7 +764,14 @@ mod tests {
         assert_eq!(spec.name, "gpustack-rs-m8acc4h-dcu0-test");
         assert_eq!(spec.network_mode, "none");
         assert!(!spec.privileged);
-        assert!(spec.mounts.is_empty());
+        assert_eq!(
+            spec.mounts,
+            [BindMountSpec {
+                source: PathBuf::from("/usr/local/hyhal"),
+                target: PathBuf::from("/opt/hyhal"),
+                read_only: true,
+            }]
+        );
         assert!(spec.device_requests.is_empty());
         assert!(spec.runtime.is_none());
         assert_eq!(spec.device_mappings.len(), 4);

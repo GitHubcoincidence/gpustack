@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::os::unix::fs::FileTypeExt;
 
 use gpustack_accelerator_smi::RocmSmi;
-use gpustack_runtime::docker::ContainerDeviceMapping;
+use gpustack_runtime::docker::{BindMountSpec, ContainerDeviceMapping};
 
 use super::{
     AcceleratorBackend, AcceleratorDevice, AcceleratorError, AcceleratorInventory,
@@ -23,15 +23,18 @@ const DEFAULT_LIBRARY_PATHS: &[&str] = &[
 ];
 const COMMON_DEVICE_PATHS: &[&str] = &["/dev/kfd", "/dev/mkfd"];
 const HYGON_VISIBLE_DEVICES: &str = "HYGON_VISIBLE_DEVICES";
+const HYGON_DRIVER_HOST_PATH: &str = "/usr/local/hyhal";
+const HYGON_DRIVER_CONTAINER_PATH: &str = "/opt/hyhal";
 
-trait DeviceNodeValidator: Send + Sync {
-    fn validate(&self, path: &Path) -> Result<(), AcceleratorError>;
+trait HostPathValidator: Send + Sync {
+    fn validate_device_node(&self, path: &Path) -> Result<(), AcceleratorError>;
+    fn validate_directory(&self, path: &Path) -> Result<(), AcceleratorError>;
 }
 
-struct SystemDeviceNodeValidator;
+struct SystemHostPathValidator;
 
-impl DeviceNodeValidator for SystemDeviceNodeValidator {
-    fn validate(&self, path: &Path) -> Result<(), AcceleratorError> {
+impl HostPathValidator for SystemHostPathValidator {
+    fn validate_device_node(&self, path: &Path) -> Result<(), AcceleratorError> {
         let metadata = fs::metadata(path).map_err(|error| {
             AcceleratorError::InvalidSelection(format!(
                 "required Hygon device node {} is unavailable: {error}",
@@ -47,12 +50,28 @@ impl DeviceNodeValidator for SystemDeviceNodeValidator {
         }
         Ok(())
     }
+
+    fn validate_directory(&self, path: &Path) -> Result<(), AcceleratorError> {
+        let metadata = fs::metadata(path).map_err(|error| {
+            AcceleratorError::InvalidSelection(format!(
+                "required Hygon driver directory {} is unavailable: {error}",
+                path.display()
+            ))
+        })?;
+        if !metadata.is_dir() {
+            return Err(AcceleratorError::InvalidSelection(format!(
+                "required Hygon driver directory {} is not a directory",
+                path.display()
+            )));
+        }
+        Ok(())
+    }
 }
 
 pub struct HygonContainerInjector {
     backend: AcceleratorBackend,
     inventory: Arc<dyn AcceleratorInventory>,
-    validator: Arc<dyn DeviceNodeValidator>,
+    validator: Arc<dyn HostPathValidator>,
 }
 
 impl HygonContainerInjector {
@@ -62,14 +81,14 @@ impl HygonContainerInjector {
             backend: AcceleratorBackend::new(AcceleratorBackend::DTK)
                 .expect("the built-in DTK backend is valid"),
             inventory,
-            validator: Arc::new(SystemDeviceNodeValidator),
+            validator: Arc::new(SystemHostPathValidator),
         }
     }
 
     #[cfg(test)]
     fn with_validator(
         inventory: Arc<dyn AcceleratorInventory>,
-        validator: Arc<dyn DeviceNodeValidator>,
+        validator: Arc<dyn HostPathValidator>,
     ) -> Self {
         Self {
             backend: AcceleratorBackend::new(AcceleratorBackend::DTK)
@@ -131,8 +150,10 @@ impl ContainerInjector for HygonContainerInjector {
                     path.display()
                 )));
             }
-            self.validator.validate(path)?;
+            self.validator.validate_device_node(path)?;
         }
+        let driver_host_path = PathBuf::from(HYGON_DRIVER_HOST_PATH);
+        self.validator.validate_directory(&driver_host_path)?;
 
         Ok(ContainerInjectionPlan {
             device_mappings: paths
@@ -144,6 +165,11 @@ impl ContainerInjector for HygonContainerInjector {
                 })
                 .collect(),
             environment: BTreeMap::from([(HYGON_VISIBLE_DEVICES.to_owned(), "void".to_owned())]),
+            mounts: vec![BindMountSpec {
+                source: driver_host_path,
+                target: PathBuf::from(HYGON_DRIVER_CONTAINER_PATH),
+                read_only: true,
+            }],
             security_options: vec!["seccomp=unconfined".to_owned(), "label=disable".to_owned()],
             ..ContainerInjectionPlan::default()
         })
@@ -348,15 +374,25 @@ mod tests {
         }
     }
 
-    struct FakeDeviceNodeValidator {
+    struct FakeHostPathValidator {
         missing: Option<PathBuf>,
     }
 
-    impl DeviceNodeValidator for FakeDeviceNodeValidator {
-        fn validate(&self, path: &Path) -> Result<(), AcceleratorError> {
+    impl HostPathValidator for FakeHostPathValidator {
+        fn validate_device_node(&self, path: &Path) -> Result<(), AcceleratorError> {
             if self.missing.as_deref() == Some(path) {
                 return Err(AcceleratorError::InvalidSelection(format!(
                     "required Hygon device node {} is unavailable",
+                    path.display()
+                )));
+            }
+            Ok(())
+        }
+
+        fn validate_directory(&self, path: &Path) -> Result<(), AcceleratorError> {
+            if self.missing.as_deref() == Some(path) {
+                return Err(AcceleratorError::InvalidSelection(format!(
+                    "required Hygon driver directory {} is unavailable",
                     path.display()
                 )));
             }
@@ -398,7 +434,7 @@ mod tests {
             Arc::new(FakeInventory {
                 snapshot: AcceleratorSnapshot { devices },
             }),
-            Arc::new(FakeDeviceNodeValidator { missing }),
+            Arc::new(FakeHostPathValidator { missing }),
         )
     }
 
@@ -477,6 +513,14 @@ mod tests {
         assert!(plan.device_requests.is_empty());
         assert_eq!(plan.runtime, None);
         assert_eq!(
+            plan.mounts,
+            [BindMountSpec {
+                source: PathBuf::from(HYGON_DRIVER_HOST_PATH),
+                target: PathBuf::from(HYGON_DRIVER_CONTAINER_PATH),
+                read_only: true,
+            }]
+        );
+        assert_eq!(
             plan.security_options,
             ["seccomp=unconfined", "label=disable"]
         );
@@ -503,6 +547,15 @@ mod tests {
         assert!(matches!(
             injector(vec![complete.clone()], Some(PathBuf::from("/dev/kfd")))
                 .plan(&[selection(0, &complete.stable_id)]),
+            Err(AcceleratorError::InvalidSelection(_))
+        ));
+
+        assert!(matches!(
+            injector(
+                vec![complete.clone()],
+                Some(PathBuf::from(HYGON_DRIVER_HOST_PATH))
+            )
+            .plan(&[selection(0, &complete.stable_id)]),
             Err(AcceleratorError::InvalidSelection(_))
         ));
     }
