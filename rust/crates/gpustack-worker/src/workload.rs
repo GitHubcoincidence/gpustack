@@ -217,10 +217,7 @@ impl WorkloadSpecV2 {
 
         let mut labels = BTreeMap::from([
             (LABEL_IMPLEMENTATION.to_string(), "rust".to_string()),
-            (
-                LABEL_SCHEMA_VERSION.to_string(),
-                schema_version.to_string(),
-            ),
+            (LABEL_SCHEMA_VERSION.to_string(), schema_version.to_string()),
             (LABEL_MODE.to_string(), request.mode.as_str().to_string()),
             (LABEL_OWNER_ID.to_string(), request.owner_id.clone()),
             (LABEL_COMPONENT.to_string(), "vllm".to_string()),

@@ -136,10 +136,7 @@ impl ManagedWorkloadPlanner {
         let mut workload_gpus = Vec::with_capacity(gpu_indexes.len());
         let mut accelerator_backend = None;
         for &gpu_index in gpu_indexes {
-            let mut matching_gpus = self
-                .gpus
-                .iter()
-                .filter(|gpu| gpu.host_index == gpu_index);
+            let mut matching_gpus = self.gpus.iter().filter(|gpu| gpu.host_index == gpu_index);
             let gpu = matching_gpus.next().ok_or_else(|| {
                 contract(format!("GPU index {gpu_index} is absent from inventory"))
             })?;
@@ -185,12 +182,9 @@ impl ManagedWorkloadPlanner {
         let selected_gpu = workload_gpus
             .first()
             .and_then(|selected| {
-                self.gpus
-                    .iter()
-                    .find(|gpu| {
-                        gpu.host_index == selected.host_index
-                            && gpu.backend == accelerator_backend
-                    })
+                self.gpus.iter().find(|gpu| {
+                    gpu.host_index == selected.host_index && gpu.backend == accelerator_backend
+                })
             })
             .ok_or_else(|| contract("Managed workload has no selected accelerator"))?;
         let platform = RunnerPlatform::host_linux().map_err(|error| contract(error.to_string()))?;
@@ -877,7 +871,11 @@ mod tests {
         dtk.uuid = "GPU-hygon-fixture".to_string();
         fixture.planner.gpus.push(dtk);
 
-        assert!(fixture.spec_error().contains("ambiguous across accelerator backends"));
+        assert!(
+            fixture
+                .spec_error()
+                .contains("ambiguous across accelerator backends")
+        );
     }
 
     #[test]

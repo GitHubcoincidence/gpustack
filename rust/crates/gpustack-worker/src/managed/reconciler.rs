@@ -212,8 +212,7 @@ impl ManagedGpuProbe for RegistryManagedGpuProbe {
                 BusyState::Unknown { reason } => {
                     return Err(ManagedRuntimeError::Gpu(format!(
                         "cannot determine whether {} accelerator {} is idle: {reason}",
-                        device.backend,
-                        device.stable_id
+                        device.backend, device.stable_id
                     )));
                 }
             };

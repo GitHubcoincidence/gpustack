@@ -467,8 +467,8 @@ impl Drop for TemporaryFileGuard {
 mod tests {
     use std::collections::BTreeMap;
 
-    use crate::lab::LAB_PORT_START;
     use crate::accelerator::AcceleratorBackend;
+    use crate::lab::LAB_PORT_START;
     use crate::workload::{
         VllmOptions, WorkloadBuildRequest, WorkloadGpu, WorkloadMode, WorkloadSpecV2,
     };
