@@ -79,5 +79,6 @@ if grep -REn --exclude='self-test.sh' -- \
 fi
 grep -q "BatchMode=yes" "$SCRIPT_DIR/config.py"
 grep -q "IdentitiesOnly=yes" "$SCRIPT_DIR/config.py"
+grep -q "ConnectionAttempts=3" "$SCRIPT_DIR/config.py"
 grep -q "M8-ACC.5H-read-only-preflight" "$SCRIPT_DIR/preflight.py"
 printf 'm8acc5h_106_preflight_self_test=PASS\n'

@@ -146,7 +146,7 @@ done
 printf 'target_processes=%s\\n' "$(pgrep -af '[g]pustack-rs|[d]ockerd.*m8acc5h' | wc -l)"
 printf 'target_containers=%s\\n' "$(docker ps -aq --filter 'label=io.gpustack.m8acc5h-run-id' | wc -l)"
 '''
-        remote_facts = support.remote(config, remote_script, timeout=60)
+        remote_facts = support.remote(config, remote_script, timeout=120)
         evidence.text('remote-facts.stdout', remote_facts.stdout)
         evidence.text('remote-facts.stderr', remote_facts.stderr)
         support.require(remote_facts.returncode == 0, 'remote host probe failed')
@@ -195,7 +195,7 @@ printf 'target_containers=%s\\n' "$(docker ps -aq --filter 'label=io.gpustack.m8
         evidence.json('remote-facts.json', facts)
 
         failed_step = 'accelerator'
-        smi = support.remote(config, '/opt/hyhal/bin/hy-smi\n', timeout=30)
+        smi = support.remote(config, '/opt/hyhal/bin/hy-smi\n', timeout=120)
         evidence.text('hy-smi.stdout', smi.stdout)
         evidence.text('hy-smi.stderr', smi.stderr)
         support.require(smi.returncode == 0, 'hy-smi failed')
@@ -216,7 +216,7 @@ printf 'total_bytes=%s\\n' "$(du -sb "$model" | awk '{{print $1}}')"
 printf 'file_count=%s\\n' "$(find "$model" -maxdepth 1 -type f | wc -l)"
 find "$model" -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum
 ''',
-            timeout=300,
+            timeout=600,
         )
         evidence.text('model-hashes.stdout', remote_hashes.stdout)
         evidence.text('model-hashes.stderr', remote_hashes.stderr)
@@ -246,7 +246,7 @@ find "$model" -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum
         runner = evidence.command(
             'runner-manifest',
             ['docker', 'manifest', 'inspect', '--verbose', config.runner_tag],
-            timeout=120,
+            timeout=300,
         )
         support.require(runner.returncode == 0, 'Runner manifest query failed')
         support.require(
