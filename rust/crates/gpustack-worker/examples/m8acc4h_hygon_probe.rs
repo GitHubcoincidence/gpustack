@@ -28,6 +28,7 @@ const MAX_LOG_BYTES: usize = 32 * 1024;
 const OBSERVATION_SECS: u64 = 30;
 const CONTAINER_SLEEP_SECS: u64 = 120;
 const STOP_TIMEOUT_SECS: u64 = 5;
+const READINESS_TIMEOUT_SECS: u64 = 60;
 
 #[derive(Debug)]
 struct ProbeArgs {
@@ -467,7 +468,7 @@ fn build_container_command(allowed: &[ContainerDeviceMapping], denied: &[PathBuf
     script.push_str(
         "printf 'container_device_nodes\\n'\n\
          find /dev/dri -maxdepth 1 -type c -printf '%f\\n' | sort\n\
-         python -c 'import torch; count = torch.cuda.device_count(); print(\"torch_device_count=\" + str(count)); assert count == 1, f\"expected one DTK device, got {count}\"; print(\"torch_device_name=\" + torch.cuda.get_device_name(0)); print(\"torch_runtime=\" + str(torch.version.hip))'\n\
+         python -u -c 'import torch; print(\"torch_runtime=\" + str(torch.version.hip), flush=True); count = torch.cuda.device_count(); print(\"torch_device_count=\" + str(count), flush=True); assert count == 1, f\"expected one DTK device, got {count}\"'\n\
          printf 'm8acc4h-ready\\n'\n",
     );
     script.push_str(&format!("sleep {CONTAINER_SLEEP_SECS}\n"));
@@ -503,7 +504,8 @@ async fn wait_for_readiness_log(
     runtime: &dyn ContainerRuntime,
     container_id: &str,
 ) -> Result<(), ProbeError> {
-    for _ in 0..100 {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(READINESS_TIMEOUT_SECS);
+    loop {
         let logs = collect_logs(runtime, container_id).await?;
         if logs.contains(READINESS_MARKER) {
             return Ok(());
@@ -515,11 +517,13 @@ async fn wait_for_readiness_log(
                 details.state, logs
             )));
         }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(ProbeError::Invariant(format!(
+                "diagnostic container did not emit the readiness marker within {READINESS_TIMEOUT_SECS} seconds: {logs}"
+            )));
+        }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    Err(ProbeError::Invariant(
-        "diagnostic container did not emit the readiness marker".to_string(),
-    ))
 }
 
 async fn collect_logs(
@@ -785,7 +789,9 @@ mod tests {
         );
         let command = spec.command.join(" ");
         assert!(command.contains(READINESS_MARKER));
+        assert!(command.contains("python -u"));
         assert!(command.contains("torch.cuda.device_count()"));
+        assert!(!command.contains("torch.cuda.get_device_name"));
         assert!(command.contains("test ! -e '/dev/dri/card2'"));
         assert!(command.contains("test ! -e '/dev/dri/renderD129'"));
     }
