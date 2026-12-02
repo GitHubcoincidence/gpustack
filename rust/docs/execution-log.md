@@ -9051,3 +9051,37 @@
   可见性和零残留，不包含vLLM启动、模型加载或推理，因此海光尚不能标记`runnable`。下一步先讨论
   M8-ACC.5H单DCU vLLM的Runner镜像、模型、Server线协议、设备空闲与回滚计划；本结果不自动授权
   下一次容器或设备操作。
+
+### 2026-12-02：M8-ACC.5H非CUDA工作负载身份与Runner兼容性门
+
+- 漂移审计：本次只打通统一Provider库存到Workload/Injector的backend身份，并为首个海光vLLM门
+  固定兼容输入；不改变D345的最终Runner自动选择目标，不启动容器、不写Server、不使用DCU。
+  CUDA继续由schema v2表示且原固定hash必须不变，结论为`aligned`。
+- 代码实现：提交`a9fb1dd638d8256de4dce1fbfc0a4269f4509ed1`给`AcceleratorBackend`增加
+  可持久化默认CUDA身份；Workload对CUDA保留schema v2并省略默认字段，对非CUDA使用schema v3
+  和显式backend。Managed/Lab探针不再丢弃DTK设备，planner把库存backend传入Runner解析、
+  manifest及ContainerInjector；非CUDA首期仅允许单设备/TP=1。混合backend和同一host index的
+  跨backend歧义均在创建容器前失败。格式提交`fbd21b8e`、编译契约修复`cd131594`及规范化backend
+  修复`0d31fdc8`保持该边界可编译并拒绝持久化的非规范backend。
+- 质量门：90服务器最终HEAD`0d31fdc833c3caad0a0806f1ade8cd2642a5aada`使用Rust/Cargo
+  1.99.1通过`cargo fmt --all --check`、`cargo check --workspace --locked --offline`、
+  `cargo build --workspace --locked --offline`、全工作区296项
+  `cargo test --workspace --all-targets --locked --offline`及
+  `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`。定向门覆盖DTK schema、
+  Managed/Lab DTK探针、混合/歧义backend失败关闭和原CUDA单/双卡characterization；全部0失败。
+- Runner只读兼容性：海光宿主的HYHAL/rock运行时为DTK 26.04。固定
+  `gpustack-runner==0.1.27.post4`官方catalog为DTK 26.04列出vLLM 0.18.1；Quay候选
+  `dtk26.04-vllm0.18.1`只有linux/amd64，平台manifest digest为
+  `sha256:e0901159d230171a3091531e35ac7918462ed9c86a895425bf1f92ce50bdd2d4`，压缩层约
+  8.28 GiB。本门只查询manifest，没有pull。
+- 模型与存储：固定复用`/data/models/gpupilot-qwen25-05b`，10个文件共999,602,609字节，
+  `model.safetensors` SHA-256为
+  `fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe`，config声明
+  `Qwen2ForCausalLM`。主Docker根目录只有约17 GiB可用且存在22个不属于本阶段的停止容器，禁止
+  删除；正式门拟使用`/data`上的隔离临时Docker data-root和socket，结束后只清理唯一实验范围。
+- 外部状态：没有拉取镜像、创建/启动/停止容器、修改主Docker、启动Worker、写Rust Server或使用
+  DCU。90上的源码工作树保持干净；用户的本地`output/`仍未跟踪且未修改。
+- 当前停止位置：`M8-ACC.5H code_verified / formal_runtime_pending`。下一步先生成和审阅绑定最终
+  HEAD、Runner digest、模型清单、唯一DCU、隔离Docker目录/socket、Server/Worker资源、watchdog、
+  cleanup和post-audit的正式执行协议；只有取得独立明确授权后才能pull镜像、启动隔离daemon、创建
+  Managed资源或占用DCU。Runner自动catalog选择仍未实现，不能用显式digest正式门替代D345。

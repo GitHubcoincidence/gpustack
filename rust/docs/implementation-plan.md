@@ -578,6 +578,18 @@ network none、非privileged，输出HIP `6.3.26113`、`torch_device_count=1`及
 `schedulable + container injection verified`，必须通过M8-ACC.5单设备vLLM后才能标记`runnable`。
 昇腾M8-ACC.4A仍未实施，所以M8-ACC.4总状态保持`partially_implemented`。
 
+M8-ACC.5H先完成不接触真实容器和DCU的代码及兼容性子门。提交`a9fb1dd6`让Workload、Managed和
+Lab贯通统一accelerator backend：CUDA继续使用schema v2且不改变序列化或spec hash，DTK/CANN等
+非CUDA使用显式backend的schema v3；首期非CUDA仍限制单设备和TP=1。后续提交`fbd21b8e`、
+`cd131594`和`0d31fdc8`完成格式、客户端字段兼容及backend规范化失败关闭。90服务器在最终HEAD
+`0d31fdc833c3caad0a0806f1ade8cd2642a5aada`使用Rust 1.99.1通过格式、locked/offline workspace
+check/build、全工作区296项all-targets测试和严格Clippy；原CUDA单/双卡characterization hash保持
+不变。海光只读盘点固定DTK 26.04、官方vLLM 0.18.1 Runner manifest和已有约0.93 GiB Qwen2.5
+0.5B模型。该子门状态为`code_verified / formal_runtime_pending`，没有拉取镜像、启动Docker或占用
+DCU；真实运行前仍须冻结隔离Docker data-root、精确资源身份、watchdog、cleanup与post-audit并
+取得独立明确授权。D345的Runner catalog自动选择尚未实现，正式门暂用显式不可变digest，不能据此
+宣称自动镜像选择已经完成。
+
 每个真实阶段都使用独立 preflight、窗口外 watchdog、正常 cleanup 和独立 post-audit。M8-C～F
 分别需要精确授权；前一阶段通过不能自动授权下一阶段。非特权 NVML 失败时必须停在诊断边界，
 不得静默加入 `--privileged`。Docker socket 能力按宿主机高权限边界审计，Worker 容器不得带有
