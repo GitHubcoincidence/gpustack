@@ -551,6 +551,16 @@ Server原样保存不含compute capability的`dtk`设备，GPU设备API返回同
 Worker基线。M8-ACC.3H现为`implemented_and_verified`，海光提升为`schedulable`但仍非`runnable`；
 昇腾子门仍等待真实Provider验证，所以M8-ACC.3总状态保持`partially_implemented`。
 
+M8-ACC.4H先完成不接触真实设备的代码子门。提交`f3355749`增加海光容器注入器：Provider记录每张
+DCU对应的card/render节点，注入器用实时inventory对唯一DTK选择进行backend、index和稳定ID三重
+解析，只生成公共KFD/MKFD、所选card/render的直接设备映射以及厂商所需环境和安全选项；多卡、
+陈旧身份、不完整或无效节点均失败关闭。生产Worker与Lab共用系统injector registry，NVIDIA注入
+保持原DeviceRequest，`WorkloadSpecV2`的CUDA序列化、spec hash和ownership不变。90服务器使用
+Rust 1.99.1通过格式检查、离线workspace build、全工作区284项测试及全target严格Clippy。
+本子门未在海光主机创建容器或访问DCU，因此状态为`code_verified / real_diagnostic_pending`；海光
+能力仍为`schedulable`而非`runnable`。下一步只有在重新确认设备空闲并取得独立明确授权后，才可
+执行唯一无模型诊断容器的注入、可见性和零残留门。
+
 每个真实阶段都使用独立 preflight、窗口外 watchdog、正常 cleanup 和独立 post-audit。M8-C～F
 分别需要精确授权；前一阶段通过不能自动授权下一阶段。非特权 NVML 失败时必须停在诊断边界，
 不得静默加入 `--privileged`。Docker socket 能力按宿主机高权限边界审计，Worker 容器不得带有

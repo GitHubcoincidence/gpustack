@@ -8943,3 +8943,34 @@
   仍不具备`runnable`证据。昇腾M8-ACC.2A/3A仍未完成，M8-ACC.3总状态保持
   `partially_implemented`。Key ID 437和本地密钥文件暂留到用户审阅，接受后精确删除并验证旧密钥
   返回401；该凭据不得用于后续容器、模型或设备阶段。
+
+### 2026-12-02：M8-ACC.4H海光容器注入代码与离线验证
+
+- 范围与漂移审计：本子门只实现和验证海光设备注入计划，不创建、启动或删除真实容器，不访问
+  DCU计算，不修改Server和运行中Worker。`WorkloadSpecV2`继续保持CUDA契约，M8-ACC.3H的
+  `schedulable`结论与M8-ACC.4真实诊断门均未被改写；结论为`aligned`。
+- oracle与主机事实：GPUStack v2.2.3使用的`gpustack-runtime==0.2.1`会为海光CDI设备生成公共
+  `/dev/kfd`、`/dev/mkfd`及所选设备的card/render节点。海光Z100L主机只配置默认`runc`，没有
+  `/etc/cdi`或`/var/run/cdi`，SELinux为Enforcing；DCU0对应`card1/renderD128`，DCU1对应
+  `card2/renderD129`。因此采用与CDI设备集合等价的Docker直接映射，不引入宿主机CDI依赖。
+- 实现：代码提交`f3355749f8ea8143b71bdc9eb55708009ea7f5c2`让`HygonProvider`记录由sysfs
+  解析的card/render节点，并增加持有实时`AcceleratorInventory`的`HygonContainerInjector`。
+  注入器要求恰好一张DTK设备且backend、逻辑index和stable ID全部匹配当前快照；系统路径校验要求
+  `/dev/kfd`、`/dev/mkfd`及唯一card/render均存在且为字符设备。计划只生成四个`rwm`设备映射、
+  `HYGON_VISIBLE_DEVICES=void`和`seccomp=unconfined`、`label=disable`，不设置Docker runtime、
+  DeviceRequest、mount或privileged。生产`worker run`和Lab环境均使用包含NVIDIA与海光实现的系统
+  injector registry；NVIDIA行为未改变。
+- 失败关闭与回归：离线测试证明选择DCU0时不包含DCU1节点，陈旧或不完整设备身份、节点缺失和
+  多DCU选择均被拒绝；容器基线`no-new-privileges:true`与海光安全选项按去重规则合并。
+  `WorkloadSpecV2`仍只产生CUDA选择，既有Managed协议、序列化、spec hash和ownership保持不变。
+- 验证：90服务器在最终代码HEAD`f3355749f8ea8143b71bdc9eb55708009ea7f5c2`使用Rust/Cargo
+  1.99.1通过`cargo fmt --all -- --check`、`cargo build --workspace --locked --offline`、
+  `cargo test --workspace --all-targets --locked --offline`共284项测试，以及
+  `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`。本地、origin与90代码
+  提交一致；用户的`output/`目录保持未跟踪且未修改。
+- 外部状态与凭据：本阶段没有访问海光Docker或DCU，没有拉取镜像、启动进程、停止服务或修改
+  Rust Server。用户最新决定保留106的短期平台管理Key ID 437及受保护文件；它没有参与本子门，
+  也不授权后续控制面、容器或设备操作。
+- 当前停止位置：`M8-ACC.4H code_verified / real_diagnostic_pending`。海光仍为`schedulable`，
+  尚不能标记`runnable`；昇腾M8-ACC.2A仍等待真实Provider验证。下一步须先复核海光设备空闲和
+  目标容器零冲突，并取得独立明确授权，才能创建、检查、停止并删除唯一无模型诊断容器和验证零残留。
