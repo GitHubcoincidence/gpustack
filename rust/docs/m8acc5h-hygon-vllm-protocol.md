@@ -1,0 +1,46 @@
+# M8-ACC.5H 海光单 DCU Managed vLLM 协议
+
+## 目标与结论边界
+
+本门验证 Rust Worker 在海光 DTK 26.04 上完成单设备 Managed vLLM 的注册、调度、容器启动、
+模型加载、推理、日志、停止和清理。只有完整通过后，海光能力才能从 `schedulable + container
+injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多卡、跨 Worker 推理、Worker
+容器化或 Runner 自动 catalog 选择已经完成。
+
+## 冻结输入
+
+- 控制面：106 Rust Server `http://100.107.112.25:18091/`。
+- Worker 主机：`openeuler-dcu` / `100.72.130.103` / x86_64。
+- 加速卡：只使用 DCU0，backend=`dtk`，稳定身份 `GPU-6f0cb08eb50618c1`；DCU1 禁止注入。
+- Worker：`m8acc5h-dtk-worker-a1`，端口 `22150/22151`。
+- Cluster：`m8acc5h-dtk-cluster-a1`；Model：`m8acc5h-qwen25-05b-a1`。
+- 模型：`/data/models/gpupilot-qwen25-05b`，10个文件、999,602,609字节，逐文件哈希由
+  `rust/fixtures/m8acc5h/qwen25-05b.sha256`冻结。
+- Runner：`quay.io/gpustack/runner@sha256:e0901159d230171a3091531e35ac7918462ed9c86a895425bf1f92ce50bdd2d4`。
+- Docker：不得写主daemon；唯一实验daemon使用`/data/gpustack-rust-worker/m8acc5h/docker-data`
+  与`/run/gpustack-rust-m8acc5h/docker.sock`。
+
+## 分段门禁
+
+1. 离线工具自测：只检查语法、fixture、授权绑定和禁止操作。
+2. 只读preflight：固定源码、Server资源、凭据元数据、SSH、模型哈希、Runner manifest、端口、
+   保留目录、Docker基线和两张DCU空闲状态。preflight只在106写受保护证据目录。
+3. 正式授权：授权文件必须为0600单链接文件，绑定最终HEAD、preflight manifest SHA-256、固定
+   stage和非空nonce。preflight通过不自动授权真实运行。
+4. 正式执行：创建唯一隔离Cluster、获取registration token、启动隔离daemon、按digest拉取
+   Runner、启动最新Rust Worker、创建唯一Model，并观察完整Worker拥有状态链。
+5. 运行验收：容器inspect必须只含DCU0节点和只读HYHAL，不含DCU1，不使用privileged；vLLM
+   health、Server推理、Worker直连推理、日志和幂等查询均通过。
+6. 清理与独立审计：删除Model及关联资源、停止Worker、删除Worker/Cluster、停止隔离daemon；只
+   删除冻结的实验目录，主daemon的镜像、容器和数据保持逐项不变。post-audit重新核对Server、端口、
+   进程、容器、目录和DCU零残留。
+
+## 立即停止条件
+
+- 最终HEAD、preflight manifest、Runner digest、模型哈希或设备稳定身份不一致；
+- DCU0或DCU1出现未授权计算进程，目标端口/目录/名称被占用；
+- 主Docker基线发生变化，或隔离daemon无法使用独立socket/data-root；
+- Server省略Worker拥有的核心状态、把DTK改写成CUDA，或容器注入DCU1/privileged；
+- cleanup不能证明资源精确归属，或watchdog无法完整恢复零残留状态。
+
+任何停止条件都不得通过删除未知容器、清理主Docker、改用privileged、占用DCU1或放宽身份门来绕过。

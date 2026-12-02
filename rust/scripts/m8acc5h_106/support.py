@@ -1,0 +1,186 @@
+"""Fail-closed helpers shared by the M8-ACC.5H orchestration tools."""
+
+import hashlib
+import json
+import os
+import stat
+import subprocess
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from config import Config
+
+
+class GateError(RuntimeError):
+    """Raised when a frozen precondition or identity no longer matches."""
+
+
+def require(condition: bool, message: str) -> None:
+    """Reject the current operation when one formal invariant is false."""
+    if not condition:
+        raise GateError(message)
+
+
+def sha256_file(path: Path) -> str:
+    """Hash one regular file without following a replacement symlink."""
+    require(path.is_file() and not path.is_symlink(), f'not a regular file: {path}')
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def private_file(path: Path) -> None:
+    """Require a caller-owned 0600 single-link credential file."""
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode), f'credential is not regular: {path}')
+    require(not path.is_symlink(), f'credential is a symlink: {path}')
+    require(stat.S_IMODE(info.st_mode) == 0o600, f'credential mode is not 0600: {path}')
+    require(info.st_nlink == 1, f'credential link count is not one: {path}')
+    require(info.st_uid == os.getuid(), f'credential owner is not the caller: {path}')
+
+
+def run(
+    arguments: List[str],
+    cwd: Optional[Path] = None,
+    timeout: int = 60,
+    input_text: Optional[str] = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run one argv-only command and retain bounded text output for evidence."""
+    return subprocess.run(
+        arguments,
+        cwd=cwd,
+        input=input_text,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def remote(
+    config: Config, script: str, timeout: int = 60
+) -> subprocess.CompletedProcess[str]:
+    """Execute a fixed Bash program over the protected non-interactive SSH key."""
+    return run(config.ssh_command(), timeout=timeout, input_text=script)
+
+
+def api_json(method: str, url: str, credential_file: Path) -> Tuple[int, Any]:
+    """Call one Server endpoint without exposing the API key in argv or evidence."""
+    private_file(credential_file)
+    token = credential_file.read_text(encoding='utf-8').strip()
+    require(token and '\n' not in token and '\r' not in token, 'API key is malformed')
+    request = urllib.request.Request(
+        url,
+        method=method,
+        headers={'Authorization': f'Bearer {token}', 'Accept': 'application/json'},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            body = response.read(4 * 1024 * 1024)
+            return response.status, json.loads(body or b'null')
+    except urllib.error.HTTPError as error:
+        body = error.read(1024 * 1024)
+        try:
+            value: Any = json.loads(body or b'null')
+        except json.JSONDecodeError:
+            value = {'error': 'non-JSON error response'}
+        return error.code, value
+
+
+def resource_items(value: Any) -> List[Dict[str, Any]]:
+    """Normalize the two list shapes observed from the Rust Server."""
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, dict)]
+    if isinstance(value, dict) and isinstance(value.get('items'), list):
+        return [item for item in value['items'] if isinstance(item, dict)]
+    raise GateError('Server resource list has an unsupported shape')
+
+
+def parse_manifest(path: Path) -> Dict[str, str]:
+    """Load the frozen basename-to-SHA map and reject ambiguous entries."""
+    values: Dict[str, str] = {}
+    for line in path.read_text(encoding='utf-8').splitlines():
+        digest, name = line.split('  ', 1)
+        require(len(digest) == 64, 'model manifest contains an invalid digest')
+        require(
+            '/' not in name and name not in values, 'model manifest name is invalid'
+        )
+        values[name] = digest
+    return values
+
+
+def validate_authorization(
+    path: Path, expected_head: str, preflight_manifest_sha256: str, stage: str
+) -> Dict[str, Any]:
+    """Bind a one-time approval to the exact source and preflight evidence."""
+    private_file(path)
+    value = json.loads(path.read_text(encoding='utf-8'))
+    require(value.get('stage') == stage, 'authorization stage does not match')
+    require(value.get('approved') is True, 'authorization is not approved')
+    require(
+        value.get('expected_head') == expected_head, 'authorization HEAD does not match'
+    )
+    require(
+        value.get('preflight_manifest_sha256') == preflight_manifest_sha256,
+        'authorization preflight manifest does not match',
+    )
+    nonce = value.get('nonce')
+    require(isinstance(nonce, str) and nonce.strip(), 'authorization nonce is missing')
+    return value
+
+
+class Evidence:
+    """Create a protected, immutable-by-convention evidence directory."""
+
+    def __init__(self, path: Path) -> None:
+        require(
+            not path.exists() and not path.is_symlink(), 'evidence path is occupied'
+        )
+        path.mkdir(mode=0o700, parents=True)
+        self.path = path
+
+    def text(self, name: str, value: str) -> None:
+        """Write one protected UTF-8 evidence file."""
+        target = self.path / name
+        target.write_text(value, encoding='utf-8')
+        target.chmod(0o600)
+
+    def json(self, name: str, value: Any) -> None:
+        """Write one deterministic protected JSON evidence file."""
+        self.text(
+            name, json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + '\n'
+        )
+
+    def command(
+        self,
+        name: str,
+        arguments: List[str],
+        cwd: Optional[Path] = None,
+        timeout: int = 60,
+        input_text: Optional[str] = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Run and record one command whose argv contains no secrets."""
+        result = run(arguments, cwd=cwd, timeout=timeout, input_text=input_text)
+        self.text(f'{name}.stdout', result.stdout)
+        self.text(f'{name}.stderr', result.stderr)
+        self.text(f'{name}.exit', f'{result.returncode}\n')
+        return result
+
+    def seal(self) -> str:
+        """Hash every evidence file and return the manifest file identity."""
+        lines = []
+        for path in sorted(self.path.iterdir(), key=lambda item: item.name):
+            if path.name == 'manifest.sha256':
+                continue
+            require(
+                path.is_file() and not path.is_symlink(),
+                'evidence contains non-file data',
+            )
+            lines.append(f'{sha256_file(path)}  {path.name}')
+        self.text('manifest.sha256', '\n'.join(lines) + '\n')
+        return sha256_file(self.path / 'manifest.sha256')

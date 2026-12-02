@@ -1,0 +1,8 @@
+{
+  "architecture": "Qwen2ForCausalLM",
+  "file_count": 10,
+  "model_path": "/data/models/gpupilot-qwen25-05b",
+  "total_bytes": 999602609,
+  "weight_file": "model.safetensors",
+  "weight_sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe"
+}
