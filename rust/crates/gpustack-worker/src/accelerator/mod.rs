@@ -30,6 +30,7 @@ impl AcceleratorBackend {
             || value.trim() != value
             || value.chars().any(char::is_control)
             || value.chars().any(char::is_whitespace)
+            || value.bytes().any(|byte| byte.is_ascii_uppercase())
         {
             return Err(AcceleratorError::InvalidBackend(value));
         }
@@ -437,6 +438,15 @@ mod tests {
             busy: BusyState::Idle,
             container_device_paths: Vec::new(),
         }
+    }
+
+    #[test]
+    fn backend_identifiers_require_normalized_lowercase() {
+        assert!(AcceleratorBackend::new("dtk").is_ok());
+        assert!(matches!(
+            AcceleratorBackend::new("DTK"),
+            Err(AcceleratorError::InvalidBackend(value)) if value == "DTK"
+        ));
     }
 
     #[test]
