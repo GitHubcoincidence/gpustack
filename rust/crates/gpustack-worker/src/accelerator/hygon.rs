@@ -1,11 +1,19 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+#[cfg(unix)]
+use std::os::unix::fs::FileTypeExt;
 
 use gpustack_accelerator_smi::RocmSmi;
+use gpustack_runtime::docker::ContainerDeviceMapping;
 
 use super::{
-    AcceleratorBackend, AcceleratorDevice, AcceleratorError, AcceleratorProvider, BusyState,
+    AcceleratorBackend, AcceleratorDevice, AcceleratorError, AcceleratorInventory,
+    AcceleratorProvider, AcceleratorSelection, BusyState, ContainerInjectionPlan,
+    ContainerInjector,
 };
 
 const DEFAULT_LIBRARY_PATHS: &[&str] = &[
@@ -13,6 +21,157 @@ const DEFAULT_LIBRARY_PATHS: &[&str] = &[
     "/opt/dtk/.hyhal/rocm_smi/lib/librocm_smi64.so",
     "/opt/dtk/rocm_smi/lib/librocm_smi64.so",
 ];
+const COMMON_DEVICE_PATHS: &[&str] = &["/dev/kfd", "/dev/mkfd"];
+const HYGON_VISIBLE_DEVICES: &str = "HYGON_VISIBLE_DEVICES";
+
+trait DeviceNodeValidator: Send + Sync {
+    fn validate(&self, path: &Path) -> Result<(), AcceleratorError>;
+}
+
+struct SystemDeviceNodeValidator;
+
+impl DeviceNodeValidator for SystemDeviceNodeValidator {
+    fn validate(&self, path: &Path) -> Result<(), AcceleratorError> {
+        let metadata = fs::metadata(path).map_err(|error| {
+            AcceleratorError::InvalidSelection(format!(
+                "required Hygon device node {} is unavailable: {error}",
+                path.display()
+            ))
+        })?;
+        #[cfg(unix)]
+        if !metadata.file_type().is_char_device() {
+            return Err(AcceleratorError::InvalidSelection(format!(
+                "required Hygon device node {} is not a character device",
+                path.display()
+            )));
+        }
+        Ok(())
+    }
+}
+
+pub struct HygonContainerInjector {
+    backend: AcceleratorBackend,
+    inventory: Arc<dyn AcceleratorInventory>,
+    validator: Arc<dyn DeviceNodeValidator>,
+}
+
+impl HygonContainerInjector {
+    #[must_use]
+    pub fn new(inventory: Arc<dyn AcceleratorInventory>) -> Self {
+        Self {
+            backend: AcceleratorBackend::new(AcceleratorBackend::DTK)
+                .expect("the built-in DTK backend is valid"),
+            inventory,
+            validator: Arc::new(SystemDeviceNodeValidator),
+        }
+    }
+
+    #[cfg(test)]
+    fn with_validator(
+        inventory: Arc<dyn AcceleratorInventory>,
+        validator: Arc<dyn DeviceNodeValidator>,
+    ) -> Self {
+        Self {
+            backend: AcceleratorBackend::new(AcceleratorBackend::DTK)
+                .expect("the built-in DTK backend is valid"),
+            inventory,
+            validator,
+        }
+    }
+}
+
+impl ContainerInjector for HygonContainerInjector {
+    fn backend(&self) -> &AcceleratorBackend {
+        &self.backend
+    }
+
+    fn plan(
+        &self,
+        selections: &[AcceleratorSelection],
+    ) -> Result<ContainerInjectionPlan, AcceleratorError> {
+        let [selection] = selections else {
+            return Err(AcceleratorError::InvalidSelection(
+                "Hygon injection currently requires exactly one DCU".to_owned(),
+            ));
+        };
+        if selection.backend != self.backend {
+            return Err(AcceleratorError::InvalidSelection(
+                "Hygon injection requires a DTK accelerator".to_owned(),
+            ));
+        }
+
+        let snapshot = self.inventory.snapshot()?;
+        let mut matches = snapshot.devices.into_iter().filter(|device| {
+            device.backend == selection.backend
+                && device.host_index == selection.host_index
+                && device.stable_id == selection.stable_id
+        });
+        let device = matches.next().ok_or_else(|| {
+            AcceleratorError::InvalidSelection(format!(
+                "Hygon accelerator {}:{} with stable ID {} is not present in the live inventory",
+                selection.backend, selection.host_index, selection.stable_id
+            ))
+        })?;
+        if matches.next().is_some() {
+            return Err(AcceleratorError::InvalidSelection(format!(
+                "Hygon accelerator {}:{} has an ambiguous live identity",
+                selection.backend, selection.host_index
+            )));
+        }
+
+        let card = unique_drm_path(&device.container_device_paths, "card")?;
+        let render = unique_drm_path(&device.container_device_paths, "renderD")?;
+        let mut paths: Vec<PathBuf> = COMMON_DEVICE_PATHS.iter().map(PathBuf::from).collect();
+        paths.extend([card, render]);
+        let mut unique_paths = BTreeSet::new();
+        for path in &paths {
+            if !unique_paths.insert(path.clone()) {
+                return Err(AcceleratorError::InvalidSelection(format!(
+                    "Hygon injection repeats device node {}",
+                    path.display()
+                )));
+            }
+            self.validator.validate(path)?;
+        }
+
+        Ok(ContainerInjectionPlan {
+            device_mappings: paths
+                .into_iter()
+                .map(|path| ContainerDeviceMapping {
+                    path_on_host: path.clone(),
+                    path_in_container: path,
+                    cgroup_permissions: "rwm".to_owned(),
+                })
+                .collect(),
+            environment: BTreeMap::from([(HYGON_VISIBLE_DEVICES.to_owned(), "void".to_owned())]),
+            security_options: vec!["seccomp=unconfined".to_owned(), "label=disable".to_owned()],
+            ..ContainerInjectionPlan::default()
+        })
+    }
+}
+
+fn unique_drm_path(paths: &[PathBuf], prefix: &str) -> Result<PathBuf, AcceleratorError> {
+    let expected_parent = Path::new("/dev/dri");
+    let mut matches = paths.iter().filter(|path| {
+        path.parent() == Some(expected_parent)
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix(prefix))
+                .is_some_and(|suffix| {
+                    !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+                })
+    });
+    let path = matches.next().cloned().ok_or_else(|| {
+        AcceleratorError::InvalidSelection(format!("Hygon device is missing a {prefix} DRM node"))
+    })?;
+    if matches.next().is_some() {
+        return Err(AcceleratorError::InvalidSelection(format!(
+            "Hygon device has more than one {prefix} DRM node"
+        )));
+    }
+    Ok(path)
+}
 
 pub struct HygonProvider {
     backend: AcceleratorBackend,
@@ -62,7 +221,15 @@ impl AcceleratorProvider for HygonProvider {
             .into_iter()
             .map(|device| {
                 let bdf = format_bdf(device.bdf_id);
-                let card_index = drm_index(&self.sysfs_root, &bdf, "card").unwrap_or(device.index);
+                let card_index = drm_index(&self.sysfs_root, &bdf, "card");
+                let render_index = drm_index(&self.sysfs_root, &bdf, "renderD");
+                let mut container_device_paths = Vec::new();
+                if let Some(index) = card_index {
+                    container_device_paths.push(PathBuf::from(format!("/dev/dri/card{index}")));
+                }
+                if let Some(index) = render_index {
+                    container_device_paths.push(PathBuf::from(format!("/dev/dri/renderD{index}")));
+                }
                 let busy = match device.process_count {
                     Some(0) => BusyState::Idle,
                     Some(process_count) => BusyState::Busy { process_count },
@@ -76,7 +243,7 @@ impl AcceleratorProvider for HygonProvider {
                     backend: self.backend.clone(),
                     vendor: "hygon".to_owned(),
                     host_index: device.index,
-                    device_index: card_index,
+                    device_index: card_index.unwrap_or(device.index),
                     device_chip_index: 0,
                     name: device.name,
                     stable_id: format!("GPU-{:x}", device.unique_id),
@@ -90,6 +257,7 @@ impl AcceleratorProvider for HygonProvider {
                     memory_used: Some(device.memory_used),
                     temperature: device.temperature_celsius,
                     busy,
+                    container_device_paths,
                 })
             })
             .collect()
@@ -168,6 +336,79 @@ fn format_graphics_version(value: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accelerator::AcceleratorSnapshot;
+
+    struct FakeInventory {
+        snapshot: AcceleratorSnapshot,
+    }
+
+    impl AcceleratorInventory for FakeInventory {
+        fn snapshot(&self) -> Result<AcceleratorSnapshot, AcceleratorError> {
+            Ok(self.snapshot.clone())
+        }
+    }
+
+    struct FakeDeviceNodeValidator {
+        missing: Option<PathBuf>,
+    }
+
+    impl DeviceNodeValidator for FakeDeviceNodeValidator {
+        fn validate(&self, path: &Path) -> Result<(), AcceleratorError> {
+            if self.missing.as_deref() == Some(path) {
+                return Err(AcceleratorError::InvalidSelection(format!(
+                    "required Hygon device node {} is unavailable",
+                    path.display()
+                )));
+            }
+            Ok(())
+        }
+    }
+
+    fn device(host_index: u32, stable_id: &str, card: u32, render: u32) -> AcceleratorDevice {
+        AcceleratorDevice {
+            backend: AcceleratorBackend::new(AcceleratorBackend::DTK).expect("DTK"),
+            vendor: "hygon".to_owned(),
+            host_index,
+            device_index: card,
+            device_chip_index: 0,
+            name: "ZIFANG".to_owned(),
+            stable_id: stable_id.to_owned(),
+            driver_version: Some("6.3.31".to_owned()),
+            runtime_version: Some("6.3".to_owned()),
+            arch_family: None,
+            compute_capability: Some("gfx916".to_owned()),
+            core_total: Some(60),
+            core_utilization_rate: Some(0.0),
+            memory_total: Some(64 * 1024 * 1024 * 1024),
+            memory_used: Some(0),
+            temperature: Some(33.0),
+            busy: BusyState::Idle,
+            container_device_paths: vec![
+                PathBuf::from(format!("/dev/dri/card{card}")),
+                PathBuf::from(format!("/dev/dri/renderD{render}")),
+            ],
+        }
+    }
+
+    fn injector(
+        devices: Vec<AcceleratorDevice>,
+        missing: Option<PathBuf>,
+    ) -> HygonContainerInjector {
+        HygonContainerInjector::with_validator(
+            Arc::new(FakeInventory {
+                snapshot: AcceleratorSnapshot { devices },
+            }),
+            Arc::new(FakeDeviceNodeValidator { missing }),
+        )
+    }
+
+    fn selection(host_index: u32, stable_id: &str) -> AcceleratorSelection {
+        AcceleratorSelection {
+            backend: AcceleratorBackend::new(AcceleratorBackend::DTK).expect("DTK"),
+            host_index,
+            stable_id: stable_id.to_owned(),
+        }
+    }
 
     #[test]
     fn host_identity_format_matches_the_upstream_hygon_detector() {
@@ -190,5 +431,98 @@ mod tests {
 
         assert_eq!(drm_index(temp.path(), "0000:05:00.0", "card"), Some(1));
         assert_eq!(drm_index(temp.path(), "0000:05:00.0", "renderD"), Some(128));
+    }
+
+    #[test]
+    fn container_injection_maps_only_the_selected_dcu() {
+        let injector = injector(
+            vec![
+                device(0, "GPU-6f0cb08eb50618c1", 1, 128),
+                device(1, "GPU-6f8750a19eee21e1", 2, 129),
+            ],
+            None,
+        );
+
+        let plan = injector
+            .plan(&[selection(0, "GPU-6f0cb08eb50618c1")])
+            .expect("Hygon injection");
+
+        let paths: Vec<_> = plan
+            .device_mappings
+            .iter()
+            .map(|mapping| mapping.path_on_host.as_path())
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                Path::new("/dev/kfd"),
+                Path::new("/dev/mkfd"),
+                Path::new("/dev/dri/card1"),
+                Path::new("/dev/dri/renderD128"),
+            ]
+        );
+        assert!(!paths.contains(&Path::new("/dev/dri/card2")));
+        assert!(!paths.contains(&Path::new("/dev/dri/renderD129")));
+        assert!(
+            plan.device_mappings
+                .iter()
+                .all(|mapping| mapping.cgroup_permissions == "rwm")
+        );
+        assert_eq!(
+            plan.environment
+                .get(HYGON_VISIBLE_DEVICES)
+                .map(String::as_str),
+            Some("void")
+        );
+        assert!(plan.device_requests.is_empty());
+        assert_eq!(plan.runtime, None);
+        assert_eq!(
+            plan.security_options,
+            ["seccomp=unconfined", "label=disable"]
+        );
+    }
+
+    #[test]
+    fn container_injection_fails_closed_for_stale_or_incomplete_devices() {
+        let complete = device(0, "GPU-6f0cb08eb50618c1", 1, 128);
+        let stale = injector(vec![complete.clone()], None);
+        assert!(matches!(
+            stale.plan(&[selection(0, "GPU-stale")]),
+            Err(AcceleratorError::InvalidSelection(_))
+        ));
+
+        let mut incomplete = complete.clone();
+        incomplete
+            .container_device_paths
+            .retain(|path| !path.ends_with("renderD128"));
+        assert!(matches!(
+            injector(vec![incomplete], None).plan(&[selection(0, &complete.stable_id)]),
+            Err(AcceleratorError::InvalidSelection(_))
+        ));
+
+        assert!(matches!(
+            injector(vec![complete.clone()], Some(PathBuf::from("/dev/kfd")))
+                .plan(&[selection(0, &complete.stable_id)]),
+            Err(AcceleratorError::InvalidSelection(_))
+        ));
+    }
+
+    #[test]
+    fn container_injection_rejects_multiple_dcus_until_multicard_is_supported() {
+        let injector = injector(
+            vec![
+                device(0, "GPU-6f0cb08eb50618c1", 1, 128),
+                device(1, "GPU-6f8750a19eee21e1", 2, 129),
+            ],
+            None,
+        );
+
+        assert!(matches!(
+            injector.plan(&[
+                selection(0, "GPU-6f0cb08eb50618c1"),
+                selection(1, "GPU-6f8750a19eee21e1"),
+            ]),
+            Err(AcceleratorError::InvalidSelection(_))
+        ));
     }
 }

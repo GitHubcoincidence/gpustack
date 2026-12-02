@@ -1608,6 +1608,7 @@ mod tests {
             memory_used: Some(0),
             temperature: Some(30.0),
             busy,
+            container_device_paths: Vec::new(),
         }
     }
 

@@ -681,12 +681,14 @@ impl LabEnvironment {
         let accelerators = Arc::new(
             AcceleratorRegistry::system().map_err(|error| LabError::Gpu(error.to_string()))?,
         );
+        let accelerator_inventory: Arc<dyn crate::accelerator::AcceleratorInventory> =
+            accelerators.clone();
         Ok(Self {
             runtime: DockerRuntime::connect(&config.docker_socket, request_timeout)?,
             store: FsLabStore::new(config.data_dir.join("lab")),
             paths: FsModelPathResolver,
             gpus: RegistryLabGpuProbe::new(accelerators),
-            container_injectors: ContainerInjectorRegistry::nvidia(),
+            container_injectors: ContainerInjectorRegistry::system(accelerator_inventory),
             runners: ExplicitRunnerResolver,
             ports: TcpPortProbe,
             http: ReqwestLabHttpClient::new(request_timeout)?,

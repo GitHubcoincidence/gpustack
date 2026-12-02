@@ -372,6 +372,12 @@ impl WorkloadSpecV2 {
                 ));
             }
         }
+        let mut security_options = self.security_options.clone();
+        for option in &injection.security_options {
+            if !security_options.contains(option) {
+                security_options.push(option.clone());
+            }
+        }
         Ok(ContainerSpec {
             name: self.container_name.clone(),
             image: self.resolved_image_digest.clone(),
@@ -383,7 +389,7 @@ impl WorkloadSpecV2 {
             network_mode: self.network_mode.clone(),
             shm_size_bytes: self.shm_size_bytes,
             privileged: self.privileged,
-            security_options: self.security_options.clone(),
+            security_options,
             device_requests: injection.device_requests.clone(),
             device_mappings: injection.device_mappings.clone(),
             runtime: injection.runtime.clone(),
@@ -1096,6 +1102,30 @@ mod tests {
 
         assert!(spec.container_spec(&environment_conflict).is_err());
         assert!(spec.container_spec(&mount_conflict).is_err());
+    }
+
+    #[test]
+    fn accelerator_security_options_extend_the_workload_baseline() {
+        let spec = WorkloadSpecV2::build(request()).expect("build workload");
+        let injection = ContainerInjectionPlan {
+            security_options: vec![
+                "seccomp=unconfined".to_owned(),
+                "label=disable".to_owned(),
+                "no-new-privileges:true".to_owned(),
+            ],
+            ..ContainerInjectionPlan::default()
+        };
+
+        let container = spec.container_spec(&injection).expect("container spec");
+
+        assert_eq!(
+            container.security_options,
+            [
+                "no-new-privileges:true",
+                "seccomp=unconfined",
+                "label=disable",
+            ]
+        );
     }
 
     #[test]

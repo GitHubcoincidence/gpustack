@@ -144,6 +144,7 @@ impl AcceleratorProvider for NvidiaProvider {
                 memory_used: Some(memory.used),
                 temperature: temperature.map(f64::from),
                 busy,
+                container_device_paths: Vec::new(),
             });
         }
         Ok(devices)

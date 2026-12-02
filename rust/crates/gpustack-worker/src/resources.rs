@@ -474,6 +474,7 @@ mod tests {
                 busy: BusyState::Unknown {
                     reason: "not needed for resource reporting".to_owned(),
                 },
+                container_device_paths: Vec::new(),
             }],
         }));
 

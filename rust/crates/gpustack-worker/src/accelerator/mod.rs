@@ -5,12 +5,13 @@ mod nvidia;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpustack_runtime::docker::{BindMountSpec, ContainerDeviceMapping, ContainerDeviceRequest};
 use thiserror::Error;
 
-pub use hygon::HygonProvider;
+pub use hygon::{HygonContainerInjector, HygonProvider};
 pub use nvidia::{NvidiaContainerInjector, NvidiaProvider};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -76,6 +77,7 @@ pub struct AcceleratorDevice {
     pub memory_used: Option<u64>,
     pub temperature: Option<f64>,
     pub busy: BusyState,
+    pub container_device_paths: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -97,6 +99,7 @@ pub struct ContainerInjectionPlan {
     pub environment: BTreeMap<String, String>,
     pub mounts: Vec<BindMountSpec>,
     pub runtime: Option<String>,
+    pub security_options: Vec<String>,
 }
 
 pub trait AcceleratorInventory: Send + Sync {
@@ -145,6 +148,16 @@ impl ContainerInjectorRegistry {
     pub fn nvidia() -> Self {
         Self {
             injectors: vec![Arc::new(NvidiaContainerInjector::new())],
+        }
+    }
+
+    #[must_use]
+    pub fn system(inventory: Arc<dyn AcceleratorInventory>) -> Self {
+        Self {
+            injectors: vec![
+                Arc::new(NvidiaContainerInjector::new()),
+                Arc::new(HygonContainerInjector::new(inventory)),
+            ],
         }
     }
 
@@ -399,6 +412,7 @@ mod tests {
             memory_used: Some(0),
             temperature: None,
             busy: BusyState::Idle,
+            container_device_paths: Vec::new(),
         }
     }
 

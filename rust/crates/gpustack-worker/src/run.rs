@@ -481,7 +481,9 @@ where
     let registration_token = CredentialStore::new(token_file).load()?;
     let resolver = LocalModelResolver::new();
     let accelerators = Arc::new(AcceleratorRegistry::system().map_err(ResourceError::from)?);
-    let container_injectors = Arc::new(ContainerInjectorRegistry::nvidia());
+    let accelerator_inventory: Arc<dyn crate::accelerator::AcceleratorInventory> =
+        accelerators.clone();
+    let container_injectors = Arc::new(ContainerInjectorRegistry::system(accelerator_inventory));
     let mut collector = ResourceCollector::new(
         SysinfoProbe::new(),
         AcceleratorGpuProbe::new(Arc::clone(&accelerators)),
