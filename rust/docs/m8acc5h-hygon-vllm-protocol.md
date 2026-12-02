@@ -44,3 +44,27 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
 - cleanup不能证明资源精确归属，或watchdog无法完整恢复零残留状态。
 
 任何停止条件都不得通过删除未知容器、清理主Docker、改用privileged、占用DCU1或放宽身份门来绕过。
+
+## 工具入口与授权格式
+
+106上的入口固定为`rust/scripts/m8acc5h_106/`：`self-test.sh`只做离线工具门，`preflight.py`
+只读外部环境并构建/冻结Worker二进制，`watchdog.sh`包裹唯一正式执行，`cleanup.sh`只能根据正式
+状态做幂等精确清理，`post-audit.sh`独立复核零残留。preflight证据、formal证据、cleanup证据和
+post-audit证据必须使用四个此前不存在的0700目录，失败目录永久保留且不得复用。
+
+正式授权文件必须是调用用户拥有的0600普通单链接JSON文件，且只含以下结构：
+
+```json
+{
+  "stage": "M8-ACC.5H-hygon-managed-vllm-window",
+  "approved": true,
+  "expected_head": "最终40位Git提交",
+  "preflight_manifest_sha256": "最终preflight manifest SHA-256",
+  "nonce": "本次唯一非空随机值"
+}
+```
+
+授权不允许省略或通配任何字段，不允许使用旧HEAD或旧preflight，也不包含API Key、Cluster token、
+SSH私钥或其哈希。执行器读取后不修改授权文件；registration token只存在于内存和海光实验目录的
+0600文件中，不进入argv、聊天、Git或证据。正式执行完成后仍必须单独运行post-audit；executor退出
+0只表示主流程与cleanup通过，不替代独立审计。

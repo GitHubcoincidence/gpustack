@@ -9085,3 +9085,26 @@
   HEAD、Runner digest、模型清单、唯一DCU、隔离Docker目录/socket、Server/Worker资源、watchdog、
   cleanup和post-audit的正式执行协议；只有取得独立明确授权后才能pull镜像、启动隔离daemon、创建
   Managed资源或占用DCU。Runner自动catalog选择仍未实现，不能用显式digest正式门替代D345。
+
+### 2026-12-02：M8-ACC.5H正式工具链与只读preflight准备
+
+- 工具增量：提交`5f3962b2`增加固定模型清单、中文正式协议、106编排配置、共享失败关闭辅助层、
+  只读preflight和离线self-test；提交`264bec68`把海光SSH连接等待调整为适合DERP链路的30秒、三次
+  有限连接尝试和保活。90与106均通过Linux self-test，90的locked offline workspace check通过，
+  两次提交由90推送；本地`output/`未修改。
+- 预检结果：HEAD`5f3962b2`的attempt 1在第二次SSH banner交换10秒超时后按设计STOP，失败证据
+  manifest SHA-256为`aa4966fc1b3204d0c235beb6492b379cef7388fd2495c259061e132f265d8158`；此前同一
+  preflight内的远端事实请求已成功，归因为DERP慢链路而非DCU或代码。重试逻辑修订后，HEAD
+  `264bec68`的attempt 2通过，manifest SHA-256为
+  `ea9181a731e5ce8aece9691f35d918fb7cb64188589fdbdc082ab38d99b5c815`。
+- attempt 2只读事实：Server目标名称均未占用；海光Docker 25.0.3主根仍为`/var/lib/docker`，`/data`
+  可用约269.9 GB，22150/22151和三个保留目录空闲，无目标进程/容器；DCU0/DCU1均为空闲；模型
+  10文件/999,602,609字节及逐文件哈希匹配；Runner tag仍解析到固定linux/amd64 digest。没有远端
+  写入、镜像pull、daemon/Worker/容器启动、Server写入或DCU使用。
+- 正式编排补全：在attempt 2之后继续实现二进制构建/哈希/动态依赖和主Docker全量基线冻结，以及
+  授权绑定的Cluster token安全安装、隔离dockerd、按digest pull、真实Worker注册、DTK Model、SSE
+  状态链、schema v3/设备/HYHAL安全inspect、双路径推理、幂等、精确cleanup、watchdog和独立
+  post-audit。由于该实现改变最终HEAD，attempt 2只保留为工具准备证据，不能用于正式授权。
+- 当前停止位置：先完成新增工具的Black/Flake8/Linux self-test、Rust workspace门、提交和106同步，
+  再用最终HEAD在全新目录运行只读preflight。只有最终manifest通过并经用户审阅后，才能请求一次
+  包含Runner pull、隔离daemon、唯一Server资源和仅DCU0使用的明确维护窗口授权。

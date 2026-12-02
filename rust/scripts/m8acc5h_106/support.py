@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import urllib.error
@@ -69,15 +70,38 @@ def remote(
     return run(config.ssh_command(), timeout=timeout, input_text=script)
 
 
-def api_json(method: str, url: str, credential_file: Path) -> Tuple[int, Any]:
+def api_json(
+    method: str,
+    url: str,
+    credential_file: Path,
+    body: Optional[Any] = None,
+) -> Tuple[int, Any]:
     """Call one Server endpoint without exposing the API key in argv or evidence."""
     private_file(credential_file)
     token = credential_file.read_text(encoding='utf-8').strip()
     require(token and '\n' not in token and '\r' not in token, 'API key is malformed')
+    try:
+        return bearer_json(method, url, token, body)
+    finally:
+        token = ''
+
+
+def bearer_json(
+    method: str, url: str, token: str, body: Optional[Any] = None
+) -> Tuple[int, Any]:
+    """Call one JSON endpoint with an in-memory token that is never logged."""
+    require(
+        token and '\n' not in token and '\r' not in token, 'Bearer token is malformed'
+    )
+    data = None if body is None else json.dumps(body).encode('utf-8')
+    headers = {'Authorization': f'Bearer {token}', 'Accept': 'application/json'}
+    if data is not None:
+        headers['Content-Type'] = 'application/json'
     request = urllib.request.Request(
         url,
+        data=data,
         method=method,
-        headers={'Authorization': f'Bearer {token}', 'Accept': 'application/json'},
+        headers=headers,
     )
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
@@ -134,6 +158,27 @@ def validate_authorization(
     return value
 
 
+def verify_manifest(root: Path, expected_sha256: str) -> None:
+    """Verify the sealed evidence identity before allowing a later stage."""
+    require(
+        root.is_dir() and not root.is_symlink(), 'evidence directory is unavailable'
+    )
+    manifest = root / 'manifest.sha256'
+    require(
+        sha256_file(manifest) == expected_sha256, 'evidence manifest identity drifted'
+    )
+    for line in manifest.read_text(encoding='utf-8').splitlines():
+        digest, name = line.split('  ', 1)
+        require(
+            '/' not in name and name != 'manifest.sha256', 'manifest entry is invalid'
+        )
+        target = root / name
+        require(
+            target.is_file() and not target.is_symlink(), 'evidence file is unavailable'
+        )
+        require(sha256_file(target) == digest, f'evidence file drifted: {name}')
+
+
 class Evidence:
     """Create a protected, immutable-by-convention evidence directory."""
 
@@ -173,6 +218,12 @@ class Evidence:
 
     def seal(self) -> str:
         """Hash every evidence file and return the manifest file identity."""
+        secret_patterns = (
+            re.compile(rb'gpustack_[A-Za-z0-9_]{20,}'),
+            re.compile(rb'Authorization:\s*Bearer', re.IGNORECASE),
+            re.compile(rb'BEGIN [A-Z ]*PRIVATE KEY'),
+            re.compile(rb'"(?:registration_)?token"\s*:', re.IGNORECASE),
+        )
         lines = []
         for path in sorted(self.path.iterdir(), key=lambda item: item.name):
             if path.name == 'manifest.sha256':
@@ -180,6 +231,11 @@ class Evidence:
             require(
                 path.is_file() and not path.is_symlink(),
                 'evidence contains non-file data',
+            )
+            data = path.read_bytes()
+            require(
+                not any(pattern.search(data) for pattern in secret_patterns),
+                f'evidence secret scan failed: {path.name}',
             )
             lines.append(f'{sha256_file(path)}  {path.name}')
         self.text('manifest.sha256', '\n'.join(lines) + '\n')

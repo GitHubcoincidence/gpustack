@@ -1835,3 +1835,25 @@ session材料，再把诊断结论标记为accepted。该结果不授权M8-B或�
 `4ece04c7de27133d6df9e5eeb6cea3e04375acdc01b48cea04792f213affde2f`，独立健康与零残留复核PASS。
 M8-EMB.7现为`worker_diagnostic accepted / server_state_contract FAIL`。下一步只允许讨论并冻结
 Server缺陷复测或后续M8阶段，不自动授权真实操作。
+
+## M8-ACC.5H 海光单DCU Managed vLLM正式门
+
+本门按D355-D356使用106作为编排机、Tailscale连接海光宿主，并把主Docker与实验Docker完全
+分离。工具分为`self-test.sh`、`preflight.py`、`watchdog.sh`/`executor.sh`、`cleanup.sh`和
+`post-audit.sh`；共享配置固定Runner digest、Qwen2.5-0.5B清单、资源名称、端口、DCU0稳定身份、
+远端目录和凭据路径。preflight除源码与凭据门外，还必须离线构建最终Worker、记录二进制SHA和
+动态依赖，并封存主daemon容器/镜像清单。任何代码或文档提交都会使旧manifest失效。
+
+正式执行只在新的显式授权后进行：创建唯一Docker Cluster并把registration token直接安装到海光
+0600文件；复制冻结二进制，启动无bridge/iptables的隔离dockerd，在`/data`独立data-root按digest
+拉取Runner；启动宿主机Rust Worker，通过真实DTK库存注册两张卡但Model selector只允许DCU0。模型
+必须经过完整Worker拥有状态序列，容器manifest必须为schema v3/backend DTK/单一稳定ID；inspect
+只允许公共KFD/MKFD和一对card/render，HYHAL只读且DCU1不可见。随后执行Server路由、Worker直连、
+日志和三次幂等推理。
+
+executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
+再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
+包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
+固定实验目录。独立post-audit复核所有记录ID为404、Instance/File零残留、端口/PID/目录归零、两张
+DCU空闲及主Docker全量清单逐字一致。该门通过后海光才可从`schedulable + injection verified`
+提升为`runnable`；Runner自动catalog选择、昇腾、多卡和Worker容器化仍不在结论内。

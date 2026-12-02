@@ -81,11 +81,46 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
                 ['cargo', 'check', '--workspace', '--locked', '--offline'],
                 900,
             ),
+            (
+                'worker-build',
+                [
+                    'cargo',
+                    'build',
+                    '--package',
+                    'gpustack-cli',
+                    '--bin',
+                    'gpustack-rs',
+                    '--locked',
+                    '--offline',
+                ],
+                900,
+            ),
         ):
             result = evidence.command(
                 name, command, cwd=config.repo / 'rust', timeout=timeout
             )
             support.require(result.returncode == 0, f'{name} failed')
+        version = evidence.command(
+            'worker-version',
+            [str(config.binary), '--output', 'json', 'version'],
+            cwd=config.repo,
+        )
+        support.require(version.returncode == 0, 'Worker version query failed')
+        version_value = json.loads(version.stdout)
+        support.require(
+            version_value.get('git_commit') == expected_head[:12],
+            'Worker binary commit drifted',
+        )
+        evidence.json(
+            'binary.json',
+            {
+                'path': str(config.binary),
+                'sha256': support.sha256_file(config.binary),
+                'version': version_value,
+            },
+        )
+        ldd = evidence.command('worker-ldd', ['ldd', str(config.binary)])
+        support.require(ldd.returncode == 0, 'Worker dynamic dependency query failed')
 
         failed_step = 'credentials_and_server'
         support.private_file(config.api_key_file)
@@ -128,7 +163,16 @@ printf 'architecture=%s\\n' "$(uname -m)"
 printf 'server_health=%s\\n' "$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{{http_code}}' {config.server_tailnet_url}healthz)"
 printf 'docker_version=%s\\n' "$(docker version --format '{{{{.Server.Version}}}}')"
 printf 'docker_root=%s\\n' "$(docker info --format '{{{{.DockerRootDir}}}}')"
+printf 'docker_storage=%s\\n' "$(docker info --format '{{{{.Driver}}}}')"
+printf 'glibc_version=%s\\n' "$(getconf GNU_LIBC_VERSION)"
 printf 'data_available_bytes=%s\\n' "$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')"
+for tool in bash curl docker dockerd find python3 sha256sum ss; do
+  if command -v "$tool" >/dev/null 2>&1; then
+    printf 'tool_%s=present\\n' "$tool"
+  else
+    printf 'tool_%s=missing\\n' "$tool"
+  fi
+done
 for port in {config.worker_port} {config.metrics_port}; do
   if ss -lnt "sport = :$port" | tail -n +2 | grep -q .; then
     printf 'port_%s=busy\\n' "$port"
@@ -167,6 +211,27 @@ printf 'target_containers=%s\\n' "$(docker ps -aq --filter 'label=io.gpustack.m8
             facts.get('docker_root') == '/var/lib/docker', 'main Docker root drifted'
         )
         support.require(
+            facts.get('docker_storage') == 'overlay2',
+            'Docker storage driver drifted',
+        )
+        support.require(
+            facts.get('glibc_version') == 'glibc 2.38', 'Hygon glibc drifted'
+        )
+        for tool in (
+            'bash',
+            'curl',
+            'docker',
+            'dockerd',
+            'find',
+            'python3',
+            'sha256sum',
+            'ss',
+        ):
+            support.require(
+                facts.get(f'tool_{tool}') == 'present',
+                f'Hygon tool is missing: {tool}',
+            )
+        support.require(
             int(facts.get('data_available_bytes', '0')) >= 100_000_000_000,
             '/data free space is below 100 GB',
         )
@@ -193,6 +258,19 @@ printf 'target_containers=%s\\n' "$(docker ps -aq --filter 'label=io.gpustack.m8
             'one or more reserved remote paths are occupied',
         )
         evidence.json('remote-facts.json', facts)
+        docker_baseline = support.remote(
+            config,
+            '''set -o errexit -o nounset -o pipefail
+printf '[containers]\n'
+docker ps -a --no-trunc --format '{{json .}}' | sort
+printf '[images]\n'
+docker image ls --no-trunc --digests --format '{{json .}}' | sort
+''',
+            timeout=120,
+        )
+        evidence.text('main-docker-baseline.stdout', docker_baseline.stdout)
+        evidence.text('main-docker-baseline.stderr', docker_baseline.stderr)
+        support.require(docker_baseline.returncode == 0, 'main Docker baseline failed')
 
         failed_step = 'accelerator'
         smi = support.remote(config, '/opt/hyhal/bin/hy-smi\n', timeout=120)

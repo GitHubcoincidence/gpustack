@@ -8,7 +8,7 @@ readonly REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
 # shellcheck disable=SC1091
 source "$REPO_ROOT/hack/lib/init.sh"
 
-printf '[1/4] Python syntax\n'
+printf '[1/5] Python and shell syntax\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import sys
 from pathlib import Path
@@ -16,8 +16,11 @@ from pathlib import Path
 for path in Path(sys.argv[1]).glob('*.py'):
     compile(path.read_text(encoding='utf-8'), str(path), 'exec')
 PY
+for script in "$SCRIPT_DIR"/*.sh; do
+  bash -n "$script"
+done
 
-printf '[2/4] frozen configuration and model fixtures\n'
+printf '[2/5] frozen configuration and model fixtures\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import json
 import sys
@@ -35,9 +38,13 @@ assert metadata['total_bytes'] == config.model_total_bytes
 assert metadata['weight_sha256'] == config.model_weight_sha256
 assert config.runner_image.endswith(config.runner_digest)
 assert config.ssh_command()[-3:] == [config.hygon_host, 'bash', '-s']
+assert config.scp_command(config.binary, config.remote_binary)[-2:] == [
+    str(config.binary),
+    f'{config.hygon_host}:{config.remote_binary}',
+]
 PY
 
-printf '[3/4] exact authorization binding\n'
+printf '[3/5] exact authorization and evidence binding\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import json
 import os
@@ -68,9 +75,34 @@ with tempfile.TemporaryDirectory() as directory:
         pass
     else:
         raise SystemExit('authorization accepted the wrong HEAD')
+    evidence = support.Evidence(Path(directory) / 'evidence')
+    evidence.text('result.txt', 'status=PASS\n')
+    manifest_sha = evidence.seal()
+    support.verify_manifest(evidence.path, manifest_sha)
 PY
 
-printf '[4/4] static safety boundary\n'
+printf '[4/5] lifecycle and parser contract\n'
+python3 - "$SCRIPT_DIR" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import runtime_tool
+
+runtime_tool.require_state_sequence(
+    ['pending', 'scheduled', 'initializing', 'starting', 'running']
+)
+try:
+    runtime_tool.require_state_sequence(['pending', 'starting', 'running'])
+except runtime_tool.support.GateError:
+    pass
+else:
+    raise SystemExit('incomplete lifecycle was accepted')
+help_text = runtime_tool.build_parser().format_help()
+for command in ('execute', 'cleanup', 'post-audit'):
+    assert command in help_text
+PY
+
+printf '[5/5] static safety boundary\n'
 if grep -REn --exclude='self-test.sh' -- \
   'docker system prune|docker volume prune|--privileged|rm -rf|StrictHostKeyChecking=no' \
   "$SCRIPT_DIR"; then
@@ -81,4 +113,7 @@ grep -q "BatchMode=yes" "$SCRIPT_DIR/config.py"
 grep -q "IdentitiesOnly=yes" "$SCRIPT_DIR/config.py"
 grep -q "ConnectionAttempts=3" "$SCRIPT_DIR/config.py"
 grep -q "M8-ACC.5H-read-only-preflight" "$SCRIPT_DIR/preflight.py"
-printf 'm8acc5h_106_preflight_self_test=PASS\n'
+grep -q "M8-ACC.5H-hygon-managed-vllm-window" "$SCRIPT_DIR/config.py"
+grep -q "M8ACC5H_AUTHORIZATION" "$SCRIPT_DIR/executor.sh"
+grep -q "M8ACC5H_WATCHDOG_CLEANUP_EVIDENCE" "$SCRIPT_DIR/watchdog.sh"
+printf 'm8acc5h_106_formal_tool_self_test=PASS\n'
