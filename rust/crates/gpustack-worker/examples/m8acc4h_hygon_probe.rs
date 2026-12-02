@@ -458,7 +458,7 @@ fn build_container_command(allowed: &[ContainerDeviceMapping], denied: &[PathBuf
     script.push_str(
         "printf 'container_device_nodes\\n'\n\
          find /dev/dri -maxdepth 1 -type c -printf '%f\\n' | sort\n\
-         /opt/hyhal/bin/hy-smi\n\
+         python -c 'import torch; count = torch.cuda.device_count(); print(\"torch_device_count=\" + str(count)); assert count == 1, f\"expected one DTK device, got {count}\"; print(\"torch_device_name=\" + torch.cuda.get_device_name(0)); print(\"torch_runtime=\" + str(torch.version.hip))'\n\
          printf 'm8acc4h-ready\\n'\n",
     );
     script.push_str(&format!("sleep {CONTAINER_SLEEP_SECS}\n"));
@@ -764,6 +764,7 @@ mod tests {
         );
         let command = spec.command.join(" ");
         assert!(command.contains(READINESS_MARKER));
+        assert!(command.contains("torch.cuda.device_count()"));
         assert!(command.contains("test ! -e '/dev/dri/card2'"));
         assert!(command.contains("test ! -e '/dev/dri/renderD129'"));
     }
