@@ -196,7 +196,7 @@ impl ManagedWorkloadPlanner {
                 backend_variant: None,
                 runtime_version: selected_gpu.runtime_version.as_deref(),
                 service: "vllm",
-                service_version: model.backend_version.as_deref(),
+                service_version: None,
                 platform,
             })
             .map_err(|error| contract(error.to_string()))?;
