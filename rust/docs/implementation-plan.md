@@ -563,11 +563,20 @@ Rust 1.99.1通过格式检查、离线workspace build、全工作区284项测试
 
 用户随后授权真实诊断，提交`0eb1759a`增加默认拒绝执行的`m8acc4h_hygon_probe` example，使正式门
 直接经过`HygonProvider -> HygonContainerInjector -> DockerRuntime`，并以完整所有权标签保护失败
-清理。90服务器通过格式、离线build、全工作区287项测试和严格Clippy；海光只读preflight也确认
-DCU0空闲、目标名无冲突、固定镜像已缓存及设备拓扑未漂移。二进制传输到海光节点时Tailscale DERP
-中断，随后SSH端口持续超时；容器创建尚未发生。因此真实诊断保持
-`interrupted_before_mutation / waiting_for_connectivity`，网络恢复后必须先核对并替换证据目录中的
-部分传输文件、重跑preflight，再使用同一提交和身份继续，不能把preflight提升为注入通过证据。
+清理。attempt 1在容器创建前因Tailscale DERP中断，网络恢复后安全续传；attempt 2证明四个设备
+节点隔离正确，但镜像因缺少`librocm_smi64.so.2`退出。Python CDI源码只负责设备节点，而历史工作
+容器还具有`/usr/local/hyhal:/opt/hyhal:ro`，因此D354以最小只读驱动包挂载修订D352。提交
+`ccf45be9`实现宿主目录失败关闭、只读注入和spec身份覆盖；提交`c634f186`把诊断readiness限制为
+HIP加载与单设备枚举，并用60秒有界等待消除10秒冷启动假失败。90服务器最终HEAD通过格式、全工作区
+287项测试和全target严格Clippy。
+
+正式attempt 6在海光DCU0通过：独立Docker inspect只包含`/dev/kfd`、`/dev/mkfd`、
+`card1/renderD128`和只读HYHAL挂载，不包含DCU1的`card2/renderD129`；容器使用默认`runc`、
+network none、非privileged，输出HIP `6.3.26113`、`torch_device_count=1`及readiness。Rust探针
+完成创建、启动、30秒观察、停止、删除，post-audit确认目标/ownership容器、探针/watchdog和KFD进程
+均为0，两张DCU仍为0%利用率。M8-ACC.4H更新为`implemented_and_verified`，但海光正式能力仍只到
+`schedulable + container injection verified`，必须通过M8-ACC.5单设备vLLM后才能标记`runnable`。
+昇腾M8-ACC.4A仍未实施，所以M8-ACC.4总状态保持`partially_implemented`。
 
 每个真实阶段都使用独立 preflight、窗口外 watchdog、正常 cleanup 和独立 post-audit。M8-C～F
 分别需要精确授权；前一阶段通过不能自动授权下一阶段。非特权 NVML 失败时必须停在诊断边界，

@@ -9009,3 +9009,45 @@
 - 当前停止位置：`M8-ACC.4H code_verified / real_diagnostic waiting_for_connectivity`。下一步只允许
   在海光SSH恢复后校验上述固定路径和凭据，重跑DCU0空闲/容器零冲突preflight，再从同一提交继续
   attempt 1；不得在网络恢复前宣称容器注入、隔离、可见性或零残留通过。
+
+### 2026-12-02：M8-ACC.4H真实海光单DCU容器注入通过
+
+- 恢复与重试：海光Tailscale恢复后先验证attempt 1不完整前缀，再安全传输固定二进制。attempt 1
+  因诊断镜像没有预期的`/opt/hyhal/bin/hy-smi`失败；改用PyTorch oracle后，attempt 2只看到
+  `card1/renderD128`，但导入时报`librocm_smi64.so.2`缺失。两次失败均由Rust探针验证ownership后
+  删除容器，独立审计确认DCU、KFD、容器和进程零残留。
+- 契约归因：本地`gpustack-runtime`海光CDI源码只生成`/dev/kfd`、`/dev/mkfd`、所选card/render和
+  `HYGON_VISIBLE_DEVICES=void`，不负责用户态驱动库。海光历史工作容器使用默认`runc`、同类安全
+  选项，并额外挂载`/usr/local/hyhal:/opt/hyhal:ro`；宿主该目录含真实
+  `librocm_smi64.so.2.8`及HSA/HIP驱动库，镜像已有对应`LD_LIBRARY_PATH`。因此不映射整个
+  `/dev/dri`，只补唯一只读驱动包挂载。
+- 代码修订：提交`ccf45be98ff1c0b25a367ef2f6fd2ee8fad0fc28`让海光Injector在创建前验证
+  `/usr/local/hyhal`为目录，并生成到`/opt/hyhal`的只读mount；设备、环境、安全选项与单卡失败
+  关闭保持不变。提交`c634f186771247f6dcc64bbe069ff2948f089f92`把诊断命令改为无缓冲输出HIP
+  runtime和`torch.cuda.device_count()`，移除不属于隔离门的设备名称深初始化，并把readiness等待
+  从约10秒改为60秒，超时错误保留有界日志。
+- 离线门：90服务器使用Rust/Cargo 1.99.1在最终HEAD完成`cargo fmt --all -- --check`、全工作区
+  287项`cargo test --workspace --all-targets --locked --offline`，以及
+  `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`。最终release诊断
+  二进制SHA-256为`91987adb05d1c50b5b20767b3658c79c7385c3d9881dd69459c8c155c21373b6`；
+  为适应DERP慢链路，使用133 KiB zstd差分包在海光端重建并逐哈希验证。
+- 中间诊断：attempt 3/4在readiness旧上限内失败但均完整清理；attempt 4实时日志确认驱动缺失错误
+  已消失。唯一分阶段attempt 5使用同一四设备、只读HYHAL、安全和网络契约，输出
+  `torch_imported=2.10.0`及`torch_device_count=1`并以0退出，从而把失败归因到诊断readiness而非
+  Injector或驱动。
+- 正式结果：attempt 6通过生产`HygonProvider -> HygonContainerInjector -> DockerRuntime`创建
+  唯一容器`gpustack-rs-m8acc4h-dcu0-a1`。独立inspect证明容器只映射`/dev/kfd`、`/dev/mkfd`、
+  `/dev/dri/card1`和`/dev/dri/renderD128`，DCU1的`card2/renderD129`不存在；HYHAL为只读，
+  runtime=`runc`、network=`none`、privileged=false，三个安全选项完整。容器输出
+  `torch_runtime=6.3.26113`、`torch_device_count=1`和`m8acc4h-ready`，完成30秒观察后正常停止、
+  进入exited并删除。
+- 清理与证据：post-audit确认目标及ownership容器、Rust探针、watchdog和KFD进程均为0，两张DCU
+  仍为0%计算/显存利用率，既有容器未修改。66个去敏证据文件manifest SHA-256为
+  `d87e64007e2592ac9ba7f30398cd5e62d4a946e66a63719db256feb3b1f2a241`；14,044字节归档
+  SHA-256为`43f89ed950f25bf357b97c479f359da7afaff339d4ff8cb3984cdf5052770664`，已在106逐文件
+  复验并以0600保留。海光证据副本、90/106传输产物和临时私钥均删除；海光公钥原子撤销后复测
+  SSH返回255。
+- 结论：`M8-ACC.4H implemented_and_verified`。该结果证明真实海光单DCU容器注入、隔离、运行时
+  可见性和零残留，不包含vLLM启动、模型加载或推理，因此海光尚不能标记`runnable`。下一步先讨论
+  M8-ACC.5H单DCU vLLM的Runner镜像、模型、Server线协议、设备空闲与回滚计划；本结果不自动授权
+  下一次容器或设备操作。
