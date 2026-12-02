@@ -22,8 +22,7 @@ use thiserror::Error;
 use tokio::sync::watch;
 
 use crate::accelerator::{
-    AcceleratorBackend, AcceleratorInventory, AcceleratorRegistry, BusyState,
-    ContainerInjectorRegistry,
+    AcceleratorInventory, AcceleratorRegistry, BusyState, ContainerInjectorRegistry,
 };
 use crate::config::WorkerConfig;
 use crate::control::DesiredState;
@@ -206,17 +205,14 @@ impl ManagedGpuProbe for RegistryManagedGpuProbe {
             .snapshot()
             .map_err(|error| ManagedRuntimeError::Gpu(error.to_string()))?;
         let mut gpus = Vec::new();
-        for device in snapshot
-            .devices
-            .into_iter()
-            .filter(|device| device.backend.as_str() == AcceleratorBackend::CUDA)
-        {
+        for device in snapshot.devices {
             let running_compute_processes = match device.busy {
                 BusyState::Idle => 0,
                 BusyState::Busy { process_count } => process_count,
                 BusyState::Unknown { reason } => {
                     return Err(ManagedRuntimeError::Gpu(format!(
-                        "cannot determine whether CUDA accelerator {} is idle: {reason}",
+                        "cannot determine whether {} accelerator {} is idle: {reason}",
+                        device.backend,
                         device.stable_id
                     )));
                 }
@@ -1578,7 +1574,9 @@ mod tests {
     };
 
     use super::*;
-    use crate::accelerator::{AcceleratorDevice, AcceleratorError, AcceleratorSnapshot};
+    use crate::accelerator::{
+        AcceleratorBackend, AcceleratorDevice, AcceleratorError, AcceleratorSnapshot,
+    };
     use crate::workload::{LABEL_MODE, LABEL_SPEC_HASH};
 
     struct FakeAcceleratorInventory(AcceleratorSnapshot);
@@ -1623,6 +1621,23 @@ mod tests {
 
         assert_eq!(gpus[0].uuid, "GPU-fixture");
         assert_eq!(gpus[0].running_compute_processes, 2);
+    }
+
+    #[test]
+    fn registry_gpu_probe_preserves_a_dtk_device() {
+        let mut device = cuda_device(BusyState::Idle);
+        device.backend = AcceleratorBackend::dtk();
+        device.vendor = "Hygon".to_owned();
+        device.stable_id = "GPU-hygon-fixture".to_owned();
+        let probe =
+            RegistryManagedGpuProbe::new(Arc::new(FakeAcceleratorInventory(AcceleratorSnapshot {
+                devices: vec![device],
+            })));
+
+        let gpus = probe.snapshot().expect("managed DTK inventory");
+
+        assert_eq!(gpus[0].backend, AcceleratorBackend::dtk());
+        assert_eq!(gpus[0].uuid, "GPU-hygon-fixture");
     }
 
     #[test]

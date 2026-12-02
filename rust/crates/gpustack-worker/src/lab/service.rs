@@ -126,6 +126,7 @@ impl<'a> LabService<'a> {
                 .unwrap_or_else(|| request.name.clone()),
             requested_image: request.image,
             resolved_image_digest: image,
+            accelerator_backend: gpu.backend.clone(),
             gpus: vec![WorkloadGpu {
                 uuid: gpu.uuid.clone(),
                 host_index: gpu.host_index,

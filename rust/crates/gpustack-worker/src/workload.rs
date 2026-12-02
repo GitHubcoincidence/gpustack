@@ -9,6 +9,7 @@ use thiserror::Error;
 use crate::accelerator::{AcceleratorBackend, AcceleratorSelection, ContainerInjectionPlan};
 
 pub const WORKLOAD_SCHEMA_VERSION: u8 = 2;
+pub const ACCELERATOR_WORKLOAD_SCHEMA_VERSION: u8 = 3;
 pub const LABEL_IMPLEMENTATION: &str = "io.gpustack.implementation";
 pub const LABEL_SCHEMA_VERSION: &str = "io.gpustack.schema-version";
 pub const LABEL_MODE: &str = "io.gpustack.mode";
@@ -123,6 +124,8 @@ pub struct WorkloadSpecV2 {
     pub served_model_name: String,
     pub requested_image: String,
     pub resolved_image_digest: String,
+    #[serde(default, skip_serializing_if = "AcceleratorBackend::is_cuda")]
+    pub accelerator_backend: AcceleratorBackend,
     pub gpus: Vec<WorkloadGpu>,
     pub service_host: String,
     pub service_port: u16,
@@ -151,6 +154,7 @@ pub struct WorkloadBuildRequest {
     pub served_model_name: String,
     pub requested_image: String,
     pub resolved_image_digest: String,
+    pub accelerator_backend: AcceleratorBackend,
     pub gpus: Vec<WorkloadGpu>,
     pub service_host: String,
     pub service_port: u16,
@@ -184,6 +188,8 @@ impl WorkloadSpecV2 {
     pub fn build(request: WorkloadBuildRequest) -> Result<Self, WorkloadError> {
         validate_request(&request)?;
 
+        let schema_version = schema_version_for_backend(&request.accelerator_backend);
+
         let model_path = path_string(&request.model_path, "model path")?;
         let cache_path = path_string(&request.cache_path, "cache path")?;
         let mut environment = request.environment;
@@ -213,7 +219,7 @@ impl WorkloadSpecV2 {
             (LABEL_IMPLEMENTATION.to_string(), "rust".to_string()),
             (
                 LABEL_SCHEMA_VERSION.to_string(),
-                WORKLOAD_SCHEMA_VERSION.to_string(),
+                schema_version.to_string(),
             ),
             (LABEL_MODE.to_string(), request.mode.as_str().to_string()),
             (LABEL_OWNER_ID.to_string(), request.owner_id.clone()),
@@ -239,7 +245,7 @@ impl WorkloadSpecV2 {
         }
 
         let mut spec = Self {
-            schema_version: WORKLOAD_SCHEMA_VERSION,
+            schema_version,
             mode: request.mode,
             owner_id: request.owner_id,
             deployment_id: request.deployment_id.clone(),
@@ -252,6 +258,7 @@ impl WorkloadSpecV2 {
             served_model_name: request.served_model_name,
             requested_image: request.requested_image,
             resolved_image_digest: request.resolved_image_digest,
+            accelerator_backend: request.accelerator_backend,
             gpus: request.gpus,
             service_host: request.service_host,
             service_port: request.service_port,
@@ -318,12 +325,11 @@ impl WorkloadSpecV2 {
         command
     }
 
-    /// Schema v2 is the frozen CUDA workload contract; later backends require a new schema.
     pub fn accelerator_selections(&self) -> Vec<AcceleratorSelection> {
         self.gpus
             .iter()
             .map(|gpu| AcceleratorSelection {
-                backend: AcceleratorBackend::cuda(),
+                backend: self.accelerator_backend.clone(),
                 host_index: gpu.host_index,
                 stable_id: gpu.uuid.clone(),
             })
@@ -401,13 +407,18 @@ impl WorkloadSpecV2 {
 
     /// Verifies that persisted workload identity still matches its normalized contents.
     pub fn verify_integrity(&self) -> Result<(), WorkloadError> {
-        if self.schema_version != WORKLOAD_SCHEMA_VERSION {
-            return invalid("workload schema version is unsupported");
+        if self.schema_version != schema_version_for_backend(&self.accelerator_backend) {
+            return invalid("workload schema version does not match its accelerator backend");
         }
-        validate_gpu_contract(self.mode, &self.gpus, self.tensor_parallel_size)?;
+        validate_gpu_contract(
+            self.mode,
+            &self.accelerator_backend,
+            &self.gpus,
+            self.tensor_parallel_size,
+        )?;
         let required = [
             (LABEL_IMPLEMENTATION, "rust".to_string()),
-            (LABEL_SCHEMA_VERSION, WORKLOAD_SCHEMA_VERSION.to_string()),
+            (LABEL_SCHEMA_VERSION, self.schema_version.to_string()),
             (LABEL_MODE, self.mode.as_str().to_string()),
             (LABEL_OWNER_ID, self.owner_id.clone()),
             (LABEL_COMPONENT, "vllm".to_string()),
@@ -466,6 +477,7 @@ impl WorkloadSpecV2 {
             served_model_name: &self.served_model_name,
             requested_image: &self.requested_image,
             resolved_image_digest: &self.resolved_image_digest,
+            accelerator_backend: &self.accelerator_backend,
             gpus: &self.gpus,
             service_host: &self.service_host,
             service_port: self.service_port,
@@ -519,6 +531,8 @@ struct WorkloadHashInput<'a> {
     served_model_name: &'a str,
     requested_image: &'a str,
     resolved_image_digest: &'a str,
+    #[serde(skip_serializing_if = "AcceleratorBackend::is_cuda")]
+    accelerator_backend: &'a AcceleratorBackend,
     gpus: &'a [WorkloadGpu],
     service_host: &'a str,
     service_port: u16,
@@ -547,7 +561,12 @@ fn validate_request(request: &WorkloadBuildRequest) -> Result<(), WorkloadError>
         return invalid("requested image must be non-empty");
     }
     validate_digest(&request.resolved_image_digest)?;
-    validate_gpu_contract(request.mode, &request.gpus, request.tensor_parallel_size)?;
+    validate_gpu_contract(
+        request.mode,
+        &request.accelerator_backend,
+        &request.gpus,
+        request.tensor_parallel_size,
+    )?;
     if request.service_port == 0 {
         return invalid("service port must be greater than zero");
     }
@@ -605,9 +624,16 @@ fn validate_request(request: &WorkloadBuildRequest) -> Result<(), WorkloadError>
 
 fn validate_gpu_contract(
     mode: WorkloadMode,
+    backend: &AcceleratorBackend,
     gpus: &[WorkloadGpu],
     tensor_parallel_size: u32,
 ) -> Result<(), WorkloadError> {
+    if !matches!(
+        AcceleratorBackend::new(backend.as_str().to_owned()),
+        Ok(ref normalized) if normalized == backend
+    ) {
+        return invalid("accelerator backend must use its normalized identifier");
+    }
     match mode {
         WorkloadMode::Lab if gpus.len() != 1 || tensor_parallel_size != 1 => {
             return invalid("Lab workloads require exactly one GPU and tensor parallel size 1");
@@ -621,11 +647,22 @@ fn validate_gpu_contract(
         }
         _ => {}
     }
+    if !backend.is_cuda() && (gpus.len() != 1 || tensor_parallel_size != 1) {
+        return invalid(
+            "non-CUDA workloads currently require exactly one accelerator and tensor parallel size 1",
+        );
+    }
 
     let mut uuids = BTreeSet::new();
     let mut host_indexes = BTreeSet::new();
     for gpu in gpus {
-        if !gpu.uuid.starts_with("GPU-") {
+        if gpu.uuid.is_empty()
+            || gpu.uuid.trim() != gpu.uuid
+            || gpu.uuid.chars().any(char::is_control)
+        {
+            return invalid("accelerator identity must be non-empty and normalized");
+        }
+        if backend.is_cuda() && !gpu.uuid.starts_with("GPU-") {
             return invalid("GPU identity must use a stable NVIDIA UUID");
         }
         if !uuids.insert(gpu.uuid.as_str()) {
@@ -643,6 +680,14 @@ fn validate_gpu_contract(
         return invalid("GPU host indexes must be strictly increasing");
     }
     Ok(())
+}
+
+fn schema_version_for_backend(backend: &AcceleratorBackend) -> u8 {
+    if backend.is_cuda() {
+        WORKLOAD_SCHEMA_VERSION
+    } else {
+        ACCELERATOR_WORKLOAD_SCHEMA_VERSION
+    }
 }
 
 fn validate_container_user(value: &str) -> Result<(), WorkloadError> {
@@ -828,6 +873,7 @@ mod tests {
             served_model_name: "qwen-7b".to_string(),
             requested_image: "runner:fixed".to_string(),
             resolved_image_digest: DIGEST.to_string(),
+            accelerator_backend: AcceleratorBackend::cuda(),
             gpus: vec![WorkloadGpu {
                 uuid: "GPU-52e4ed55-c51a-56cc-7478-44e056a0b3b3".to_string(),
                 host_index: 0,
@@ -876,6 +922,67 @@ mod tests {
         assert_eq!(first.spec_hash, second.spec_hash);
         assert_eq!(first.spec_hash.len(), 64);
         assert_eq!(first.labels.get(LABEL_SPEC_HASH), Some(&first.spec_hash));
+    }
+
+    #[test]
+    fn non_cuda_workload_uses_versioned_backend_identity() {
+        let mut request = managed_request();
+        request.accelerator_backend = AcceleratorBackend::dtk();
+        request.gpus[0].uuid = "GPU-hygon-fixture".to_string();
+
+        let spec = WorkloadSpecV2::build(request).expect("build DTK workload");
+        let serialized = serde_json::to_value(&spec).expect("serialize DTK workload");
+
+        assert_eq!(spec.schema_version, ACCELERATOR_WORKLOAD_SCHEMA_VERSION);
+        assert_eq!(spec.accelerator_backend, AcceleratorBackend::dtk());
+        assert_eq!(serialized["accelerator_backend"], "dtk");
+        assert_eq!(
+            spec.labels.get(LABEL_SCHEMA_VERSION).map(String::as_str),
+            Some("3")
+        );
+        assert_eq!(
+            spec.accelerator_selections()[0].backend,
+            AcceleratorBackend::dtk()
+        );
+        spec.verify_integrity().expect("DTK workload integrity");
+    }
+
+    #[test]
+    fn non_cuda_workload_rejects_multiple_accelerators() {
+        let mut request = managed_request();
+        request.accelerator_backend = AcceleratorBackend::dtk();
+        request.gpus.push(WorkloadGpu {
+            uuid: "GPU-hygon-second".to_string(),
+            host_index: 1,
+        });
+        request.tensor_parallel_size = 2;
+
+        assert!(
+            WorkloadSpecV2::build(request)
+                .expect_err("multi-DCU workload")
+                .to_string()
+                .contains("non-CUDA workloads currently require exactly one accelerator")
+        );
+    }
+
+    #[test]
+    fn persisted_workload_rejects_a_non_normalized_accelerator_backend() {
+        let mut request = managed_request();
+        request.accelerator_backend = AcceleratorBackend::dtk();
+        request.gpus[0].uuid = "GPU-hygon-fixture".to_string();
+        let spec = WorkloadSpecV2::build(request).expect("build DTK workload");
+        let mut value = serde_json::to_value(spec).expect("serialize DTK workload");
+        value["accelerator_backend"] = serde_json::json!("DTK");
+        let persisted = serde_json::from_value::<WorkloadSpecV2>(value)
+            .expect("deserialize persisted workload");
+
+        assert!(
+            persisted
+                .verify_integrity()
+                .expect_err("non-normalized backend")
+                .to_string()
+                .contains("normalized identifier")
+        );
     }
 
     #[test]

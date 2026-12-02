@@ -468,6 +468,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use crate::lab::LAB_PORT_START;
+    use crate::accelerator::AcceleratorBackend;
     use crate::workload::{
         VllmOptions, WorkloadBuildRequest, WorkloadGpu, WorkloadMode, WorkloadSpecV2,
     };
@@ -489,6 +490,7 @@ mod tests {
             resolved_image_digest:
                 "runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                     .to_string(),
+            accelerator_backend: AcceleratorBackend::cuda(),
             gpus: vec![WorkloadGpu {
                 uuid: "GPU-example".to_string(),
                 host_index: 0,

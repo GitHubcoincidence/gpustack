@@ -134,28 +134,42 @@ impl ManagedWorkloadPlanner {
             .as_deref()
             .ok_or_else(|| contract("Managed workloads require one or two GPU indexes"))?;
         let mut workload_gpus = Vec::with_capacity(gpu_indexes.len());
+        let mut accelerator_backend = None;
         for &gpu_index in gpu_indexes {
-            let gpu = self
+            let mut matching_gpus = self
                 .gpus
                 .iter()
-                .find(|gpu| gpu.host_index == gpu_index)
-                .ok_or_else(|| {
-                    contract(format!("GPU index {gpu_index} is absent from inventory"))
-                })?;
+                .filter(|gpu| gpu.host_index == gpu_index);
+            let gpu = matching_gpus.next().ok_or_else(|| {
+                contract(format!("GPU index {gpu_index} is absent from inventory"))
+            })?;
+            if matching_gpus.next().is_some() {
+                return Err(contract(format!(
+                    "GPU index {gpu_index} is ambiguous across accelerator backends"
+                )));
+            }
             if require_idle_gpu && gpu.running_compute_processes != 0 {
                 return Err(contract(format!(
                     "GPU index {gpu_index} has active compute processes"
                 )));
             }
-            if !gpu.uuid.starts_with("GPU-") {
-                return Err(contract("Managed GPU must have a stable NVIDIA UUID"));
+            if accelerator_backend
+                .as_ref()
+                .is_some_and(|backend| backend != &gpu.backend)
+            {
+                return Err(contract(
+                    "Managed workload cannot combine different accelerator backends",
+                ));
             }
+            accelerator_backend.get_or_insert_with(|| gpu.backend.clone());
             workload_gpus.push(WorkloadGpu {
                 uuid: gpu.uuid.clone(),
                 host_index: gpu.host_index,
             });
         }
         let tensor_parallel_size = workload_gpus.len() as u32;
+        let accelerator_backend = accelerator_backend
+            .ok_or_else(|| contract("Managed workload has no selected accelerator"))?;
 
         let port = instance
             .port
@@ -173,7 +187,10 @@ impl ManagedWorkloadPlanner {
             .and_then(|selected| {
                 self.gpus
                     .iter()
-                    .find(|gpu| gpu.host_index == selected.host_index)
+                    .find(|gpu| {
+                        gpu.host_index == selected.host_index
+                            && gpu.backend == accelerator_backend
+                    })
             })
             .ok_or_else(|| contract("Managed workload has no selected accelerator"))?;
         let platform = RunnerPlatform::host_linux().map_err(|error| contract(error.to_string()))?;
@@ -181,11 +198,11 @@ impl ManagedWorkloadPlanner {
             .runners
             .resolve(&RunnerResolveRequest {
                 explicit_image: model.image_name.as_deref(),
-                accelerator_backend: &selected_gpu.backend,
+                accelerator_backend: &accelerator_backend,
                 backend_variant: None,
                 runtime_version: selected_gpu.runtime_version.as_deref(),
                 service: "vllm",
-                service_version: None,
+                service_version: model.backend_version.as_deref(),
                 platform,
             })
             .map_err(|error| contract(error.to_string()))?;
@@ -202,6 +219,7 @@ impl ManagedWorkloadPlanner {
             served_model_name: model.name.clone(),
             requested_image: runner.image.clone(),
             resolved_image_digest: runner.image,
+            accelerator_backend,
             gpus: workload_gpus,
             service_host: self.worker_ip.to_string(),
             service_port: port,
@@ -818,6 +836,48 @@ mod tests {
             Some("301")
         );
         assert_eq!(spec.spec_hash.len(), 64);
+    }
+
+    #[test]
+    fn planner_preserves_a_single_dtk_assignment() {
+        let mut fixture = Fixture::new();
+        fixture.planner.gpus[0].backend = AcceleratorBackend::dtk();
+        fixture.planner.gpus[0].uuid = "GPU-hygon-fixture".to_string();
+        fixture.planner.gpus[0].runtime_version = Some("26.04".to_string());
+        fixture.planner.gpus[0].arch_family = Some("gfx916".to_string());
+
+        let spec = fixture.spec();
+
+        assert_eq!(spec.accelerator_backend, AcceleratorBackend::dtk());
+        assert_eq!(spec.schema_version, 3);
+        assert_eq!(
+            spec.accelerator_selections()[0].backend,
+            AcceleratorBackend::dtk()
+        );
+    }
+
+    #[test]
+    fn planner_rejects_mixed_accelerator_backends() {
+        let mut fixture = Fixture::new();
+        fixture.use_dual_gpu();
+        fixture.planner.gpus[1].backend = AcceleratorBackend::dtk();
+
+        assert!(
+            fixture
+                .spec_error()
+                .contains("cannot combine different accelerator backends")
+        );
+    }
+
+    #[test]
+    fn planner_rejects_an_index_shared_by_multiple_accelerator_backends() {
+        let mut fixture = Fixture::new();
+        let mut dtk = fixture.planner.gpus[0].clone();
+        dtk.backend = AcceleratorBackend::dtk();
+        dtk.uuid = "GPU-hygon-fixture".to_string();
+        fixture.planner.gpus.push(dtk);
+
+        assert!(fixture.spec_error().contains("ambiguous across accelerator backends"));
     }
 
     #[test]

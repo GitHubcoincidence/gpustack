@@ -8,9 +8,7 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::accelerator::{
-    AcceleratorBackend, AcceleratorInventory, AcceleratorRegistry, BusyState,
-};
+use crate::accelerator::{AcceleratorInventory, AcceleratorRegistry, BusyState};
 use crate::runtime_core::{VllmHealthFuture, VllmHealthProbe};
 
 use super::{
@@ -72,11 +70,7 @@ impl LabGpuProbe for RegistryLabGpuProbe {
             .map_err(|error| LabError::Gpu(error.to_string()))?;
         let index_selector = selector.parse::<u32>().ok();
         let mut selected = None;
-        for device in snapshot
-            .devices
-            .into_iter()
-            .filter(|device| device.backend.as_str() == AcceleratorBackend::CUDA)
-        {
+        for device in snapshot.devices {
             if index_selector == Some(device.host_index) || selector == device.stable_id {
                 if selected.is_some() {
                     return Err(LabError::Gpu(
@@ -88,7 +82,8 @@ impl LabGpuProbe for RegistryLabGpuProbe {
                     BusyState::Busy { process_count } => process_count,
                     BusyState::Unknown { reason } => {
                         return Err(LabError::Gpu(format!(
-                            "cannot determine whether CUDA accelerator {} is idle: {reason}",
+                            "cannot determine whether {} accelerator {} is idle: {reason}",
+                            device.backend,
                             device.stable_id
                         )));
                     }
@@ -264,7 +259,9 @@ impl LabHttpClient for ReqwestLabHttpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::accelerator::{AcceleratorDevice, AcceleratorError, AcceleratorSnapshot};
+    use crate::accelerator::{
+        AcceleratorBackend, AcceleratorDevice, AcceleratorError, AcceleratorSnapshot,
+    };
 
     struct FakeInventory(AcceleratorSnapshot);
 
@@ -307,6 +304,22 @@ mod tests {
 
         assert_eq!(gpu.uuid, "GPU-fixture");
         assert_eq!(gpu.running_compute_processes, 2);
+    }
+
+    #[test]
+    fn registry_gpu_probe_resolves_a_dtk_device() {
+        let mut device = cuda_device(BusyState::Idle);
+        device.backend = AcceleratorBackend::dtk();
+        device.vendor = "Hygon".to_owned();
+        device.stable_id = "GPU-hygon-fixture".to_owned();
+        let probe = RegistryLabGpuProbe::new(Arc::new(FakeInventory(AcceleratorSnapshot {
+            devices: vec![device],
+        })));
+
+        let gpu = probe.resolve("0").expect("resolved DTK device");
+
+        assert_eq!(gpu.backend, AcceleratorBackend::dtk());
+        assert_eq!(gpu.uuid, "GPU-hygon-fixture");
     }
 
     #[test]

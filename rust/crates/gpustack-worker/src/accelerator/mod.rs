@@ -9,12 +9,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpustack_runtime::docker::{BindMountSpec, ContainerDeviceMapping, ContainerDeviceRequest};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use hygon::{HygonContainerInjector, HygonProvider};
 pub use nvidia::{NvidiaContainerInjector, NvidiaProvider};
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct AcceleratorBackend(String);
 
 impl AcceleratorBackend {
@@ -40,8 +42,29 @@ impl AcceleratorBackend {
     }
 
     #[must_use]
+    pub fn dtk() -> Self {
+        Self(Self::DTK.to_owned())
+    }
+
+    #[must_use]
+    pub fn cann() -> Self {
+        Self(Self::CANN.to_owned())
+    }
+
+    #[must_use]
+    pub fn is_cuda(&self) -> bool {
+        self.as_str() == Self::CUDA
+    }
+
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl Default for AcceleratorBackend {
+    fn default() -> Self {
+        Self::cuda()
     }
 }
 

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use gpustack_runtime::docker::ContainerRestartPolicy;
-use gpustack_worker::accelerator::ContainerInjectorRegistry;
+use gpustack_worker::accelerator::{AcceleratorBackend, ContainerInjectorRegistry};
 use gpustack_worker::workload::{
     LABEL_COMPONENT, LABEL_IMPLEMENTATION, LABEL_MODE, LABEL_MODEL_INSTANCE_ID, LABEL_OWNER_ID,
     LABEL_SCHEMA_VERSION, LABEL_SPEC_HASH, LABEL_WORKER_UUID, OwnershipError, VllmDtype,
@@ -27,6 +27,7 @@ fn managed_request(gpus: Vec<WorkloadGpu>) -> WorkloadBuildRequest {
         served_model_name: "m7f-qwen25-05b-gpu0-gpu1".to_owned(),
         requested_image: RUNNER.to_owned(),
         resolved_image_digest: RUNNER.to_owned(),
+        accelerator_backend: AcceleratorBackend::cuda(),
         tensor_parallel_size: gpus.len() as u32,
         gpus,
         service_host: "10.213.80.90".to_owned(),
