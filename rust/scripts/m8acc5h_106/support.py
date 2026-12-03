@@ -6,6 +6,7 @@ import os
 import re
 import stat
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -301,3 +302,101 @@ class Evidence:
             lines.append(f'{sha256_file(path)}  {path.name}')
         self.text('manifest.sha256', '\n'.join(lines) + '\n')
         return sha256_file(self.path / 'manifest.sha256')
+
+
+def _validate_control_path(config: Config) -> bool:
+    """Validate the caller-owned SSH directory and any existing control socket."""
+    path = config.ssh_control_path
+    parent = path.parent
+    require(parent.exists(), 'SSH control parent does not exist')
+    parent_info = parent.lstat()
+    require(stat.S_ISDIR(parent_info.st_mode), 'SSH control parent is not a directory')
+    require(not parent.is_symlink(), 'SSH control parent is a symlink')
+    require(parent_info.st_uid == os.getuid(), 'SSH control parent owner drifted')
+    require(
+        stat.S_IMODE(parent_info.st_mode) & 0o077 == 0,
+        'SSH control parent is accessible by other users',
+    )
+    if not os.path.lexists(path):
+        return False
+    info = path.lstat()
+    require(stat.S_ISSOCK(info.st_mode), 'SSH control path is not a socket')
+    require(info.st_uid == os.getuid(), 'SSH control socket owner drifted')
+    require(info.st_nlink == 1, 'SSH control socket link count drifted')
+    return True
+
+
+def require_ssh_master(config: Config) -> None:
+    """Fail before a remote operation when its frozen control session is absent."""
+    require(_validate_control_path(config), 'SSH control socket is absent')
+    checked = run(config.ssh_master_command('check'), timeout=15)
+    require(checked.returncode == 0, 'SSH control master is unavailable')
+
+
+def ensure_ssh_master(
+    config: Config,
+    evidence: Evidence,
+    name: str,
+    attempts: Optional[int] = None,
+    retry_delay: Optional[int] = None,
+) -> None:
+    """Reuse or establish one control master using connection-only retries."""
+    private_file(config.ssh_key_file)
+    attempts = config.ssh_master_attempts if attempts is None else attempts
+    retry_delay = config.ssh_master_retry_delay if retry_delay is None else retry_delay
+    require(attempts > 0 and retry_delay >= 0, 'SSH retry policy is invalid')
+
+    if _validate_control_path(config):
+        checked = evidence.command(
+            f'{name}-existing-check',
+            config.ssh_master_command('check'),
+            timeout=15,
+        )
+        require(checked.returncode == 0, 'existing SSH control socket is stale')
+        evidence.text(f'{name}-result.txt', 'state=reused\n')
+        return
+
+    for attempt in range(1, attempts + 1):
+        started = evidence.command(
+            f'{name}-start-{attempt}',
+            config.ssh_master_start_command(),
+            timeout=120,
+        )
+        if _validate_control_path(config):
+            checked = evidence.command(
+                f'{name}-check-{attempt}',
+                config.ssh_master_command('check'),
+                timeout=15,
+            )
+            if checked.returncode == 0:
+                evidence.text(
+                    f'{name}-result.txt', f'state=started\nattempt={attempt}\n'
+                )
+                return
+            raise GateError('new SSH control master failed its local check')
+        require(
+            started.returncode != 0,
+            'SSH master start reported success without creating its socket',
+        )
+        if attempt < attempts:
+            time.sleep(retry_delay)
+    raise GateError('SSH control master could not be established')
+
+
+def close_ssh_master(config: Config, evidence: Evidence, name: str) -> None:
+    """Close the exact caller-owned control master and require socket removal."""
+    if not _validate_control_path(config):
+        evidence.text(f'{name}-result.txt', 'state=already_absent\n')
+        return
+    closed = evidence.command(
+        f'{name}-exit', config.ssh_master_command('exit'), timeout=30
+    )
+    require(closed.returncode == 0, 'SSH control master exit failed')
+    deadline = time.monotonic() + 5
+    while os.path.lexists(config.ssh_control_path) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    require(
+        not os.path.lexists(config.ssh_control_path),
+        'SSH control socket remains after exit',
+    )
+    evidence.text(f'{name}-result.txt', 'state=closed\n')

@@ -19,6 +19,11 @@ class Config:
             '/home/wujiaxing/.local/state/gpustack-rust-worker/'
             'm8acc5h-readonly-access/id_ed25519'
         )
+        self.ssh_control_path = Path('/home/wujiaxing/.ssh/gpustack-m8acc5h-control')
+        self.ssh_master_attempts = 5
+        self.ssh_master_retry_delay = 15
+        self.ssh_stability_samples = 5
+        self.ssh_stability_interval = 30
         self.hygon_host = 'root@100.72.130.103'
         self.hygon_hostname = 'openeuler-dcu'
         self.hygon_tailnet_ip = '100.72.130.103'
@@ -67,11 +72,9 @@ class Config:
         self.remote_worker_stderr = self.remote_root / 'worker.stderr'
         self.authorization_stage = 'M8-ACC.5H-hygon-managed-vllm-window'
 
-    def ssh_command(self) -> List[str]:
-        """Return the fixed non-interactive SSH transport without a remote command."""
+    def ssh_common_options(self) -> List[str]:
+        """Return the identity, timeout, and keepalive options shared by SSH tools."""
         return [
-            'ssh',
-            '-T',
             '-i',
             str(self.ssh_key_file),
             '-o',
@@ -81,14 +84,55 @@ class Config:
             '-o',
             'ConnectTimeout=30',
             '-o',
-            'ConnectionAttempts=3',
+            'ConnectionAttempts=1',
             '-o',
             'ServerAliveInterval=15',
             '-o',
             'ServerAliveCountMax=2',
+        ]
+
+    def ssh_command(self) -> List[str]:
+        """Return the fixed non-interactive SSH transport without a remote command."""
+        return [
+            'ssh',
+            '-T',
+            *self.ssh_common_options(),
+            '-o',
+            f'ControlPath={self.ssh_control_path}',
+            '-o',
+            'ControlMaster=no',
             self.hygon_host,
             'bash',
             '-s',
+        ]
+
+    def ssh_master_start_command(self) -> List[str]:
+        """Start the single bounded control connection used by a formal stage."""
+        return [
+            'ssh',
+            '-M',
+            '-N',
+            '-f',
+            *self.ssh_common_options(),
+            '-o',
+            f'ControlPath={self.ssh_control_path}',
+            '-o',
+            'ControlMaster=yes',
+            '-o',
+            'ControlPersist=no',
+            self.hygon_host,
+        ]
+
+    def ssh_master_command(self, operation: str) -> List[str]:
+        """Build a local control operation for the fixed master connection."""
+        return [
+            'ssh',
+            *self.ssh_common_options(),
+            '-o',
+            f'ControlPath={self.ssh_control_path}',
+            '-O',
+            operation,
+            self.hygon_host,
         ]
 
     def scp_command(self, source: Path, target: Path) -> List[str]:
@@ -96,16 +140,11 @@ class Config:
         return [
             'scp',
             '-q',
-            '-i',
-            str(self.ssh_key_file),
+            *self.ssh_common_options(),
             '-o',
-            'IdentitiesOnly=yes',
+            f'ControlPath={self.ssh_control_path}',
             '-o',
-            'BatchMode=yes',
-            '-o',
-            'ConnectTimeout=30',
-            '-o',
-            'ConnectionAttempts=3',
+            'ControlMaster=no',
             str(source),
             f'{self.hygon_host}:{target}',
         ]

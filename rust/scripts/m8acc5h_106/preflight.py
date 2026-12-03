@@ -37,6 +37,7 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
     status = 'STOP'
     failed_step = 'initialization'
     exit_code = 1
+    ssh_master_opened = False
     try:
         failed_step = 'source'
         support.require(
@@ -157,6 +158,8 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
             evidence.json(f'{resource}.json', value)
 
         failed_step = 'remote_host'
+        support.ensure_ssh_master(config, evidence, 'preflight-ssh-master')
+        ssh_master_opened = True
         remote_script = f'''set -o errexit -o nounset -o pipefail
 printf 'hostname=%s\\n' "$(hostname)"
 printf 'architecture=%s\\n' "$(uname -m)"
@@ -344,6 +347,17 @@ find "$model" -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum
     except Exception as error:
         evidence.text('failure.txt', f'{type(error).__name__}: {error}\n')
     finally:
+        if ssh_master_opened:
+            try:
+                support.close_ssh_master(config, evidence, 'preflight-ssh-master-close')
+            except Exception as error:
+                status = 'STOP'
+                exit_code = 1
+                failed_step = 'ssh_master_close'
+                evidence.text(
+                    'ssh-master-close-failure.txt',
+                    f'{type(error).__name__}: {error}\n',
+                )
         evidence.text(
             'result.txt',
             f'status={status}\nstage=M8-ACC.5H-read-only-preflight\nfailed_step={failed_step}\nexpected_head={expected_head}\n',

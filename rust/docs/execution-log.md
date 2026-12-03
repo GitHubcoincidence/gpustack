@@ -9128,3 +9128,20 @@
   因此attempt 1业务结论保持`STOP before mutation / cleanup complete`，原post-audit失败证据保留，
   不能伪装为PASS；D357要求修正确定性快照并在新HEAD重跑preflight。formal attempt 1授权已消费，
   attempt 2仍须绑定新HEAD和新manifest的明确授权。
+
+### 2026-12-03：M8-ACC.5H Tailscale硬NAT诊断与SSH会话加固
+
+- 现场诊断：106与海光均运行Tailscale 1.104.7并监听UDP 41641。106的`netcheck`为UDP true、
+  `MappingVariesByDestIP=false`且无PortMapping；海光为UDP true、
+  `MappingVariesByDestIP=true`且无PortMapping。两端此前只显示跨区域DERP，未建立direct；本机物理
+  地址直连海光SSH正常，故超时归因于硬NAT和DERP会话，而非海光sshd、Rust Worker或GPUStack。
+- 短期工具边界：按D358增加固定control socket、最多5次连接阶段重试、5个间隔30秒的hostname与
+  Server health只读样本，以及每条正式远端命令前的master可用性检查。连接准备可重试，Cluster、
+  Model、目录、token、Docker和容器等业务写入保持单次；cleanup/watchdog能复用正式master，独立
+  cleanup与post-audit也可建立新master，并在证据封存前关闭socket。
+- 长期网络建议：优先在海光网关把公网UDP 41641静态映射到`192.168.10.15:41641`，或启用
+  UPnP/NAT-PMP/PCP并放行UDP 41641、3478及TCP 443；不能修改网关时使用长期在线Linux节点配置
+  Tailscale Peer Relay。重启`tailscaled`只作为会话恢复手段，不计为根治。
+- 当前边界：该加固改变工具HEAD，`55c462d4`上的preflight attempt 4和用户对attempt 2的原则同意
+  不再作为可执行授权。完成Linux self-test、Rust workspace门、提交、106同步和新只读preflight后，
+  必须以新HEAD和manifest重新请求formal attempt 2明确授权。

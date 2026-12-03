@@ -124,6 +124,7 @@ def evidence_remote(
     check: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     """Run one remote program and record only its non-secret output."""
+    support.require_ssh_master(config)
     result = support.remote(config, script, timeout=timeout)
     evidence.text(f'{name}.stdout', result.stdout)
     evidence.text(f'{name}.stderr', result.stderr)
@@ -261,6 +262,7 @@ def worker_command(config: Config) -> List[str]:
 
 def install_remote_secret(config: Config, token: str) -> None:
     """Install the Cluster token over SSH stdin without exposing it in argv."""
+    support.require_ssh_master(config)
     encoded = base64.b64encode(token.encode('utf-8')).decode('ascii')
     script = f'''set -o errexit -o nounset -o pipefail
 umask 077
@@ -273,6 +275,38 @@ test "$(stat -c '%a:%U:%h' "$target")" = '600:root:1'
 '''
     result = support.remote(config, script, timeout=120)
     support.require(result.returncode == 0, 'Cluster token installation failed')
+
+
+def require_stable_remote_session(config: Config, evidence: support.Evidence) -> None:
+    """Require a two-minute read-only SSH and reverse Server reachability window."""
+    for sample in range(1, config.ssh_stability_samples + 1):
+        result = evidence_remote(
+            config,
+            evidence,
+            f'ssh-stability-{sample}',
+            f'''set -o errexit -o nounset -o pipefail
+printf 'hostname=%s\\n' "$(hostname)"
+printf 'server_health=%s\\n' "$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{{http_code}}' {config.server_tailnet_url}healthz)"
+''',
+            timeout=60,
+        )
+        support.require(
+            result.stdout.splitlines()
+            == [f'hostname={config.hygon_hostname}', 'server_health=200'],
+            'SSH stability sample drifted',
+        )
+        if sample < config.ssh_stability_samples:
+            time.sleep(config.ssh_stability_interval)
+    evidence.json(
+        'ssh-stability-summary.json',
+        {
+            'interval_seconds': config.ssh_stability_interval,
+            'samples': config.ssh_stability_samples,
+            'window_seconds': (
+                (config.ssh_stability_samples - 1) * config.ssh_stability_interval
+            ),
+        },
+    )
 
 
 def remote_pre_mutation_gate(config: Config, evidence: support.Evidence) -> None:
@@ -897,6 +931,7 @@ def cleanup(
     )
     status = 'FAIL'
     failed_step = 'initialization'
+    ssh_master_opened = False
     try:
         model_id = state.get('model_id')
         if isinstance(model_id, int):
@@ -913,6 +948,9 @@ def cleanup(
         support.require(
             named_item(config, 'models', config.model_name) is None, 'Model remains'
         )
+        failed_step = 'ssh_master'
+        support.ensure_ssh_master(config, evidence, 'cleanup-ssh-master')
+        ssh_master_opened = True
         failed_step = 'stop_remote_runtime'
         stop_remote_runtime(config, evidence)
         worker_id = state.get('worker_id')
@@ -957,6 +995,16 @@ def cleanup(
     except Exception as error:
         evidence.text('failure.txt', f'{type(error).__name__}: {error}\n')
     finally:
+        if ssh_master_opened:
+            try:
+                support.close_ssh_master(config, evidence, 'cleanup-ssh-master-close')
+            except Exception as error:
+                status = 'FAIL'
+                failed_step = 'ssh_master_close'
+                evidence.text(
+                    'ssh-master-close-failure.txt',
+                    f'{type(error).__name__}: {error}\n',
+                )
         evidence.text(
             'result.txt',
             f'status={status}\nstage={CLEANUP_STAGE}\nfailed_step={"none" if status == "PASS" else failed_step}\n',
@@ -995,6 +1043,9 @@ def execute(args: argparse.Namespace) -> int:  # noqa: C901
     cleanup_passed = False
     try:
         assert_targets_absent(config)
+        phase = 'ssh_stability'
+        support.ensure_ssh_master(config, evidence, 'formal-ssh-master')
+        require_stable_remote_session(config, evidence)
         remote_pre_mutation_gate(config, evidence)
         phase = 'create_cluster'
         cluster_id, cluster_token = create_cluster(config, evidence)
@@ -1108,6 +1159,7 @@ def cleanup_command(args: argparse.Namespace) -> int:
 
 def main_docker_snapshot(config: Config) -> str:
     """Return the deterministic main-daemon inventory used by post-audit."""
+    support.require_ssh_master(config)
     result = support.remote(
         config,
         '''set -o errexit -o nounset -o pipefail
@@ -1130,6 +1182,7 @@ def post_audit(args: argparse.Namespace) -> int:
     validate_repo(config, args.expected_head, preflight)
     evidence = support.Evidence(Path(args.evidence))
     status = 'FAIL'
+    ssh_master_opened = False
     try:
         assert_targets_absent(config)
         formal = Path(args.formal_evidence)
@@ -1166,6 +1219,8 @@ def post_audit(args: argparse.Namespace) -> int:
                 ),
                 'ModelFile remains after cleanup',
             )
+        support.ensure_ssh_master(config, evidence, 'post-audit-ssh-master')
+        ssh_master_opened = True
         baseline = (preflight / 'main-docker-baseline.stdout').read_text(
             encoding='utf-8'
         )
@@ -1198,6 +1253,17 @@ test "$(pgrep -af '[g]pustack-rs|[d]ockerd.*m8acc5h' | wc -l)" = 0
     except Exception as error:
         evidence.text('failure.txt', f'{type(error).__name__}: {error}\n')
     finally:
+        if ssh_master_opened:
+            try:
+                support.close_ssh_master(
+                    config, evidence, 'post-audit-ssh-master-close'
+                )
+            except Exception as error:
+                status = 'FAIL'
+                evidence.text(
+                    'ssh-master-close-failure.txt',
+                    f'{type(error).__name__}: {error}\n',
+                )
         evidence.text('result.txt', f'status={status}\nstage={AUDIT_STAGE}\n')
         try:
             manifest_sha = evidence.seal()

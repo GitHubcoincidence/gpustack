@@ -1851,6 +1851,11 @@ Server缺陷复测或后续M8阶段，不自动授权真实操作。
 只允许公共KFD/MKFD和一对card/render，HYHAL只读且DCU1不可见。随后执行Server路由、Worker直连、
 日志和三次幂等推理。
 
+由于海光网络为硬NAT且只能稳定使用DERP，正式写入前按D358建立唯一SSH control master并完成120秒
+只读稳定窗口；连接建立可以有限重试，任何业务写命令不得自动重试。cleanup、watchdog和post-audit
+复用或重建同类受保护会话，并在各自证据封存前关闭控制socket。该措施是实验加固，不替代静态UDP
+端口映射或Peer Relay等长期网络修复。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

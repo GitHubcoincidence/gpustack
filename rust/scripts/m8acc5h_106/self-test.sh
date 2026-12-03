@@ -38,6 +38,17 @@ assert metadata['total_bytes'] == config.model_total_bytes
 assert metadata['weight_sha256'] == config.model_weight_sha256
 assert config.runner_image.endswith(config.runner_digest)
 assert config.ssh_command()[-3:] == [config.hygon_host, 'bash', '-s']
+assert f'ControlPath={config.ssh_control_path}' in config.ssh_command()
+assert 'ControlMaster=no' in config.ssh_command()
+assert {'-M', '-N', '-f'}.issubset(config.ssh_master_start_command())
+assert config.ssh_master_start_command()[-1] == config.hygon_host
+assert config.ssh_master_command('check')[-2:] == [
+    'check',
+    config.hygon_host,
+]
+assert config.ssh_master_attempts == 5
+assert config.ssh_stability_samples == 5
+assert config.ssh_stability_interval == 30
 assert config.scp_command(config.binary, config.remote_binary)[-2:] == [
     str(config.binary),
     f'{config.hygon_host}:{config.remote_binary}',
@@ -83,6 +94,7 @@ PY
 
 printf '[4/5] lifecycle and parser contract\n'
 python3 - "$SCRIPT_DIR" <<'PY'
+import subprocess
 import sys
 
 sys.path.insert(0, sys.argv[1])
@@ -100,6 +112,41 @@ else:
 help_text = runtime_tool.build_parser().format_help()
 for command in ('execute', 'cleanup', 'post-audit'):
     assert command in help_text
+
+config = runtime_tool.Config()
+config.ssh_stability_samples = 3
+config.ssh_stability_interval = 0
+stability_calls = []
+stability_summary = {}
+
+
+class FakeEvidence:
+    def json(self, name, value):
+        stability_summary[name] = value
+
+
+def fake_evidence_remote(config, evidence, name, script, timeout, check=True):
+    stability_calls.append(name)
+    return subprocess.CompletedProcess(
+        [],
+        0,
+        f'hostname={config.hygon_hostname}\nserver_health=200\n',
+        '',
+    )
+
+
+original_evidence_remote = runtime_tool.evidence_remote
+runtime_tool.evidence_remote = fake_evidence_remote
+try:
+    runtime_tool.require_stable_remote_session(config, FakeEvidence())
+finally:
+    runtime_tool.evidence_remote = original_evidence_remote
+assert stability_calls == ['ssh-stability-1', 'ssh-stability-2', 'ssh-stability-3']
+assert stability_summary['ssh-stability-summary.json'] == {
+    'interval_seconds': 0,
+    'samples': 3,
+    'window_seconds': 0,
+}
 
 snapshot_a = '''[containers]
 {"ID":"container-a","Mounts":"/data,/opt","Labels":"z=1,a=2"}
@@ -125,7 +172,9 @@ if grep -REn --exclude='self-test.sh' -- \
 fi
 grep -q "BatchMode=yes" "$SCRIPT_DIR/config.py"
 grep -q "IdentitiesOnly=yes" "$SCRIPT_DIR/config.py"
-grep -q "ConnectionAttempts=3" "$SCRIPT_DIR/config.py"
+grep -q "ConnectionAttempts=1" "$SCRIPT_DIR/config.py"
+grep -q "ControlMaster=yes" "$SCRIPT_DIR/config.py"
+grep -q "ssh_stability_samples = 5" "$SCRIPT_DIR/config.py"
 grep -q "M8-ACC.5H-read-only-preflight" "$SCRIPT_DIR/preflight.py"
 grep -q "M8-ACC.5H-hygon-managed-vllm-window" "$SCRIPT_DIR/config.py"
 grep -q "M8ACC5H_AUTHORIZATION" "$SCRIPT_DIR/executor.sh"
