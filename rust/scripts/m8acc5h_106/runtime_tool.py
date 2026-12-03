@@ -1119,7 +1119,7 @@ docker image ls --no-trunc --digests --format '{{json .}}' | sort
         timeout=120,
     )
     support.require(result.returncode == 0, 'main Docker snapshot failed')
-    return result.stdout
+    return support.canonicalize_docker_snapshot(result.stdout)
 
 
 def post_audit(args: argparse.Namespace) -> int:

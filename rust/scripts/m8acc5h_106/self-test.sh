@@ -100,6 +100,20 @@ else:
 help_text = runtime_tool.build_parser().format_help()
 for command in ('execute', 'cleanup', 'post-audit'):
     assert command in help_text
+
+snapshot_a = '''[containers]
+{"ID":"container-a","Mounts":"/data,/opt","Labels":"z=1,a=2"}
+[images]
+{"ID":"sha256:image-a","Repository":"example.invalid/runner"}
+'''
+snapshot_b = '''[containers]
+{"Labels":"a=2,z=1","Mounts":"/opt,/data","ID":"container-a"}
+[images]
+{"Repository":"example.invalid/runner","ID":"sha256:image-a"}
+'''
+assert runtime_tool.support.canonicalize_docker_snapshot(
+    snapshot_a
+) == runtime_tool.support.canonicalize_docker_snapshot(snapshot_b)
 PY
 
 printf '[5/5] static safety boundary\n'

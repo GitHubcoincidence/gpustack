@@ -1855,5 +1855,6 @@ executor无论成功失败都调用精确cleanup；外层watchdog在进程超时
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
 固定实验目录。独立post-audit复核所有记录ID为404、Instance/File零残留、端口/PID/目录归零、两张
-DCU空闲及主Docker全量清单逐字一致。该门通过后海光才可从`schedulable + injection verified`
+DCU空闲及主Docker全量清单语义一致；Docker CLI的无序集合先按D357规范化，任何记录或字段变化仍
+失败关闭。该门通过后海光才可从`schedulable + injection verified`
 提升为`runnable`；Runner自动catalog选择、昇腾、多卡和Worker容器化仍不在结论内。

@@ -268,9 +268,12 @@ docker image ls --no-trunc --digests --format '{{json .}}' | sort
 ''',
             timeout=120,
         )
-        evidence.text('main-docker-baseline.stdout', docker_baseline.stdout)
         evidence.text('main-docker-baseline.stderr', docker_baseline.stderr)
         support.require(docker_baseline.returncode == 0, 'main Docker baseline failed')
+        evidence.text(
+            'main-docker-baseline.stdout',
+            support.canonicalize_docker_snapshot(docker_baseline.stdout),
+        )
 
         failed_step = 'accelerator'
         smi = support.remote(config, '/opt/hyhal/bin/hy-smi\n', timeout=120)

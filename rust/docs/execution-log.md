@@ -9108,3 +9108,23 @@
 - 当前停止位置：先完成新增工具的Black/Flake8/Linux self-test、Rust workspace门、提交和106同步，
   再用最终HEAD在全新目录运行只读preflight。只有最终manifest通过并经用户审阅后，才能请求一次
   包含Runner pull、隔离daemon、唯一Server资源和仅DCU0使用的明确维护窗口授权。
+
+### 2026-12-02：M8-ACC.5H formal attempt 1网络停止与快照假失败
+
+- 最终准备：工具HEAD`40f0b5cdea316d0fba3ce1765b0e64c52ad56666`的只读preflight attempt 3
+  通过，manifest SHA-256为
+  `27a87f79484b7be57906bede2bca772c7b3dcb5dc57b928f40a9ce930f7c1afd`；冻结Worker二进制
+  SHA-256为`617cf61eea0b38df83d434c1234dc58e2ceb462075c1755bd3d0b3b57cb96966`。
+- 正式停止：用户授权formal attempt 1后，执行器在第一项`volatile-remote-gate`因106到海光Tailnet
+  SSH连接超时停止。此时尚未创建Cluster、Worker、Model、隔离dockerd、Runner镜像或容器，也未
+  使用DCU。finally与watchdog两次幂等cleanup的manifest均为
+  `a71f225406917eb66011944e6dff8a3d2f756711f8782f633a9caa4754abaccd`；formal manifest为
+  `29e920e268e194134865d27af974f629c58b69072bd1de1a402fd11410ab21ca`。
+- 网络恢复：106的Tailscale服务正常且海光可主动访问106，但反向Tailnet连接不回包；本机通过已知
+  物理管理路径只重启海光`tailscaled`，未操作主机、Docker、模型或DCU。重启后106经Tailnet SSH
+  恢复；Tailscale诊断ping仍不回包，但正式工具依赖的TCP/SSH通道可用。
+- 审计工具缺陷：恢复后的post-audit读取到与preflight相同的22个容器和3个镜像，逐ID规范化比较
+  确认无新增、删除或字段变化；原始文本只因Docker CLI随机改变`Mounts`和`Labels`列表顺序而不同。
+  因此attempt 1业务结论保持`STOP before mutation / cleanup complete`，原post-audit失败证据保留，
+  不能伪装为PASS；D357要求修正确定性快照并在新HEAD重跑preflight。formal attempt 1授权已消费，
+  attempt 2仍须绑定新HEAD和新manifest的明确授权。
