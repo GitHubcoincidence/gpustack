@@ -278,7 +278,7 @@ test "$(stat -c '%a:%U:%h' "$target")" = '600:root:1'
 
 
 def require_stable_remote_session(config: Config, evidence: support.Evidence) -> None:
-    """Require a two-minute read-only SSH and reverse Server reachability window."""
+    """Require a two-minute read-only SSH and Unix-forward reachability window."""
     for sample in range(1, config.ssh_stability_samples + 1):
         result = evidence_remote(
             config,
@@ -286,13 +286,18 @@ def require_stable_remote_session(config: Config, evidence: support.Evidence) ->
             f'ssh-stability-{sample}',
             f'''set -o errexit -o nounset -o pipefail
 printf 'hostname=%s\\n' "$(hostname)"
-printf 'server_health=%s\\n' "$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{{http_code}}' {config.remote_server_url}healthz)"
+printf 'server_health=%s\\n' "$(curl --silent --show-error --max-time 10 --unix-socket {config.remote_server_socket} --output /dev/null --write-out '%{{http_code}}' http://localhost/healthz)"
+printf 'server_tcp_listeners=%s\\n' "$(ss -lnt "sport = :{config.remote_server_port}" | tail -n +2 | wc -l)"
 ''',
             timeout=60,
         )
         support.require(
             result.stdout.splitlines()
-            == [f'hostname={config.hygon_hostname}', 'server_health=200'],
+            == [
+                f'hostname={config.hygon_hostname}',
+                'server_health=200',
+                'server_tcp_listeners=0',
+            ],
             'SSH stability sample drifted',
         )
         if sample < config.ssh_stability_samples:
@@ -315,10 +320,11 @@ def remote_pre_mutation_gate(config: Config, evidence: support.Evidence) -> None
 for path in {config.remote_root} {config.remote_run_root} {config.remote_evidence}; do
   test ! -e "$path" && test ! -L "$path"
 done
-for port in {config.worker_port} {config.metrics_port}; do
+for port in {config.worker_port} {config.metrics_port} {config.remote_server_port}; do
   test -z "$(ss -lnt "sport = :$port" | tail -n +2)"
 done
-test "$(pgrep -af '[g]pustack-rs|[d]ockerd.*m8acc5h' | wc -l)" = 0
+test "$(curl --silent --show-error --max-time 10 --unix-socket {config.remote_server_socket} --output /dev/null --write-out '%{{http_code}}' http://localhost/healthz)" = 200
+test "$(pgrep -af '[g]pustack-rs|[d]ockerd.*m8acc5h|[l]oopback_proxy.py' | wc -l)" = 0
 /opt/hyhal/bin/hy-smi
 '''
     result = evidence_remote(config, evidence, 'volatile-remote-gate', script, 180)
@@ -377,7 +383,7 @@ def create_cluster(config: Config, evidence: support.Evidence) -> Tuple[int, str
 
 
 def prepare_remote(config: Config, evidence: support.Evidence, binary_sha: str) -> None:
-    """Copy the sealed release binary and publish it only after hash verification."""
+    """Copy sealed runtime files and publish them only after hash verification."""
     script = f'''set -o errexit -o nounset -o pipefail
 umask 077
 test ! -e {config.remote_root} && test ! -L {config.remote_root}
@@ -412,6 +418,33 @@ PY
     )
     support.require(
         verify.get('sha256') == binary_sha, 'copied binary identity drifted'
+    )
+    proxy_sha = support.sha256_file(config.proxy_script)
+    copied_proxy = evidence.command(
+        'server-proxy-copy',
+        config.scp_command(config.proxy_script, config.remote_proxy_script_partial),
+        timeout=120,
+    )
+    support.require(copied_proxy.returncode == 0, 'server proxy copy failed')
+    proxy_verify = remote_json(
+        config,
+        evidence,
+        'remote-proxy-identity',
+        f'''set -o errexit -o nounset -o pipefail
+test -f {config.remote_proxy_script_partial} && test ! -L {config.remote_proxy_script_partial}
+actual="$(sha256sum {config.remote_proxy_script_partial} | cut -d' ' -f1)"
+test "$actual" = {proxy_sha}
+chmod 0755 {config.remote_proxy_script_partial}
+mv -T -- {config.remote_proxy_script_partial} {config.remote_proxy_script}
+python3 -m py_compile {config.remote_proxy_script}
+python3 - "$actual" <<'PY'
+import json, sys
+print(json.dumps({{'sha256': sys.argv[1]}}))
+PY
+''',
+    )
+    support.require(
+        proxy_verify.get('sha256') == proxy_sha, 'copied proxy identity drifted'
     )
 
 
@@ -463,6 +496,66 @@ docker --host unix://{config.remote_docker_socket} image inspect {config.runner_
     support.require(item.get('Os') == 'linux', 'Runner operating system drifted')
     support.require(
         config.runner_image in (item.get('RepoDigests') or []), 'Runner digest drifted'
+    )
+
+
+def start_server_proxy(config: Config, evidence: support.Evidence) -> None:
+    """Expose the SSH Unix forward only on the Hygon loopback interface."""
+    script = f'''set -o errexit -o nounset -o pipefail
+test ! -e {config.remote_proxy_pid} && test ! -L {config.remote_proxy_pid}
+test -z "$(ss -lnt "sport = :{config.remote_server_port}" | tail -n +2)"
+nohup python3 {config.remote_proxy_script} \
+  --listen-port {config.remote_server_port} \
+  --unix-socket {config.remote_server_socket} \
+  > {config.remote_proxy_stdout} 2> {config.remote_proxy_stderr} < /dev/null &
+printf '%s\n' "$!" > {config.remote_proxy_pid}
+for _ in $(seq 1 60); do
+  pid="$(cat {config.remote_proxy_pid})"
+  kill -0 "$pid" 2>/dev/null || {{ tail -n 100 {config.remote_proxy_stderr} >&2; exit 1; }}
+  health="$(curl --silent --output /dev/null --write-out '%{{http_code}}' --max-time 3 {config.remote_server_url}healthz || true)"
+  if [ "$health" = 200 ]; then
+    python3 - "$pid" {config.remote_server_port} "$health" <<'PY'
+import json
+import os
+import sys
+
+pid = int(sys.argv[1])
+port = int(sys.argv[2])
+health = int(sys.argv[3])
+listeners = []
+with open('/proc/net/tcp', encoding='utf-8') as stream:
+    next(stream)
+    for line in stream:
+        fields = line.split()
+        address, port_hex = fields[1].split(':')
+        if int(port_hex, 16) == port and fields[3] == '0A':
+            listeners.append((address, fields[9]))
+if len(listeners) != 1 or listeners[0][0] != '0100007F':
+    raise SystemExit('proxy is not a single IPv4 loopback listener')
+inode = listeners[0][1]
+owned = any(
+    os.readlink(f'/proc/{{pid}}/fd/{{name}}') == f'socket:[{{inode}}]'
+    for name in os.listdir(f'/proc/{{pid}}/fd')
+    if os.path.islink(f'/proc/{{pid}}/fd/{{name}}')
+)
+if not owned:
+    raise SystemExit('proxy listener is not owned by the recorded PID')
+print(json.dumps({{'pid': pid, 'health': health, 'listen': '127.0.0.1', 'port': port}}))
+PY
+    exit 0
+  fi
+  sleep 1
+done
+tail -n 100 {config.remote_proxy_stderr} >&2 || true
+exit 1
+'''
+    started = remote_json(config, evidence, 'server-proxy-start', script, timeout=120)
+    support.require(started.get('health') == 200, 'server proxy health failed')
+    support.require(
+        started.get('listen') == '127.0.0.1', 'server proxy escaped loopback'
+    )
+    support.require(
+        started.get('port') == config.remote_server_port, 'server proxy port drifted'
     )
 
 
@@ -882,6 +975,7 @@ if [ -S {config.remote_docker_socket} ]; then
   fi
 fi
 stop_exact {config.remote_docker_pid} {shlex.quote(str(config.remote_docker_data))}
+stop_exact {config.remote_proxy_pid} {shlex.quote(str(config.remote_proxy_script))}
 printf 'remote_runtime_stopped=true\n'
 '''
     evidence_remote(config, evidence, 'remote-runtime-stop', script, timeout=300)
@@ -1062,6 +1156,8 @@ def execute(args: argparse.Namespace) -> int:  # noqa: C901
         start_isolated_docker(config, evidence)
         phase = 'runner_pull'
         pull_runner(config, evidence)
+        phase = 'server_proxy'
+        start_server_proxy(config, evidence)
         phase = 'start_worker'
         start_worker(config, evidence)
         worker = validate_worker(config, evidence, cluster_id)
@@ -1238,10 +1334,10 @@ def post_audit(args: argparse.Namespace) -> int:
 for path in {config.remote_root} {config.remote_run_root} {config.remote_evidence}; do
   test ! -e "$path" && test ! -L "$path"
 done
-for port in {config.worker_port} {config.metrics_port}; do
+for port in {config.worker_port} {config.metrics_port} {config.remote_server_port}; do
   test -z "$(ss -lnt "sport = :$port" | tail -n +2)"
 done
-test "$(pgrep -af '[g]pustack-rs|[d]ockerd.*m8acc5h' | wc -l)" = 0
+test "$(pgrep -af '[g]pustack-rs|[d]ockerd.*m8acc5h|[l]oopback_proxy.py' | wc -l)" = 0
 /opt/hyhal/bin/hy-smi
 ''',
             timeout=180,

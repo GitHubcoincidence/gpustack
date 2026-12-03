@@ -164,7 +164,13 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
         remote_script = f'''set -o errexit -o nounset -o pipefail
 printf 'hostname=%s\\n' "$(hostname)"
 printf 'architecture=%s\\n' "$(uname -m)"
-printf 'server_health=%s\\n' "$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{{http_code}}' {config.remote_server_url}healthz)"
+printf 'server_health=%s\\n' "$(curl --silent --show-error --max-time 10 --unix-socket {config.remote_server_socket} --output /dev/null --write-out '%{{http_code}}' http://localhost/healthz)"
+printf 'server_socket_metadata=%s\\n' "$(stat -c '%F:%a:%U:%h' {config.remote_server_socket})"
+printf 'server_socket_listeners=%s\\n' "$(python3 - <<'PY'
+path = {str(config.remote_server_socket)!r}
+print(sum(1 for line in open('/proc/net/unix', encoding='utf-8') if line.split() and line.split()[-1] == path))
+PY
+)"
 printf 'docker_version=%s\\n' "$(docker version --format '{{{{.Server.Version}}}}')"
 printf 'docker_root=%s\\n' "$(docker info --format '{{{{.DockerRootDir}}}}')"
 printf 'docker_storage=%s\\n' "$(docker info --format '{{{{.Driver}}}}')"
@@ -184,7 +190,7 @@ for port in {config.worker_port} {config.metrics_port}; do
     printf 'port_%s=free\\n' "$port"
   fi
 done
-printf 'server_tunnel_listeners=%s\\n' "$(ss -lnt "sport = :{config.remote_server_port}" | tail -n +2 | wc -l)"
+printf 'server_tcp_listeners=%s\\n' "$(ss -lnt "sport = :{config.remote_server_port}" | tail -n +2 | wc -l)"
 for path in {config.remote_root} {config.remote_run_root} {config.remote_evidence}; do
   if [ -e "$path" ] || [ -L "$path" ]; then
     printf 'path_%s=exists\\n' "$(printf '%s' "$path" | sha256sum | cut -d' ' -f1)"
@@ -192,7 +198,7 @@ for path in {config.remote_root} {config.remote_run_root} {config.remote_evidenc
     printf 'path_%s=unused\\n' "$(printf '%s' "$path" | sha256sum | cut -d' ' -f1)"
   fi
 done
-printf 'target_processes=%s\\n' "$(pgrep -af '[g]pustack-rs|[d]ockerd.*m8acc5h' | wc -l)"
+printf 'target_processes=%s\\n' "$(pgrep -af '[g]pustack-rs|[d]ockerd.*m8acc5h|[l]oopback_proxy.py' | wc -l)"
 printf 'target_containers=%s\\n' "$(docker ps -aq --filter 'label=io.gpustack.m8acc5h-run-id' | wc -l)"
 '''
         remote_facts = support.remote(config, remote_script, timeout=120)
@@ -248,8 +254,16 @@ printf 'target_containers=%s\\n' "$(docker ps -aq --filter 'label=io.gpustack.m8
             'metrics port is occupied',
         )
         support.require(
-            facts.get('server_tunnel_listeners') == '1',
-            'reverse Server tunnel is unavailable',
+            facts.get('server_socket_metadata') == 'socket:600:root:1',
+            'reverse Server socket metadata drifted',
+        )
+        support.require(
+            facts.get('server_socket_listeners') == '1',
+            'reverse Server socket is unavailable',
+        )
+        support.require(
+            facts.get('server_tcp_listeners') == '0',
+            'reverse Server tunnel exposed a TCP listener',
         )
         support.require(
             facts.get('target_processes') == '0', 'target process already exists'

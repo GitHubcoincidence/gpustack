@@ -14,6 +14,9 @@ class Config:
         self.server_url = 'http://127.0.0.1:18091/'
         self.remote_server_url = 'http://127.0.0.1:28091/'
         self.remote_server_port = 28091
+        self.remote_server_socket = Path(
+            '/run/gpustack-m8acc5h-server-forward.sock'
+        )
         self.api_key_file = Path(
             '/home/wujiaxing/.config/gpustack-rust/m8acc3h-management-api-key'
         )
@@ -66,6 +69,14 @@ class Config:
         self.remote_docker_exec = self.remote_run_root / 'docker-exec'
         self.remote_binary = self.remote_root / 'bin/gpustack-rs'
         self.remote_binary_partial = self.remote_root / 'bin/.gpustack-rs.partial'
+        self.proxy_script = Path(__file__).resolve().parent / 'loopback_proxy.py'
+        self.remote_proxy_script = self.remote_root / 'bin/loopback_proxy.py'
+        self.remote_proxy_script_partial = (
+            self.remote_root / 'bin/.loopback_proxy.py.partial'
+        )
+        self.remote_proxy_pid = self.remote_run_root / 'server-proxy.pid'
+        self.remote_proxy_stdout = self.remote_root / 'server-proxy.stdout'
+        self.remote_proxy_stderr = self.remote_root / 'server-proxy.stderr'
         self.remote_token_file = self.remote_root / 'registration-token'
         self.remote_worker_data = self.remote_root / 'worker-data'
         self.remote_worker_logs = self.remote_root / 'worker-logs'
@@ -108,6 +119,21 @@ class Config:
             '-s',
         ]
 
+    def ssh_direct_command(self) -> List[str]:
+        """Return an SSH command that cannot reuse the formal control socket."""
+        return [
+            'ssh',
+            '-T',
+            *self.ssh_common_options(),
+            '-o',
+            'ControlMaster=no',
+            '-o',
+            'ControlPath=none',
+            self.hygon_host,
+            'bash',
+            '-s',
+        ]
+
     def ssh_master_start_command(self) -> List[str]:
         """Start the single bounded control connection used by a formal stage."""
         return [
@@ -124,8 +150,10 @@ class Config:
             'ControlPersist=no',
             '-o',
             'ExitOnForwardFailure=yes',
+            '-o',
+            'StreamLocalBindUnlink=no',
             '-R',
-            f'127.0.0.1:{self.remote_server_port}:127.0.0.1:18091',
+            f'{self.remote_server_socket}:127.0.0.1:18091',
             self.hygon_host,
         ]
 

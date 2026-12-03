@@ -9,8 +9,9 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
 
 ## 冻结输入
 
-- 控制面：106 Rust Server本机`http://127.0.0.1:18091/`；海光只通过正式SSH master上的
-  `127.0.0.1:28091`反向转发访问。
+- 控制面：106 Rust Server本机`http://127.0.0.1:18091/`；正式SSH master只在海光创建
+  `/run/gpustack-m8acc5h-server-forward.sock`反向Unix Socket。正式Worker通过海光本机受控代理的
+  `http://127.0.0.1:28091/`访问，局域网不得出现28091监听。
 - Worker 主机：`openeuler-dcu` / `192.168.10.15` / `enp1s0` / x86_64。
 - 加速卡：只使用 DCU0，backend=`dtk`，稳定身份 `GPU-6f0cb08eb50618c1`；DCU1 禁止注入。
 - Worker：`m8acc5h-dtk-worker-a1`，端口 `22150/22151`。
@@ -25,12 +26,13 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
 
 1. 离线工具自测：只检查语法、fixture、授权绑定和禁止操作。
 2. 只读preflight：固定源码、Server资源、凭据元数据、SSH、模型哈希、Runner manifest、端口、
-   保留目录、Docker基线和两张DCU空闲状态。preflight只在106写受保护证据目录。
+   保留目录、Docker基线和两张DCU空闲状态；通过Unix Socket读取Server health并证明28091没有TCP
+   监听。preflight只持有临时SSH Socket并在106写受保护证据目录，不创建正式代理或业务资源。
 3. 正式授权：授权文件必须为0600单链接文件，绑定最终HEAD、preflight manifest SHA-256、固定
    stage和非空nonce。preflight通过不自动授权真实运行。
-4. 正式执行：106通过物理网络建立唯一SSH master和loopback反向Server转发，创建唯一隔离Cluster、
-   获取registration token、启动隔离daemon、按digest拉取
-   Runner、启动最新Rust Worker、创建唯一Model，并观察完整Worker拥有状态链。
+4. 正式执行：106通过物理网络建立唯一SSH master和反向Unix Socket，创建唯一隔离Cluster、获取
+   registration token、启动隔离daemon、按digest拉取Runner；随后启动哈希固定、只监听
+   `127.0.0.1:28091`的本机代理和最新Rust Worker，创建唯一Model并观察完整Worker拥有状态链。
 5. 运行验收：容器inspect必须只含DCU0节点和只读HYHAL，不含DCU1，不使用privileged；vLLM
    health、Server推理、Worker直连推理、日志和幂等查询均通过。
 6. 清理与独立审计：删除Model及关联资源、停止Worker、删除Worker/Cluster、停止隔离daemon；只
@@ -44,6 +46,7 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
 - 主Docker基线发生变化，或隔离daemon无法使用独立socket/data-root；
 - Server省略Worker拥有的核心状态、把DTK改写成CUDA，或容器注入DCU1/privileged；
 - cleanup不能证明资源精确归属，或watchdog无法完整恢复零残留状态。
+- SSH Socket身份不符、preflight期间出现28091 TCP监听，或正式代理不是唯一IPv4 loopback监听。
 
 任何停止条件都不得通过删除未知容器、清理主Docker、改用privileged、占用DCU1或放宽身份门来绕过。
 
@@ -54,12 +57,14 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
 状态做幂等精确清理，`post-audit.sh`独立复核零残留。preflight证据、formal证据、cleanup证据和
 post-audit证据必须使用四个此前不存在的0700目录，失败目录永久保留且不得复用。
 
-SSH master必须使用`ExitOnForwardFailure`建立
-`DCU 127.0.0.1:28091 -> 106 127.0.0.1:18091`，Worker的`server_url`固定使用该DCU loopback
-入口；Worker仍以真实`192.168.10.15:22150/22151`注册，106必须能直连两个端口。冻结二进制通过
-同一SSH master启用压缩传到隐藏临时文件，最长等待600秒。只有临时文件SHA-256
-与preflight记录完全一致时，才赋予执行权限并原子改名为正式Worker路径。传输失败或超时不得发布
-部分文件、不得重试业务写入；随后由精确cleanup删除整个保留实验目录。
+SSH master必须使用`ExitOnForwardFailure`和`StreamLocalBindUnlink=no`建立
+`DCU /run/gpustack-m8acc5h-server-forward.sock -> 106 127.0.0.1:18091`。建立前只允许删除
+root/0600/单链接且不在`/proc/net/unix`活跃的同名残留Socket；其他对象失败关闭。preflight和稳定窗
+直接经Socket访问Server且要求28091零监听。正式代理脚本与release Worker都通过同一master压缩传到
+隐藏临时文件并核对SHA-256后原子发布；代理硬编码绑定IPv4 loopback，Worker的`server_url`固定为
+`http://127.0.0.1:28091/`。Worker仍以真实`192.168.10.15:22150/22151`注册，106必须能直连两个
+端口。Worker二进制传输最长等待600秒；失败或超时不得发布部分文件、不得重试业务写入。cleanup
+按精确PID停止代理，安全unlink Socket后关闭master，并删除整个保留实验目录。
 
 正式授权文件必须是调用用户拥有的0600普通单链接JSON文件，且只含以下结构：
 

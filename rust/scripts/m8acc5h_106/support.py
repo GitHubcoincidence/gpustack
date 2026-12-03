@@ -333,6 +333,76 @@ def require_ssh_master(config: Config) -> None:
     require(checked.returncode == 0, 'SSH control master is unavailable')
 
 
+def _prepare_forward_socket_script(config: Config) -> str:
+    """Return the fail-closed stale Unix socket cleanup used before SSH starts."""
+    return f'''set -o errexit -o nounset -o pipefail
+python3 - <<'PY'
+import os
+import stat
+
+path = {str(config.remote_server_socket)!r}
+try:
+    info = os.lstat(path)
+except FileNotFoundError:
+    print('state=absent')
+    raise SystemExit(0)
+if not stat.S_ISSOCK(info.st_mode):
+    raise SystemExit('reserved forward path is not a socket')
+if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
+    raise SystemExit('reserved forward socket metadata drifted')
+active = sum(
+    1
+    for line in open('/proc/net/unix', encoding='utf-8')
+    if line.split() and line.split()[-1] == path
+)
+if active:
+    raise SystemExit('reserved forward socket is active')
+os.unlink(path)
+print('state=stale_removed')
+PY
+'''
+
+
+def _validate_forward_socket(
+    config: Config, evidence: Evidence, name: str
+) -> None:
+    """Require the active SSH Unix forward and prove no TCP tunnel is exposed."""
+    result = evidence.command(
+        name,
+        config.ssh_command(),
+        input_text=f'''set -o errexit -o nounset -o pipefail
+python3 - <<'PY'
+import os
+import stat
+
+path = {str(config.remote_server_socket)!r}
+info = os.lstat(path)
+if not stat.S_ISSOCK(info.st_mode):
+    raise SystemExit('forward path is not a socket')
+if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
+    raise SystemExit('forward socket metadata drifted')
+active = sum(
+    1
+    for line in open('/proc/net/unix', encoding='utf-8')
+    if line.split() and line.split()[-1] == path
+)
+if active != 1:
+    raise SystemExit('forward socket listener count drifted')
+print('socket_state=ready')
+PY
+test -z "$(ss -lnt "sport = :{config.remote_server_port}" | tail -n +2)"
+printf 'tcp_listener_state=absent\n'
+''',
+        timeout=30,
+    )
+    require(result.returncode == 0, 'SSH Unix forward validation failed')
+    require(
+        result.stdout.splitlines()
+        == ['socket_state=ready', 'tcp_listener_state=absent'],
+        'SSH Unix forward evidence drifted',
+    )
+
+
 def ensure_ssh_master(
     config: Config,
     evidence: Evidence,
@@ -353,10 +423,36 @@ def ensure_ssh_master(
             timeout=15,
         )
         require(checked.returncode == 0, 'existing SSH control socket is stale')
+        try:
+            _validate_forward_socket(config, evidence, f'{name}-existing-forward')
+        except Exception:
+            try:
+                close_ssh_master(config, evidence, f'{name}-invalid-forward')
+            except Exception as cleanup_error:
+                evidence.text(
+                    f'{name}-invalid-forward-cleanup.txt',
+                    f'{type(cleanup_error).__name__}: {cleanup_error}\n',
+                )
+            raise
         evidence.text(f'{name}-result.txt', 'state=reused\n')
         return
 
     for attempt in range(1, attempts + 1):
+        prepared = evidence.command(
+            f'{name}-socket-prepare-{attempt}',
+            config.ssh_direct_command(),
+            timeout=120,
+            input_text=_prepare_forward_socket_script(config),
+        )
+        if prepared.returncode != 0:
+            if attempt < attempts:
+                time.sleep(retry_delay)
+                continue
+            raise GateError('SSH Unix forward path could not be prepared')
+        require(
+            prepared.stdout.strip() in ('state=absent', 'state=stale_removed'),
+            'SSH Unix forward preparation evidence drifted',
+        )
         started = evidence.command(
             f'{name}-start-{attempt}',
             config.ssh_master_start_command(),
@@ -369,6 +465,15 @@ def ensure_ssh_master(
                 timeout=15,
             )
             if checked.returncode == 0:
+                try:
+                    _validate_forward_socket(
+                        config, evidence, f'{name}-forward-{attempt}'
+                    )
+                except Exception:
+                    close_ssh_master(
+                        config, evidence, f'{name}-invalid-forward-{attempt}'
+                    )
+                    raise
                 evidence.text(
                     f'{name}-result.txt', f'state=started\nattempt={attempt}\n'
                 )
@@ -384,10 +489,44 @@ def ensure_ssh_master(
 
 
 def close_ssh_master(config: Config, evidence: Evidence, name: str) -> None:
-    """Close the exact caller-owned control master and require socket removal."""
+    """Unlink the exact Unix forward, close its master, and prove zero residue."""
     if not _validate_control_path(config):
+        checked = evidence.command(
+            f'{name}-socket-absent',
+            config.ssh_direct_command(),
+            timeout=120,
+            input_text=_prepare_forward_socket_script(config),
+        )
+        require(checked.returncode == 0, 'stale SSH Unix forward cleanup failed')
         evidence.text(f'{name}-result.txt', 'state=already_absent\n')
         return
+    unlinked = evidence.command(
+        f'{name}-forward-unlink',
+        config.ssh_command(),
+        timeout=30,
+        input_text=f'''set -o errexit -o nounset -o pipefail
+python3 - <<'PY'
+import os
+import stat
+
+path = {str(config.remote_server_socket)!r}
+info = os.lstat(path)
+if not stat.S_ISSOCK(info.st_mode):
+    raise SystemExit('forward path is not a socket')
+if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
+    raise SystemExit('forward socket metadata drifted')
+active = sum(
+    1
+    for line in open('/proc/net/unix', encoding='utf-8')
+    if line.split() and line.split()[-1] == path
+)
+if active != 1:
+    raise SystemExit('forward socket listener count drifted')
+os.unlink(path)
+print('state=unlinked')
+PY
+''',
+    )
     closed = evidence.command(
         f'{name}-exit', config.ssh_master_command('exit'), timeout=30
     )
@@ -398,5 +537,20 @@ def close_ssh_master(config: Config, evidence: Evidence, name: str) -> None:
     require(
         not os.path.lexists(config.ssh_control_path),
         'SSH control socket remains after exit',
+    )
+    require(unlinked.returncode == 0, 'SSH Unix forward unlink failed')
+    verified = evidence.command(
+        f'{name}-remote-absence',
+        config.ssh_direct_command(),
+        timeout=120,
+        input_text=f'''set -o errexit -o nounset -o pipefail
+test ! -e {config.remote_server_socket} && test ! -L {config.remote_server_socket}
+test -z "$(ss -lnt "sport = :{config.remote_server_port}" | tail -n +2)"
+printf 'state=absent\n'
+''',
+    )
+    require(
+        verified.returncode == 0 and verified.stdout.strip() == 'state=absent',
+        'SSH tunnel residue remains after exit',
     )
     evidence.text(f'{name}-result.txt', 'state=closed\n')

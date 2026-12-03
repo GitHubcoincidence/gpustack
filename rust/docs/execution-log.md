@@ -9232,3 +9232,28 @@
   要求唯一隧道监听和经隧道Server health；Worker命令使用远端loopback Server URL，注册IP/网卡
   保持物理身份。下一步在90/106运行Linux self-test与workspace门、提交同步并执行全新只读
   preflight；formal attempt 4仍须绑定新HEAD和manifest的独立授权。
+
+### 2026-12-04：M8-ACC.5H TCP反向隧道安全停止与Unix Socket修订
+
+- attempt 10结果：治理HEAD`f871fed1c8e411ee930c4169ef74891f285c3c04`的只读preflight在
+  `remote_host`安全STOP；证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-preflight-20261204-a10`，
+  manifest SHA-256为`a847768c9451151a7fc0e551dad90613b236d69eb38750288a77afcd39a0cd7a`。
+  经隧道Server health已经200，但预期的单一loopback监听实际成为IPv4/IPv6两个监听。
+- 安全归因：海光`sshd -T`返回`gatewayports=yes`；现场`ss`确认SSH把请求的
+  `127.0.0.1:28091`扩成`0.0.0.0:28091`和`[::]:28091`。该结果违反控制面不向LAN暴露的冻结约束，
+  不是把期望监听数改为2即可接受的工具误报。attempt 10没有创建Cluster、Worker、Model、实验目录、
+  Docker或容器，也未使用DCU。
+- D362实现：SSH master改为反向Unix Socket；建立、复用和关闭都核验root/0600/单链接及
+  `/proc/net/unix`唯一活跃身份，预先残留只在同一身份且不活跃时精确unlink。preflight与120秒稳定
+  窗直接经Socket访问Server并强制28091零TCP监听。正式执行新增哈希固定代理，硬编码只绑定IPv4
+  `127.0.0.1:28091`，按精确PID纳入cleanup和post-audit。
+- 验证：106 Linux self-test通过语法、授权、稳定窗和代理真实字节流/半关闭测试，并从
+  `/proc/net/tcp`证明代理只有`0100007F`监听。现场Unix隧道诊断a2经Socket读取Server health 200、
+  28091监听为0，关闭后远端Socket和本地control socket均不存在；证据manifest SHA-256为
+  `503d59525190831a983ad5f94baeec4bf6d2f3d1ba60982d4faa8264f75948e4`。a1虽完成同样检查和清理，
+  但Windows here-doc在封存后产生CRLF包装错误，manifest
+  `49941785e50ac84410870e6af293a3f473cbd04d8c841a2c529680e8d3179f4a`只保留为非评分诊断。
+- 当前停止位置：`D362 implemented / final quality gates and attempt 11 pending`。下一步完成两端Linux
+  self-test、Rust workspace检查、提交同步，并在全新目录运行attempt 11只读preflight；即使通过也
+  只进入`ready_for_maintenance_authorization`，formal attempt 4仍须绑定最终HEAD和manifest的新授权。

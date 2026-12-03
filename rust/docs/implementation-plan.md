@@ -1889,6 +1889,13 @@ STOP；期间106本机Server始终200。重启海光`tailscaled`只能短暂恢�
 均为200；关闭后所有临时监听、进程、socket和目录归零。下一步完成工具与协议修订的Linux门、
 提交同步和新preflight，旧attempt 8/9清单不得用于授权。
 
+物理隧道工具提交`f871fed1`后的preflight attempt 10在`remote_host`安全STOP：Server health已经
+200，但海光`sshd`的`GatewayPorts=yes`把请求的loopback TCP远端转发扩成IPv4/IPv6 wildcard两个
+监听。该结果不能通过把期望数量从1改为2来接受。D362改用root/0600单链接Unix Socket反向转发；
+preflight和正式稳定窗直接访问Socket且要求28091无TCP监听，只有正式Worker启动前才运行哈希固定、
+硬编码IPv4 loopback绑定的字节流代理。代理、Worker、隔离Docker和Socket都纳入精确生命周期与
+零残留审计。完成两端self-test、workspace门、提交同步和全新attempt 11前，不得请求formal授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
