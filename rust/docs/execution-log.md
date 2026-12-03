@@ -9171,3 +9171,27 @@
 - 当前停止位置：`formal attempt 2 FAIL / cleanup and post-audit PASS / retry_preflight_pending`。
   修复需先通过两端Linux自测和workspace门、提交并同步，再在新HEAD运行全新只读preflight；formal
   attempt 3必须取得绑定新HEAD和manifest的新授权，不得复用attempt 2授权或证据路径。
+
+### 2026-12-03：M8-ACC.5H formal attempt 3因Rust Server离线在写入前停止
+
+- 修复与准备：提交`a82f2138e3f72d1fed609fece89903c2f7b4f734`把正式工件改为release Worker、
+  SSH压缩传入隐藏临时文件并在海光端核对SHA-256后原子发布。90和106的Linux self-test均PASS；
+  90通过`cargo fmt`、locked/offline workspace check及release build。preflight attempt 6为PASS，
+  manifest SHA-256为`f31358f95e646b1c32e8e996e6529a8cf7ca1f6306e54e6f3df31fcb3a2cc9ba`；冻结
+  release Worker为19,458,776字节，SHA-256为
+  `71cd8962b3acd1c8e9a541f0573f60cce1e01449f8f42419b5209a52fd8d7f05`。
+- 停止点：用户授权attempt 3后，唯一SSH master建立成功，但第一个稳定样本返回正确hostname和
+  `server_health=000`，curl在10秒后超时。执行器固定停止于`ssh_stability`，未创建Cluster、Worker、
+  Model、远端目录、隔离Docker或容器，也未拉取Runner或使用DCU。formal manifest SHA-256为
+  `fadbe66ae0cc9ee1b4e86b6a066b1f4d2efa4e07cab73f1434f5f9db0d244450`。
+- 清理与未闭环项：主cleanup PASS，manifest SHA-256为
+  `037207c8fad9cdd81a00e4c6e72f1d56e2becb62437625a5ecb13ef644dafeac`。随后106本机
+  `127.0.0.1:18091`也拒绝连接，`gpustack-server`进程与监听均不存在；watchdog cleanup在
+  `verify_absent`失败，其manifest SHA-256为
+  `7389c2a852e8da9f12430663d050d5eaf123dfc44f57a64cff7da39e87e9c2e6`。独立post-audit同样因
+  Server拒绝连接FAIL，manifest SHA-256为
+  `118b1c16209d759c7fc4e6d6d53c52b29fd04dbd8e2d75a64e392092f424a896`。runtime state只有
+  `cleanup_passed=true`和`smoke_passed=false`，没有资源ID；一次性授权和control socket均已删除。
+- 当前停止位置：`formal attempt 3 FAIL before business mutation / recovery audit blocked by Rust Server
+  offline`。先确认106 Rust Server的原启动方式和归属并恢复健康，再在新治理HEAD运行全新preflight
+  与恢复审计；后续formal必须取得新授权，不能把无资源ID推断成已完成零残留审计。

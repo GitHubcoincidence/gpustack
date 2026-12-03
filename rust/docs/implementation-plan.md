@@ -1867,6 +1867,13 @@ D359把preflight工件改为约18.6 MiB的release二进制，并让formal通过S
 self-test、workspace门、提交与106同步，再在全新HEAD和证据目录运行只读preflight。formal attempt 3
 仍须绑定新HEAD及manifest的独立明确授权。
 
+治理HEAD`a82f2138e3f72d1fed609fece89903c2f7b4f734`的preflight attempt 6随后PASS，release
+Worker SHA-256为`71cd8962b3acd1c8e9a541f0573f60cce1e01449f8f42419b5209a52fd8d7f05`。获授权的
+formal attempt 3在第一个SSH稳定样本发现海光反向Server health为000，并在全部业务写入前停止；
+106本机18091随后同样拒绝连接且Server进程不存在。主cleanup通过，但watchdog cleanup与独立
+post-audit因Server离线无法验证API零残留而保持FAIL，一次性授权已退役。当前状态按D360为
+`blocked_on_rust_server_recovery`；先恢复原Rust Server部署并完成全新只读门，不能自动重跑formal。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
