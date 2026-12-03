@@ -1874,6 +1874,14 @@ formal attempt 3在第一个SSH稳定样本发现海光反向Server health为000
 post-audit因Server离线无法验证API零残留而保持FAIL，一次性授权已退役。当前状态按D360为
 `blocked_on_rust_server_recovery`；先恢复原Rust Server部署并完成全新只读门，不能自动重跑formal。
 
+Rust Server随后以原部署恢复18091监听，本机与Tailnet health均为200。治理HEAD`7f968849`的
+preflight attempt 7 PASS，manifest SHA-256为
+`48c61b52b63894f00132a24d0c4e43c9e093c4d666bcc56f10b79ecd29a2e545`；以该新基线补做的attempt 3
+独立恢复审计PASS，manifest SHA-256为
+`be2bd5aaedbea8510246c1c035dd917ce80c6ef2652ae5ea051788e44aac80e7`。控制面目标、远端目录、
+端口、进程和主Docker均无残留，两张DCU为空闲。当前回到`retry_preflight_pending`：记录提交后在
+最终治理HEAD运行最后一次只读preflight，formal attempt 4仍需绑定新manifest的独立授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

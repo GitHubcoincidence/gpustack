@@ -9195,3 +9195,21 @@
 - 当前停止位置：`formal attempt 3 FAIL before business mutation / recovery audit blocked by Rust Server
   offline`。先确认106 Rust Server的原启动方式和归属并恢复健康，再在新治理HEAD运行全新preflight
   与恢复审计；后续formal必须取得新授权，不能把无资源ID推断成已完成零残留审计。
+
+### 2026-12-03：M8-ACC.5H attempt 3恢复审计闭环
+
+- Server恢复：106原Rust Server重新出现为唯一18091监听进程；本机
+  `http://127.0.0.1:18091/healthz`和Tailnet `http://100.107.112.25:18091/healthz`均返回
+  `200 "ok"`。本阶段只读取健康、进程和监听，没有重启或修改Server。
+- 新只读基线：治理HEAD`7f9688497f9230e5169694c66d0d822c946698ca`上的preflight attempt 7
+  PASS，manifest SHA-256为
+  `48c61b52b63894f00132a24d0c4e43c9e093c4d666bcc56f10b79ecd29a2e545`。冻结release Worker
+  SHA-256为`a1de26577b9ba9d907e19a4847fcce09b57e2c426938b0b1475f7ccd00b0023a`，内嵌提交
+  `7f9688497f92`。
+- 独立恢复结果：使用attempt 3原formal清单和新preflight基线运行的新目录审计为PASS，manifest
+  SHA-256为`be2bd5aaedbea8510246c1c035dd917ce80c6ef2652ae5ea051788e44aac80e7`。Server目标名称和记录ID
+  无残留；海光三个实验目录、22150/22151监听、目标进程和容器均为0；主Docker清单与新基线一致；
+  DCU0/DCU1均为0%显存和0%计算利用率；control socket关闭，106工作树干净。
+- 当前停止位置：attempt 3保持正式FAIL，但恢复状态已从blocked修正为`recovery_audit PASS / formal
+  retry_preflight_pending`。记录提交会改变治理HEAD，因此下一步只在最终HEAD运行一次新的只读
+  preflight；通过后才能请求formal attempt 4的新授权，attempt 3授权不得复用。
