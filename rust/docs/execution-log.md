@@ -9213,3 +9213,22 @@
 - 当前停止位置：attempt 3保持正式FAIL，但恢复状态已从blocked修正为`recovery_audit PASS / formal
   retry_preflight_pending`。记录提交会改变治理HEAD，因此下一步只在最终HEAD运行一次新的只读
   preflight；通过后才能请求formal attempt 4的新授权，attempt 3授权不得复用。
+
+### 2026-12-04：M8-ACC.5H改用物理SSH反向Server隧道
+
+- Tailnet复现：最终治理HEAD`d9ed99dc20c34d81e0fdccae87dc9d352b9a4f77`的preflight attempt 8
+  和9均在`remote_host`安全STOP，海光访问Tailnet Server health为000并在10秒超时；106本机
+  Server始终200。重启海光`tailscaled`后曾立即恢复200，但几十秒内再次失效，证明DERP会话不满足
+  formal持续性要求。两次preflight都没有创建控制面资源、远端目录、Docker、Worker或模型。
+- 新拓扑：用户关闭Tailscale后，106可以到达海光`192.168.10.15`，海光不能直接到达106；106使用
+  既有受保护SSH密钥成功登录`root@192.168.10.15`。D361让106发起的唯一SSH master携带远端转发
+  `DCU 127.0.0.1:28091 -> 106 127.0.0.1:18091`，Worker通过28091访问Server，同时以真实
+  `192.168.10.15/enp1s0`注册。
+- 双向诊断：临时master建立前DCU 28091空闲；建立后DCU通过该端口连续三次读取Server health均为
+  200；关闭后master socket和28091监听均为0。DCU随后在22150/22151启动两个精确Python短生命周期
+  HTTP探针，106直连两端口均为200；按PID停止后两个监听、进程和
+  `/run/gpustack-m8acc5h-netprobe`全部删除。诊断未访问Docker、模型或DCU。
+- 工具修订：正式SSH目标切换到物理地址，master增加`ExitOnForwardFailure`与固定`-R`；preflight
+  要求唯一隧道监听和经隧道Server health；Worker命令使用远端loopback Server URL，注册IP/网卡
+  保持物理身份。下一步在90/106运行Linux self-test与workspace门、提交同步并执行全新只读
+  preflight；formal attempt 4仍须绑定新HEAD和manifest的独立授权。

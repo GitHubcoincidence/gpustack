@@ -235,7 +235,7 @@ def worker_command(config: Config) -> List[str]:
         'json',
         'worker',
         '--server-url',
-        config.server_tailnet_url,
+        config.remote_server_url,
         '--worker-name',
         config.worker_name,
         '--worker-hostname',
@@ -286,7 +286,7 @@ def require_stable_remote_session(config: Config, evidence: support.Evidence) ->
             f'ssh-stability-{sample}',
             f'''set -o errexit -o nounset -o pipefail
 printf 'hostname=%s\\n' "$(hostname)"
-printf 'server_health=%s\\n' "$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{{http_code}}' {config.server_tailnet_url}healthz)"
+printf 'server_health=%s\\n' "$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{{http_code}}' {config.remote_server_url}healthz)"
 ''',
             timeout=60,
         )

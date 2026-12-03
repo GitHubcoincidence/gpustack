@@ -12,7 +12,8 @@ class Config:
         self.binary = self.repo / 'rust/target/release/gpustack-rs'
         self.binary_copy_timeout = 600
         self.server_url = 'http://127.0.0.1:18091/'
-        self.server_tailnet_url = 'http://100.107.112.25:18091/'
+        self.remote_server_url = 'http://127.0.0.1:28091/'
+        self.remote_server_port = 28091
         self.api_key_file = Path(
             '/home/wujiaxing/.config/gpustack-rust/m8acc3h-management-api-key'
         )
@@ -25,11 +26,10 @@ class Config:
         self.ssh_master_retry_delay = 15
         self.ssh_stability_samples = 5
         self.ssh_stability_interval = 30
-        self.hygon_host = 'root@100.72.130.103'
+        self.hygon_host = 'root@192.168.10.15'
         self.hygon_hostname = 'openeuler-dcu'
-        self.hygon_tailnet_ip = '100.72.130.103'
-        self.worker_ip = self.hygon_tailnet_ip
-        self.worker_ifname = 'tailscale0'
+        self.worker_ip = '192.168.10.15'
+        self.worker_ifname = 'enp1s0'
         self.worker_name = 'm8acc5h-dtk-worker-a1'
         self.worker_port = 22150
         self.metrics_port = 22151
@@ -122,6 +122,10 @@ class Config:
             'ControlMaster=yes',
             '-o',
             'ControlPersist=no',
+            '-o',
+            'ExitOnForwardFailure=yes',
+            '-R',
+            f'127.0.0.1:{self.remote_server_port}:127.0.0.1:18091',
             self.hygon_host,
         ]
 

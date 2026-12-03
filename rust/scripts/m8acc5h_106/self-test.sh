@@ -42,6 +42,12 @@ assert f'ControlPath={config.ssh_control_path}' in config.ssh_command()
 assert 'ControlMaster=no' in config.ssh_command()
 assert {'-M', '-N', '-f'}.issubset(config.ssh_master_start_command())
 assert config.ssh_master_start_command()[-1] == config.hygon_host
+assert config.hygon_host == 'root@192.168.10.15'
+assert config.worker_ip == '192.168.10.15'
+assert config.worker_ifname == 'enp1s0'
+assert config.remote_server_url == 'http://127.0.0.1:28091/'
+assert 'ExitOnForwardFailure=yes' in config.ssh_master_start_command()
+assert '127.0.0.1:28091:127.0.0.1:18091' in config.ssh_master_start_command()
 assert config.ssh_master_command('check')[-2:] == [
     'check',
     config.hygon_host,

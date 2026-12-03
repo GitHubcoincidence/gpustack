@@ -1882,6 +1882,13 @@ preflight attempt 7 PASS，manifest SHA-256为
 端口、进程和主Docker均无残留，两张DCU为空闲。当前回到`retry_preflight_pending`：记录提交后在
 最终治理HEAD运行最后一次只读preflight，formal attempt 4仍需绑定新manifest的独立授权。
 
+最终HEAD上的preflight attempt 8/9随后均在业务写入前因海光到106的Tailnet Server health超时
+STOP；期间106本机Server始终200。重启海光`tailscaled`只能短暂恢复，不能满足formal稳定窗。用户
+关闭Tailscale后确认106可达海光物理网络，按D361改用106主动建立的物理SSH反向Server隧道。真实
+诊断已证明两方向：DCU loopback 28091经隧道连续3次访问Server为200，106直连DCU 22150/22151
+均为200；关闭后所有临时监听、进程、socket和目录归零。下一步完成工具与协议修订的Linux门、
+提交同步和新preflight，旧attempt 8/9清单不得用于授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
