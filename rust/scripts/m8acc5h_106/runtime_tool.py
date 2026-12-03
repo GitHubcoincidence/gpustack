@@ -377,7 +377,7 @@ def create_cluster(config: Config, evidence: support.Evidence) -> Tuple[int, str
 
 
 def prepare_remote(config: Config, evidence: support.Evidence, binary_sha: str) -> None:
-    """Create only the reserved roots and copy the preflight-sealed binary."""
+    """Copy the sealed release binary and publish it only after hash verification."""
     script = f'''set -o errexit -o nounset -o pipefail
 umask 077
 test ! -e {config.remote_root} && test ! -L {config.remote_root}
@@ -389,8 +389,8 @@ install -d -m 0700 {config.remote_root}/bin {config.remote_worker_data} {config.
     evidence_remote(config, evidence, 'remote-directories', script, 120)
     copied = evidence.command(
         'worker-binary-copy',
-        config.scp_command(config.binary, config.remote_binary),
-        timeout=300,
+        config.scp_command(config.binary, config.remote_binary_partial),
+        timeout=config.binary_copy_timeout,
     )
     support.require(copied.returncode == 0, 'Worker binary copy failed')
     verify = remote_json(
@@ -398,8 +398,11 @@ install -d -m 0700 {config.remote_root}/bin {config.remote_worker_data} {config.
         evidence,
         'remote-binary-identity',
         f'''set -o errexit -o nounset -o pipefail
-chmod 0755 {config.remote_binary}
-actual="$(sha256sum {config.remote_binary} | cut -d' ' -f1)"
+test -f {config.remote_binary_partial} && test ! -L {config.remote_binary_partial}
+actual="$(sha256sum {config.remote_binary_partial} | cut -d' ' -f1)"
+test "$actual" = {binary_sha}
+chmod 0755 {config.remote_binary_partial}
+mv -T -- {config.remote_binary_partial} {config.remote_binary}
 version="$({config.remote_binary} --output json version)"
 python3 - "$actual" "$version" <<'PY'
 import json, sys

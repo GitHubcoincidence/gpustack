@@ -87,6 +87,7 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
                 [
                     'cargo',
                     'build',
+                    '--release',
                     '--package',
                     'gpustack-cli',
                     '--bin',

@@ -49,9 +49,13 @@ assert config.ssh_master_command('check')[-2:] == [
 assert config.ssh_master_attempts == 5
 assert config.ssh_stability_samples == 5
 assert config.ssh_stability_interval == 30
-assert config.scp_command(config.binary, config.remote_binary)[-2:] == [
+assert config.binary.name == 'gpustack-rs'
+assert config.binary.parent.name == 'release'
+assert config.binary_copy_timeout == 600
+assert '-C' in config.scp_command(config.binary, config.remote_binary_partial)
+assert config.scp_command(config.binary, config.remote_binary_partial)[-2:] == [
     str(config.binary),
-    f'{config.hygon_host}:{config.remote_binary}',
+    f'{config.hygon_host}:{config.remote_binary_partial}',
 ]
 PY
 

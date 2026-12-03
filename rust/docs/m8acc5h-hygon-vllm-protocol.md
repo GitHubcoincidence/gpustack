@@ -48,9 +48,13 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
 ## 工具入口与授权格式
 
 106上的入口固定为`rust/scripts/m8acc5h_106/`：`self-test.sh`只做离线工具门，`preflight.py`
-只读外部环境并构建/冻结Worker二进制，`watchdog.sh`包裹唯一正式执行，`cleanup.sh`只能根据正式
+只读外部环境并构建/冻结release Worker二进制，`watchdog.sh`包裹唯一正式执行，`cleanup.sh`只能根据正式
 状态做幂等精确清理，`post-audit.sh`独立复核零残留。preflight证据、formal证据、cleanup证据和
 post-audit证据必须使用四个此前不存在的0700目录，失败目录永久保留且不得复用。
+
+冻结二进制通过同一SSH master启用压缩传到隐藏临时文件，最长等待600秒。只有临时文件SHA-256
+与preflight记录完全一致时，才赋予执行权限并原子改名为正式Worker路径。传输失败或超时不得发布
+部分文件、不得重试业务写入；随后由精确cleanup删除整个保留实验目录。
 
 正式授权文件必须是调用用户拥有的0600普通单链接JSON文件，且只含以下结构：
 

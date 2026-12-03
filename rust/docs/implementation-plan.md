@@ -1856,6 +1856,17 @@ Server缺陷复测或后续M8阶段，不自动授权真实操作。
 复用或重建同类受保护会话，并在各自证据封存前关闭控制socket。该措施是实验加固，不替代静态UDP
 端口映射或Peer Relay等长期网络修复。
 
+formal attempt 2在治理HEAD`3f63569d`完成5次稳定采样并创建Cluster 6，随后于复制
+190,817,488字节debug Worker时收到`lost connection`，未注册Worker、未创建Model、未启动Docker
+或使用DCU。主cleanup通过并删除Cluster及远端目录；独立post-audit为PASS，主Docker和两张DCU
+均保持基线，一次性授权已退役。watchdog的第二次兜底cleanup在主cleanup完成后遇到一次Server
+短暂拒绝连接，因此该份兜底证据保持FAIL，不改变独立审计的零残留结论，也不能把formal提升为PASS。
+
+D359把preflight工件改为约18.6 MiB的release二进制，并让formal通过SSH压缩写入隐藏临时文件、
+在海光端核对冻结SHA-256后原子发布；复制预算为600秒且业务写入仍不重试。下一步先完成Linux
+self-test、workspace门、提交与106同步，再在全新HEAD和证据目录运行只读preflight。formal attempt 3
+仍须绑定新HEAD及manifest的独立明确授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

@@ -9145,3 +9145,29 @@
 - 当前边界：该加固改变工具HEAD，`55c462d4`上的preflight attempt 4和用户对attempt 2的原则同意
   不再作为可执行授权。完成Linux self-test、Rust workspace门、提交、106同步和新只读preflight后，
   必须以新HEAD和manifest重新请求formal attempt 2明确授权。
+
+### 2026-12-03：M8-ACC.5H formal attempt 2在Worker传输阶段停止
+
+- 授权与稳定门：最终HEAD`3f63569d6abcd3a5c18aa2360cb90a85037fe023`的只读preflight
+  attempt 5通过，manifest SHA-256为
+  `28cffdf13db816a06e4c0fb60780b472b8863c534990d86cd9e3fa58b745361b`。用户授权attempt 2后，
+  同一SSH master上的5个30秒间隔样本全部通过，每次均验证海光hostname和海光反向访问Rust Server
+  health 200。
+- 正式停止点：执行器创建Cluster 6并仅记录registration token元数据，随后复制190,817,488字节
+  debug Worker时返回`lost connection`，固定停止于`prepare_remote`。Worker、Model、ModelInstance、
+  ModelFile、隔离dockerd、Runner镜像和vLLM容器均未创建，两张DCU未使用。formal manifest
+  SHA-256为`0efb5062e95854165135c1eba06b03e5f7f54ea8c60265c79abf27543ad9453c`。
+- 恢复与审计：主cleanup PASS，manifest SHA-256为
+  `cd9daefe2f2dfb11c9b730316efe8adb1cb00267498ca91f55bd01132c199c55`，已删除Cluster、远端实验目录
+  并关闭master。watchdog第二次兜底cleanup因主cleanup完成后的瞬时Server拒绝连接保持FAIL，manifest
+  SHA-256为`a4e57ad031e28e6ca1eab27eeb9eaf57c89e5cb8f485276b23e408d52f59a466`。随后Server health恢复200；
+  独立post-audit PASS，manifest SHA-256为
+  `ee765bf1005406508b46040ef7e6fad348ddb9b329946f4ed9dcb5a9ffb202c8`，确认资源、端口、进程、目录、
+  控制socket和DCU零残留，主Docker基线未变。一次性授权文件已删除。
+- 传输归因：小文件SFTP、默认SCP和legacy SCP均能复用同一master；原始工件传到`/dev/null`超过
+  420秒仍未完成，启用SSH压缩后到600秒诊断上限仍未完成，master检查始终成功。相同提交的release
+  Worker仅19,458,752字节，离线增量构建耗时20.75秒。因此D359改为release构建、压缩传入隐藏临时
+  文件、海光端核对SHA-256后原子发布，传输预算600秒。
+- 当前停止位置：`formal attempt 2 FAIL / cleanup and post-audit PASS / retry_preflight_pending`。
+  修复需先通过两端Linux自测和workspace门、提交并同步，再在新HEAD运行全新只读preflight；formal
+  attempt 3必须取得绑定新HEAD和manifest的新授权，不得复用attempt 2授权或证据路径。

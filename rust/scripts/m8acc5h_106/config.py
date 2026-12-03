@@ -9,7 +9,8 @@ class Config:
 
     def __init__(self) -> None:
         self.repo = Path(__file__).resolve().parents[3]
-        self.binary = self.repo / 'rust/target/debug/gpustack-rs'
+        self.binary = self.repo / 'rust/target/release/gpustack-rs'
+        self.binary_copy_timeout = 600
         self.server_url = 'http://127.0.0.1:18091/'
         self.server_tailnet_url = 'http://100.107.112.25:18091/'
         self.api_key_file = Path(
@@ -64,6 +65,7 @@ class Config:
         self.remote_docker_data = self.remote_root / 'docker-data'
         self.remote_docker_exec = self.remote_run_root / 'docker-exec'
         self.remote_binary = self.remote_root / 'bin/gpustack-rs'
+        self.remote_binary_partial = self.remote_root / 'bin/.gpustack-rs.partial'
         self.remote_token_file = self.remote_root / 'registration-token'
         self.remote_worker_data = self.remote_root / 'worker-data'
         self.remote_worker_logs = self.remote_root / 'worker-logs'
@@ -139,6 +141,7 @@ class Config:
         """Return the fixed transport used only for the frozen Worker binary."""
         return [
             'scp',
+            '-C',
             '-q',
             *self.ssh_common_options(),
             '-o',
