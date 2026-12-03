@@ -1896,6 +1896,12 @@ preflight和正式稳定窗直接访问Socket且要求28091无TCP监听，只有
 硬编码IPv4 loopback绑定的字节流代理。代理、Worker、隔离Docker和Socket都纳入精确生命周期与
 零残留审计。完成两端self-test、workspace门、提交同步和全新attempt 11前，不得请求formal授权。
 
+D362提交`444870ad`的preflight attempt 11证明Unix Socket、Server health和零TCP暴露均正常，
+但远端事实门因GNU `stat %F`在海光中文locale输出“套接字”而与英文常量`socket`不匹配并STOP。
+Socket和control master已完整清理，未产生业务写入。修复改用Python `lstat`输出语言无关的类型、
+数值UID、八进制mode和链接数；新HEAD必须通过两端self-test后使用全新attempt 12，attempt 11不得
+用于授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

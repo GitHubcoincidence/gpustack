@@ -46,6 +46,9 @@ assert config.hygon_host == 'root@192.168.10.15'
 assert config.worker_ip == '192.168.10.15'
 assert config.worker_ifname == 'enp1s0'
 assert config.remote_server_url == 'http://127.0.0.1:28091/'
+assert "stat -c '%F" not in (config.proxy_script.parent / 'preflight.py').read_text(
+    encoding='utf-8'
+)
 assert 'ExitOnForwardFailure=yes' in config.ssh_master_start_command()
 assert 'StreamLocalBindUnlink=no' in config.ssh_master_start_command()
 assert f'{config.remote_server_socket}:127.0.0.1:18091' in config.ssh_master_start_command()

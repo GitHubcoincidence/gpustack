@@ -9257,3 +9257,18 @@
 - 当前停止位置：`D362 implemented / final quality gates and attempt 11 pending`。下一步完成两端Linux
   self-test、Rust workspace检查、提交同步，并在全新目录运行attempt 11只读preflight；即使通过也
   只进入`ready_for_maintenance_authorization`，formal attempt 4仍须绑定最终HEAD和manifest的新授权。
+
+### 2026-12-04：M8-ACC.5H preflight attempt 11本地化假失败
+
+- 结果：HEAD`444870ad08a7b0ca5a08d3a23ec43e363ed0242c`的attempt 11在`remote_host`以
+  `STOP/reverse Server socket metadata drifted`封存；证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-preflight-20261204-a11`，
+  manifest SHA-256为`2f5a8ca4f75de9b36f96aeb6008706284e45e91ebdccb44a3bca9a9e89fa3067`。
+- 事实与归因：远端Socket health为200、`/proc/net/unix`监听数为1、28091 TCP监听数为0，权限、
+  owner和链接数为`600/root/1`；失败仅因GNU `stat -c %F`受中文locale影响输出“套接字”，而工具比较
+  英文`socket`。该假失败发生在Cluster、目录、Docker、Worker、Model和DCU写入之前。
+- 清理：master关闭记录、远端absence和独立复核均确认control socket、远端Unix Socket、28091监听
+  与代理进程归零。attempt 11保持STOP，不提升为PASS。
+- 修复与下一步：远端事实改由Python `lstat`生成`kind:octal_mode:numeric_uid:nlink`，避免locale和
+  用户名解析；self-test禁止重新引入`stat %F`。下一步完成两端门、提交同步并运行全新attempt 12；
+  formal attempt 4仍无授权。

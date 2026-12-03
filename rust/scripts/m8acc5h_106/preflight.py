@@ -165,12 +165,21 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
 printf 'hostname=%s\\n' "$(hostname)"
 printf 'architecture=%s\\n' "$(uname -m)"
 printf 'server_health=%s\\n' "$(curl --silent --show-error --max-time 10 --unix-socket {config.remote_server_socket} --output /dev/null --write-out '%{{http_code}}' http://localhost/healthz)"
-printf 'server_socket_metadata=%s\\n' "$(stat -c '%F:%a:%U:%h' {config.remote_server_socket})"
-printf 'server_socket_listeners=%s\\n' "$(python3 - <<'PY'
+python3 - <<'PY'
+import os
+import stat
+
 path = {str(config.remote_server_socket)!r}
-print(sum(1 for line in open('/proc/net/unix', encoding='utf-8') if line.split() and line.split()[-1] == path))
+info = os.lstat(path)
+kind = 'socket' if stat.S_ISSOCK(info.st_mode) else 'other'
+print(f'server_socket_metadata={{kind}}:{{stat.S_IMODE(info.st_mode):o}}:{{info.st_uid}}:{{info.st_nlink}}')
+active = sum(
+    1
+    for line in open('/proc/net/unix', encoding='utf-8')
+    if line.split() and line.split()[-1] == path
+)
+print(f'server_socket_listeners={{active}}')
 PY
-)"
 printf 'docker_version=%s\\n' "$(docker version --format '{{{{.Server.Version}}}}')"
 printf 'docker_root=%s\\n' "$(docker info --format '{{{{.DockerRootDir}}}}')"
 printf 'docker_storage=%s\\n' "$(docker info --format '{{{{.Driver}}}}')"
@@ -254,7 +263,7 @@ printf 'target_containers=%s\\n' "$(docker ps -aq --filter 'label=io.gpustack.m8
             'metrics port is occupied',
         )
         support.require(
-            facts.get('server_socket_metadata') == 'socket:600:root:1',
+            facts.get('server_socket_metadata') == 'socket:600:0:1',
             'reverse Server socket metadata drifted',
         )
         support.require(
