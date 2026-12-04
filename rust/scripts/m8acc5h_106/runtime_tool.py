@@ -570,9 +570,9 @@ printf '%s\n' "$!" > {config.remote_worker_pid}
 for _ in $(seq 1 180); do
   pid="$(cat {config.remote_worker_pid})"
   kill -0 "$pid" 2>/dev/null || {{ tail -n 100 {config.remote_worker_stderr} >&2; exit 1; }}
-  health="$(curl --silent --output /dev/null --write-out '%{{http_code}}' --max-time 3 http://127.0.0.1:{config.worker_port}/healthz || true)"
-  ready="$(curl --silent --output /dev/null --write-out '%{{http_code}}' --max-time 3 http://127.0.0.1:{config.worker_port}/readyz || true)"
-  metrics="$(curl --silent --output /dev/null --write-out '%{{http_code}}' --max-time 3 http://127.0.0.1:{config.metrics_port}/metrics || true)"
+  health="$(curl --silent --output /dev/null --write-out '%{{http_code}}' --max-time 3 http://{config.worker_ip}:{config.worker_port}/healthz || true)"
+  ready="$(curl --silent --output /dev/null --write-out '%{{http_code}}' --max-time 3 http://{config.worker_ip}:{config.worker_port}/readyz || true)"
+  metrics="$(curl --silent --output /dev/null --write-out '%{{http_code}}' --max-time 3 http://{config.worker_ip}:{config.metrics_port}/metrics || true)"
   if [ "$health:$ready:$metrics" = '200:200:200' ]; then
     printf '{{"pid":%s,"health":200,"ready":200,"metrics":200}}\n' "$pid"
     exit 0
@@ -1010,6 +1010,42 @@ PY
     evidence_remote(config, evidence, 'remote-tree-remove', script, timeout=600)
 
 
+def resolve_cleanup_worker_id(
+    config: Config, state: Dict[str, Any], evidence: support.Evidence
+) -> Optional[int]:
+    """Recover the exact Worker ID when registration outran state persistence."""
+    worker = named_item(config, 'workers', config.worker_name)
+    worker_id = state.get('worker_id')
+    if isinstance(worker_id, int):
+        if worker is not None:
+            support.require(worker.get('id') == worker_id, 'Worker ID conflicts')
+        return worker_id
+    if worker is None:
+        return None
+
+    cluster_id = state.get('cluster_id')
+    labels = worker.get('labels') or {}
+    support.require(isinstance(cluster_id, int), 'Worker Cluster state is absent')
+    support.require(worker.get('cluster_id') == cluster_id, 'Worker Cluster conflicts')
+    support.require(
+        worker.get('hostname') == config.hygon_hostname, 'Worker host conflicts'
+    )
+    support.require(worker.get('ip') == config.worker_ip, 'Worker IP conflicts')
+    support.require(
+        worker.get('ifname') == config.worker_ifname, 'Worker interface conflicts'
+    )
+    support.require(worker.get('port') == config.worker_port, 'Worker port conflicts')
+    support.require(
+        worker.get('metrics_port') == config.metrics_port,
+        'Worker metrics port conflicts',
+    )
+    support.require(labels.get('implementation') == 'rust', 'Worker label conflicts')
+    recovered_id = worker.get('id')
+    support.require(isinstance(recovered_id, int), 'Worker ID is invalid')
+    evidence.json('worker-recovered-for-cleanup.json', worker)
+    return recovered_id
+
+
 def cleanup(
     config: Config,
     preflight: Path,
@@ -1050,7 +1086,7 @@ def cleanup(
         ssh_master_opened = True
         failed_step = 'stop_remote_runtime'
         stop_remote_runtime(config, evidence)
-        worker_id = state.get('worker_id')
+        worker_id = resolve_cleanup_worker_id(config, state, evidence)
         if isinstance(worker_id, int):
             failed_step = 'delete_model_files'
             files = [

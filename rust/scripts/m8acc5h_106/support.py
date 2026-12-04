@@ -19,6 +19,24 @@ class GateError(RuntimeError):
     """Raised when a frozen precondition or identity no longer matches."""
 
 
+# Linux marks accepting AF_UNIX sockets with SO_ACCEPTCON's 0x10000 flag in
+# /proc/net/unix. Connected peers can repeat the same pathname without that flag.
+UNIX_LISTENER_COUNTER = '''def count_unix_listeners(lines, path):
+    listeners = 0
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 8 or parts[-1] != path:
+            continue
+        try:
+            flags = int(parts[3], 16)
+        except ValueError:
+            continue
+        if flags & 0x10000:
+            listeners += 1
+    return listeners
+'''
+
+
 def require(condition: bool, message: str) -> None:
     """Reject the current operation when one formal invariant is false."""
     if not condition:
@@ -381,12 +399,10 @@ if not stat.S_ISSOCK(info.st_mode):
     raise SystemExit('forward path is not a socket')
 if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
     raise SystemExit('forward socket metadata drifted')
-active = sum(
-    1
-    for line in open('/proc/net/unix', encoding='utf-8')
-    if line.split() and line.split()[-1] == path
-)
-if active != 1:
+{UNIX_LISTENER_COUNTER}
+with open('/proc/net/unix', encoding='utf-8') as stream:
+    listeners = count_unix_listeners(stream, path)
+if listeners != 1:
     raise SystemExit('forward socket listener count drifted')
 print('socket_state=ready')
 PY
@@ -515,12 +531,10 @@ if not stat.S_ISSOCK(info.st_mode):
     raise SystemExit('forward path is not a socket')
 if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
     raise SystemExit('forward socket metadata drifted')
-active = sum(
-    1
-    for line in open('/proc/net/unix', encoding='utf-8')
-    if line.split() and line.split()[-1] == path
-)
-if active != 1:
+{UNIX_LISTENER_COUNTER}
+with open('/proc/net/unix', encoding='utf-8') as stream:
+    listeners = count_unix_listeners(stream, path)
+if listeners != 1:
     raise SystemExit('forward socket listener count drifted')
 os.unlink(path)
 print('state=unlinked')

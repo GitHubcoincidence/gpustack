@@ -1909,6 +1909,23 @@ Runner、注册Worker、创建Model或使用DCU；主cleanup、watchdog cleanup�
 一次性授权已退役。D363把下一次Cluster身份固定为`m8acc5h-dtk-cluster-a2`，其他输入和成功标准
 不变。下一步完成两端门、提交同步并运行全新preflight attempt 13；formal attempt 5须重新授权。
 
+治理HEAD`0bf2ca42b05a1f08e1048db77cb42127614cbb95`的preflight attempt 13通过，manifest
+SHA-256为`dcc27a0004cbd53e063932efc4025c60aef904e097e3a6adc048cbd50855def0`。获授权的
+formal attempt 5完成稳定窗、创建Cluster 7、在隔离Docker中拉取固定digest的33.5 GB Runner，并
+注册ready Worker 423；Server记录两张DTK设备为空闲。随后启动门错误地从`127.0.0.1`探测只绑定
+`192.168.10.15`的Worker端点，导致已运行Worker被判为`FAIL/start_worker`。Model、vLLM容器和
+DCU0工作负载均未创建。代理的活动连接又让同一Unix路径在`/proc/net/unix`出现监听和连接两类条目，
+旧cleanup按路径总数等于1的断言使主cleanup及watchdog cleanup均停止。
+
+授权范围内的恢复流程按冻结PID停止Worker、隔离Docker和代理，并按Worker 423、Cluster 7及名称
+双重核对删除Server资源和全部隔离目录；恢复cleanup manifest SHA-256为
+`03462d928dbcc09fa50d435e3c20cf3bc1a87f7648b265056ee22570c0f6b25e`。独立post-audit为PASS，
+manifest SHA-256为`b49ea5e19aaae0909a485256bae18c57e017ae6a22e66aadd2a105b9d65f339a`，证明Server、
+端口、进程、Socket、目录、主Docker和两张DCU恢复基线；一次性授权已退役。D364把修复限定为真实
+Worker IP探针、只统计`SO_ACCEPTCON` Unix监听，以及注册成功但状态未落盘时按完整冻结身份恢复Worker
+ID。当前状态为`retry_checkpoint_pending_verification`；新工具HEAD必须重新通过两端self-test和全新
+只读preflight，任何下一次formal仍需新的明确授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

@@ -169,6 +169,83 @@ assert stability_summary['ssh-stability-summary.json'] == {
     'window_seconds': 0,
 }
 
+worker_start_scripts = {}
+
+
+def fake_remote_json(config, evidence, name, script, timeout=120):
+    worker_start_scripts[name] = script
+    return {'pid': 1, 'health': 200, 'ready': 200, 'metrics': 200}
+
+
+original_remote_json = runtime_tool.remote_json
+runtime_tool.remote_json = fake_remote_json
+try:
+    runtime_tool.start_worker(config, FakeEvidence())
+finally:
+    runtime_tool.remote_json = original_remote_json
+worker_start = worker_start_scripts['worker-start']
+assert f'http://{config.worker_ip}:{config.worker_port}/healthz' in worker_start
+assert f'http://{config.worker_ip}:{config.worker_port}/readyz' in worker_start
+assert f'http://{config.worker_ip}:{config.metrics_port}/metrics' in worker_start
+assert f'http://127.0.0.1:{config.worker_port}/healthz' not in worker_start
+
+listener_namespace = {}
+exec(runtime_tool.support.UNIX_LISTENER_COUNTER, listener_namespace)
+count_unix_listeners = listener_namespace['count_unix_listeners']
+socket_path = '/run/gpustack-m8acc5h-server-forward.sock'
+unix_entries = [
+    f'000: 00000002 00000000 00010000 0001 01 1 {socket_path}',
+    f'001: 00000003 00000000 00000000 0001 03 2 {socket_path}',
+    '002: 00000002 00000000 00010000 0001 01 3 /run/foreign.sock',
+]
+assert count_unix_listeners(unix_entries, socket_path) == 1
+
+
+class CleanupEvidence:
+    def __init__(self):
+        self.values = {}
+
+    def json(self, name, value):
+        self.values[name] = value
+
+
+cleanup_worker = {
+    'id': 423,
+    'name': config.worker_name,
+    'cluster_id': 7,
+    'hostname': config.hygon_hostname,
+    'ip': config.worker_ip,
+    'ifname': config.worker_ifname,
+    'port': config.worker_port,
+    'metrics_port': config.metrics_port,
+    'labels': {'implementation': 'rust'},
+}
+original_named_item = runtime_tool.named_item
+runtime_tool.named_item = lambda _config, resource, name: (
+    cleanup_worker if resource == 'workers' and name == config.worker_name else None
+)
+cleanup_evidence = CleanupEvidence()
+try:
+    recovered_id = runtime_tool.resolve_cleanup_worker_id(
+        config, {'cluster_id': 7}, cleanup_evidence
+    )
+finally:
+    runtime_tool.named_item = original_named_item
+assert recovered_id == 423
+assert cleanup_evidence.values['worker-recovered-for-cleanup.json'] == cleanup_worker
+conflicting_worker = dict(cleanup_worker, cluster_id=8)
+runtime_tool.named_item = lambda _config, resource, name: (
+    conflicting_worker if resource == 'workers' and name == config.worker_name else None
+)
+try:
+    runtime_tool.resolve_cleanup_worker_id(config, {'cluster_id': 7}, CleanupEvidence())
+except runtime_tool.support.GateError:
+    pass
+else:
+    raise SystemExit('cleanup accepted a Worker from another Cluster')
+finally:
+    runtime_tool.named_item = original_named_item
+
 snapshot_a = '''[containers]
 {"ID":"container-a","Mounts":"/data,/opt","Labels":"z=1,a=2"}
 [images]
