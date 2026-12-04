@@ -134,6 +134,24 @@ def evidence_remote(
     return result
 
 
+def evidence_remote_direct(
+    config: Config,
+    evidence: support.Evidence,
+    name: str,
+    script: str,
+    timeout: int,
+) -> subprocess.CompletedProcess[str]:
+    """Run cleanup over an independent SSH connection before validating the tunnel."""
+    result = evidence.command(
+        name,
+        config.ssh_direct_command(),
+        timeout=timeout,
+        input_text=script,
+    )
+    support.require(result.returncode == 0, f'direct remote command failed: {name}')
+    return result
+
+
 def remote_json(
     config: Config,
     evidence: support.Evidence,
@@ -391,6 +409,21 @@ test ! -e {config.remote_run_root} && test ! -L {config.remote_run_root}
 test ! -e {config.remote_evidence} && test ! -L {config.remote_evidence}
 install -d -m 0700 {config.remote_root} {config.remote_run_root} {config.remote_evidence}
 install -d -m 0700 {config.remote_root}/bin {config.remote_worker_data} {config.remote_worker_logs}
+python3 - <<'PY'
+import stat
+from pathlib import Path
+
+cache = Path({str(config.remote_docker_cache)!r})
+cache.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+for path in (cache.parent, cache):
+    if path == cache and not path.exists():
+        path.mkdir(mode=0o700)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or path.is_symlink() or path.resolve() != path:
+        raise SystemExit(f'unsafe persistent Docker cache: {{path}}')
+    if info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o022:
+        raise SystemExit(f'persistent Docker cache is writable by another user: {{path}}')
+PY
 '''
     evidence_remote(config, evidence, 'remote-directories', script, 120)
     copied = evidence.command(
@@ -449,7 +482,7 @@ PY
 
 
 def start_isolated_docker(config: Config, evidence: support.Evidence) -> None:
-    """Start a bridge-less daemon whose data root cannot touch the main daemon."""
+    """Start a bridge-less daemon backed by the dedicated persistent image cache."""
     script = f'''set -o errexit -o nounset -o pipefail
 umask 077
 test ! -e {config.remote_docker_socket} && test ! -L {config.remote_docker_socket}
@@ -468,6 +501,12 @@ nohup dockerd \
   > {config.remote_root}/dockerd.stdout 2> {config.remote_root}/dockerd.stderr < /dev/null &
 for _ in $(seq 1 120); do
   if docker --host unix://{config.remote_docker_socket} info >/dev/null 2>&1; then
+    test -z "$(docker --host unix://{config.remote_docker_socket} ps -aq)"
+    for image_id in $(docker --host unix://{config.remote_docker_socket} image ls -q | sort -u); do
+      docker --host unix://{config.remote_docker_socket} image inspect "$image_id" \
+        --format '{{{{json .RepoDigests}}}}' | \
+        grep -Fqx '["{config.runner_image}"]'
+    done
     docker --host unix://{config.remote_docker_socket} info --format '{{{{json .}}}}'
     exit 0
   fi
@@ -480,9 +519,14 @@ exit 1
 
 
 def pull_runner(config: Config, evidence: support.Evidence) -> None:
-    """Pull and freeze the selected Runner only in the isolated daemon."""
+    """Reuse the fixed digest from the cache and pull only when it is absent."""
     script = f'''set -o errexit -o nounset -o pipefail
-docker --host unix://{config.remote_docker_socket} pull --quiet {config.runner_image} >&2
+if docker --host unix://{config.remote_docker_socket} image inspect {config.runner_image} >/dev/null 2>&1; then
+  printf 'runner_cache=hit\n' >&2
+else
+  printf 'runner_cache=miss\n' >&2
+  docker --host unix://{config.remote_docker_socket} pull --quiet {config.runner_image} >&2
+fi
 docker --host unix://{config.remote_docker_socket} image inspect {config.runner_image}
 '''
     inspected = remote_json(
@@ -943,8 +987,43 @@ def delete_exact_resource(
         evidence.json(f'{resource}-{resource_id}-delete.json', response)
 
 
+def capture_remote_runtime_diagnostics(
+    config: Config, evidence: support.Evidence
+) -> None:
+    """Preserve bounded Worker and container logs before authoritative deletion."""
+    script = f'''set -o errexit -o nounset -o pipefail
+printf 'captured_at=%s\n' "$(date --iso-8601=seconds)"
+for path in {config.remote_worker_stderr} {config.remote_root}/dockerd.stderr; do
+  if [ -f "$path" ] && [ ! -L "$path" ]; then
+    printf '\n===== file %s =====\n' "$path"
+    tail -c 4194304 "$path"
+  fi
+done
+if [ -d {config.remote_worker_logs}/serve ] && [ ! -L {config.remote_worker_logs}/serve ]; then
+  find {config.remote_worker_logs}/serve -maxdepth 1 -type f -name '*.log' -print0 | sort -z | \
+  while IFS= read -r -d '' path; do
+    printf '\n===== serve log %s =====\n' "$path"
+    tail -c 4194304 "$path"
+  done
+fi
+if [ -S {config.remote_docker_socket} ]; then
+  for container_id in $(docker --host unix://{config.remote_docker_socket} ps -aq); do
+    docker --host unix://{config.remote_docker_socket} inspect "$container_id" \
+      --format 'container_id={{{{.Id}}}} name={{{{.Name}}}} image={{{{.Image}}}} state={{{{.State.Status}}}} exit_code={{{{.State.ExitCode}}}} oom_killed={{{{.State.OOMKilled}}}}'
+    printf '\n===== container log %s =====\n' "$container_id"
+    docker --host unix://{config.remote_docker_socket} logs --tail 4000 "$container_id" 2>&1 || true
+  done
+  docker --host unix://{config.remote_docker_socket} image inspect {config.runner_image} \
+    --format 'runner_id={{{{.Id}}}} runner_size={{{{.Size}}}} runner_digests={{{{json .RepoDigests}}}}'
+fi
+'''
+    evidence_remote_direct(
+        config, evidence, 'remote-runtime-diagnostics', script, timeout=300
+    )
+
+
 def stop_remote_runtime(config: Config, evidence: support.Evidence) -> None:
-    """Stop only PIDs and containers rooted in the reserved experiment paths."""
+    """Stop only exact PIDs and containers before tunnel validation and API deletion."""
     script = f'''set -o errexit -o nounset -o pipefail
 stop_exact() {{
   pidfile="$1"
@@ -978,7 +1057,9 @@ stop_exact {config.remote_docker_pid} {shlex.quote(str(config.remote_docker_data
 stop_exact {config.remote_proxy_pid} {shlex.quote(str(config.remote_proxy_script))}
 printf 'remote_runtime_stopped=true\n'
 '''
-    evidence_remote(config, evidence, 'remote-runtime-stop', script, timeout=300)
+    evidence_remote_direct(
+        config, evidence, 'remote-runtime-stop', script, timeout=300
+    )
 
 
 def remove_remote_trees(config: Config, evidence: support.Evidence) -> None:
@@ -1066,6 +1147,10 @@ def cleanup(
     failed_step = 'initialization'
     ssh_master_opened = False
     try:
+        failed_step = 'capture_remote_diagnostics'
+        capture_remote_runtime_diagnostics(config, evidence)
+        failed_step = 'stop_remote_runtime'
+        stop_remote_runtime(config, evidence)
         model_id = state.get('model_id')
         if isinstance(model_id, int):
             failed_step = 'delete_model'
@@ -1084,8 +1169,6 @@ def cleanup(
         failed_step = 'ssh_master'
         support.ensure_ssh_master(config, evidence, 'cleanup-ssh-master')
         ssh_master_opened = True
-        failed_step = 'stop_remote_runtime'
-        stop_remote_runtime(config, evidence)
         worker_id = resolve_cleanup_worker_id(config, state, evidence)
         if isinstance(worker_id, int):
             failed_step = 'delete_model_files'
@@ -1374,6 +1457,21 @@ for port in {config.worker_port} {config.metrics_port} {config.remote_server_por
   test -z "$(ss -lnt "sport = :$port" | tail -n +2)"
 done
 test "$(pgrep -af '[g]pustack-rs|[d]ockerd.*m8acc5h|[l]oopback_proxy.py' | wc -l)" = 0
+python3 - <<'PY'
+import stat
+from pathlib import Path
+
+cache = Path({str(config.remote_docker_cache)!r})
+if not cache.exists() and not cache.is_symlink():
+    print('persistent_docker_cache=absent')
+    raise SystemExit(0)
+info = cache.lstat()
+if not stat.S_ISDIR(info.st_mode) or cache.is_symlink() or cache.resolve() != cache:
+    raise SystemExit('persistent Docker cache identity drifted')
+if info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o022:
+    raise SystemExit('persistent Docker cache permissions drifted')
+print('persistent_docker_cache=retained')
+PY
 /opt/hyhal/bin/hy-smi
 ''',
             timeout=180,

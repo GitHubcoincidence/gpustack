@@ -9297,3 +9297,44 @@
   唯一约束仍拒绝复用，因此attempt 4是harness身份冲突，不是Rust Worker运行时失败。D363固定下一
   Cluster名称为`m8acc5h-dtk-cluster-a2`，不删除历史行。当前为`retry_preflight_pending`；新HEAD
   通过全新attempt 13后只进入formal attempt 5授权门，attempt 4授权不得继承。
+
+### 2026-12-04：M8-ACC.5H formal attempt 5探针假失败与恢复
+
+- 正式前提：治理HEAD`0bf2ca42b05a1f08e1048db77cb42127614cbb95`的preflight attempt 13
+  PASS，manifest SHA-256为`dcc27a0004cbd53e063932efc4025c60aef904e097e3a6adc048cbd50855def0`。
+- 结果：获授权的attempt 5完成稳定窗、创建Cluster 7、拉取固定Runner并注册ready Worker 423；
+  Server正确看到两张空闲DTK设备。执行器错误地以loopback访问只绑定物理IP的Worker，固定为
+  `FAIL/start_worker`；没有创建Model、vLLM容器或DCU任务。
+- 恢复：活动代理使旧Unix Socket计数把监听和连接都算入，主cleanup和watchdog停止。授权范围内按
+  精确PID和Server ID完成恢复；恢复cleanup manifest为
+  `03462d928dbcc09fa50d435e3c20cf3bc1a87f7648b265056ee22570c0f6b25e`，独立post-audit
+  manifest为`b49ea5e19aaae0909a485256bae18c57e017ae6a22e66aadd2a105b9d65f339a`，现场零残留，
+  授权退役。D364修正真实IP探针、Unix监听判定和Worker ID恢复。
+
+### 2026-12-04：M8-ACC.5H formal attempt 6运行时失败与恢复闭环
+
+- 准备：D364/D365修订后的最终HEAD`9b090641e0077ace09464f00b4ac3ca42e75bec0`通过preflight
+  attempt 18；证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-preflight-20261204-a18`，manifest
+  SHA-256为`80bf9645dc60d6297db0c01d24ddbde810147fed4ec64bf52a72f8d0af42b73f`，冻结release
+  Worker SHA-256为`2e12c5f7f3d1c100ddf78da800316fdbf588d9fcb74c666f931b034869781ed0`。
+- 正式结果：用户明确授权attempt 6。Cluster 8、Worker 424、Model 33、Instance 123和唯一Runner
+  容器均成功创建；状态经过pending、scheduled、initializing和starting。容器使用固定digest及DCU0，
+  但在vLLM EngineCore初始化阶段以exit code 1退出，Instance进入error。正式证据manifest为
+  `d2a15e3d8525c5760879f9d37a4fdfdf1e6f840c23739e7f3152744dc266d93c`；结果固定为
+  `FAIL/wait_instance`，没有完成模型健康、推理或日志验收。
+- 证据限制：公开state message只包含被512字符边界截断的traceback。旧cleanup先删除Model，Worker
+  随即按设计清除serve日志与失败容器，完整Python异常在取证前丢失；因此当前只能确定EngineCore启动
+  失败，不能可靠断言更深根因。剩余现场诊断已封存，manifest SHA-256为
+  `2f51de71dc4bf0d37bbb57a70433870fb77f96186848ec77b143621f21f71967`。
+- 恢复：旧cleanup又因活动代理仍占用28091而在`ssh_master`停止。随后在原授权回滚范围内按精确PID
+  停止Worker、隔离dockerd和代理，把已验证Runner data-root迁入专用持久缓存；该步manifest为
+  `ccc8b7066f7598063fa6ca8dc0f00162e0b102aa6b756112e743ca2d35b333a6`。恢复cleanup删除Worker 424、
+  Cluster 8和临时目录，manifest为
+  `d7286f9031e8f4d8ee38ff654b9b906974f631d5bd66c61f1b4b2dea29abb2eb`。
+- 审计与停止点：独立post-audit PASS，manifest为
+  `57c3097378689c7d5aeb954c69978d8f88ae9cbe26787b7c44c8bdbf808ec832`；Server资源、主Docker、
+  三个端口/进程、Socket、临时目录和两张DCU均回到基线。授权退役证据manifest为
+  `70b8de95de81b5c078cf08d0f69fd9fc42fb97c3cf25f4fb6a58f448041b4907`。D366要求先修复日志保存、
+  清理顺序和持久Runner缓存，再轮换Cluster a4、Worker a3、Model a2并运行全新preflight；formal
+  attempt 7必须重新授权，不得自动执行。

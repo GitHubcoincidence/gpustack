@@ -207,6 +207,25 @@ for path in {config.remote_root} {config.remote_run_root} {config.remote_evidenc
 done
 printf 'target_processes=%s\\n' "$(pgrep -af '[g]pustack-rs|[d]ockerd.*m8acc5h|[l]oopback_proxy.py' | wc -l)"
 printf 'target_containers=%s\\n' "$(docker ps -aq --filter 'label=io.gpustack.m8acc5h-run-id' | wc -l)"
+python3 - <<'PY'
+import stat
+from pathlib import Path
+
+cache = Path({str(config.remote_docker_cache)!r})
+if not cache.exists() and not cache.is_symlink():
+    print('docker_cache_state=absent')
+else:
+    info = cache.lstat()
+    safe = (
+        stat.S_ISDIR(info.st_mode)
+        and not cache.is_symlink()
+        and cache.resolve() == cache
+        and info.st_uid == 0
+        and not stat.S_IMODE(info.st_mode) & 0o022
+    )
+    print('docker_cache_state=present')
+    print(f'docker_cache_safe={{str(safe).lower()}}')
+PY
 '''
         remote_facts = support.remote(config, remote_script, timeout=120)
         evidence.text('remote-facts.stdout', remote_facts.stdout)
@@ -278,6 +297,15 @@ printf 'target_containers=%s\\n' "$(docker ps -aq --filter 'label=io.gpustack.m8
         support.require(
             facts.get('target_containers') == '0', 'target container already exists'
         )
+        support.require(
+            facts.get('docker_cache_state') in ('absent', 'present'),
+            'persistent Docker cache state is invalid',
+        )
+        if facts.get('docker_cache_state') == 'present':
+            support.require(
+                facts.get('docker_cache_safe') == 'true',
+                'persistent Docker cache identity drifted',
+            )
         support.require(
             sum(
                 value == 'unused'

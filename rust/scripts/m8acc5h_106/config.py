@@ -33,12 +33,12 @@ class Config:
         self.hygon_hostname = 'openeuler-dcu'
         self.worker_ip = '192.168.10.15'
         self.worker_ifname = 'enp1s0'
-        self.worker_name = 'm8acc5h-dtk-worker-a2'
+        self.worker_name = 'm8acc5h-dtk-worker-a3'
         self.worker_port = 22150
         self.metrics_port = 22151
-        self.cluster_name = 'm8acc5h-dtk-cluster-a3'
+        self.cluster_name = 'm8acc5h-dtk-cluster-a4'
         self.cluster_description = 'Isolated M8-ACC.5H Hygon managed vLLM gate'
-        self.model_name = 'm8acc5h-qwen25-05b-a1'
+        self.model_name = 'm8acc5h-qwen25-05b-a2'
         self.model_path = Path('/data/models/gpupilot-qwen25-05b')
         self.model_file_count = 10
         self.model_total_bytes = 999602609
@@ -65,7 +65,11 @@ class Config:
         )
         self.remote_docker_socket = self.remote_run_root / 'docker.sock'
         self.remote_docker_pid = self.remote_run_root / 'dockerd.pid'
-        self.remote_docker_data = self.remote_root / 'docker-data'
+        self.remote_docker_cache = Path(
+            '/data/gpustack-rust-worker/image-cache/'
+            'dtk26.04-vllm0.18.1-e0901159'
+        )
+        self.remote_docker_data = self.remote_docker_cache / 'docker-data'
         self.remote_docker_exec = self.remote_run_root / 'docker-exec'
         self.remote_binary = self.remote_root / 'bin/gpustack-rs'
         self.remote_binary_partial = self.remote_root / 'bin/.gpustack-rs.partial'

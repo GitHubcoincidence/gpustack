@@ -24,6 +24,7 @@ printf '[2/5] frozen configuration and model fixtures\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import json
 import sys
+from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
 from config import Config
@@ -45,8 +46,12 @@ assert config.ssh_master_start_command()[-1] == config.hygon_host
 assert config.hygon_host == 'root@192.168.10.15'
 assert config.worker_ip == '192.168.10.15'
 assert config.worker_ifname == 'enp1s0'
-assert config.cluster_name == 'm8acc5h-dtk-cluster-a3'
-assert config.worker_name == 'm8acc5h-dtk-worker-a2'
+assert config.cluster_name == 'm8acc5h-dtk-cluster-a4'
+assert config.worker_name == 'm8acc5h-dtk-worker-a3'
+assert config.model_name == 'm8acc5h-qwen25-05b-a2'
+assert config.remote_docker_data.parent == config.remote_docker_cache
+assert config.remote_docker_cache.parent == Path('/data/gpustack-rust-worker/image-cache')
+assert config.remote_root not in config.remote_docker_data.parents
 assert config.remote_server_url == 'http://127.0.0.1:28091/'
 assert "stat -c '%F" not in (config.proxy_script.parent / 'preflight.py').read_text(
     encoding='utf-8'
@@ -113,6 +118,7 @@ PY
 printf '[4/5] lifecycle and parser contract\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import subprocess
+import inspect
 import sys
 
 sys.path.insert(0, sys.argv[1])
@@ -266,6 +272,16 @@ snapshot_b = '''[containers]
 assert runtime_tool.support.canonicalize_docker_snapshot(
     snapshot_a
 ) == runtime_tool.support.canonicalize_docker_snapshot(snapshot_b)
+cleanup_source = inspect.getsource(runtime_tool.cleanup)
+assert cleanup_source.index('capture_remote_runtime_diagnostics') < cleanup_source.index(
+    "failed_step = 'delete_model'"
+)
+assert cleanup_source.index('stop_remote_runtime') < cleanup_source.index(
+    "failed_step = 'delete_model'"
+)
+pull_source = inspect.getsource(runtime_tool.pull_runner)
+assert 'runner_cache=hit' in pull_source
+assert 'runner_cache=miss' in pull_source
 PY
 
 python3 - "$SCRIPT_DIR" <<'PY'

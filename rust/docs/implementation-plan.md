@@ -1950,6 +1950,25 @@ attempt 5已经创建并删除Cluster a2和Worker a1；API零匹配不能排除�
 D365因此把attempt 6身份轮换为Cluster a3与Worker a2，未创建过的Model a1保持不变。attempt 17因
 身份输入已变化而失效，不得用于formal授权；新HEAD必须重新运行全新只读preflight。
 
+治理HEAD`9b090641e0077ace09464f00b4ac3ca42e75bec0`的preflight attempt 18为PASS，manifest
+SHA-256为`80bf9645dc60d6297db0c01d24ddbde810147fed4ec64bf52a72f8d0af42b73f`。获授权的formal
+attempt 6创建Cluster 8、Worker 424、Model 33与Instance 123；Worker上报两张DTK设备，Instance
+完成pending、scheduled、initializing并进入starting，唯一容器使用固定Runner和DCU0，但在vLLM
+EngineCore初始化阶段以exit code 1退出。Server state_message只保留截断traceback，尚不足以确定
+最终Python根因；该attempt固定为`FAIL/wait_instance`，不能提升海光为`runnable`。
+
+原cleanup先删除Model，使Worker按权威删除清除serve日志和失败容器；随后又在停止loopback代理前
+要求28091零监听，因此主cleanup与watchdog均在`ssh_master`停止。授权内恢复先封存剩余诊断，再按
+精确PID停止Worker、隔离dockerd和代理，删除Worker 424、Cluster 8及临时目录；独立post-audit
+manifest SHA-256为`57c3097378689c7d5aeb954c69978d8f88ae9cbe26787b7c44c8bdbf808ec832`，证明
+Server、主Docker、端口、进程、Socket、临时目录和两张DCU恢复基线，一次性授权已退役。
+
+D366把后续工具修订限定为三点：诊断和运行时停止必须先于Server资源删除；隔离Docker改用只含固定
+Runner、零容器的持久专用data-root，缓存命中不再重复pull；下一次软删除安全身份轮换为Cluster a4、
+Worker a3和Model a2。该改动不改变模型、Runner digest、DCU0、vLLM参数或成功标准。完成两端
+self-test、workspace质量门、提交同步和新只读preflight后，只能进入formal attempt 7授权门，不能
+复用attempt 6授权或自动重跑。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

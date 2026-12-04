@@ -14,13 +14,15 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
   `http://127.0.0.1:28091/`访问，局域网不得出现28091监听。
 - Worker 主机：`openeuler-dcu` / `192.168.10.15` / `enp1s0` / x86_64。
 - 加速卡：只使用 DCU0，backend=`dtk`，稳定身份 `GPU-6f0cb08eb50618c1`；DCU1 禁止注入。
-- Worker：`m8acc5h-dtk-worker-a1`，端口 `22150/22151`。
-- Cluster：`m8acc5h-dtk-cluster-a2`；Model：`m8acc5h-qwen25-05b-a1`。
+- Worker：`m8acc5h-dtk-worker-a3`，端口 `22150/22151`。
+- Cluster：`m8acc5h-dtk-cluster-a4`；Model：`m8acc5h-qwen25-05b-a2`。
 - 模型：`/data/models/gpupilot-qwen25-05b`，10个文件、999,602,609字节，逐文件哈希由
   `rust/fixtures/m8acc5h/qwen25-05b.sha256`冻结。
 - Runner：`quay.io/gpustack/runner@sha256:e0901159d230171a3091531e35ac7918462ed9c86a895425bf1f92ce50bdd2d4`。
-- Docker：不得写主daemon；唯一实验daemon使用`/data/gpustack-rust-worker/m8acc5h/docker-data`
-  与`/run/gpustack-rust-m8acc5h/docker.sock`。
+- Docker：不得写主daemon；唯一实验daemon使用持久且独占的
+  `/data/gpustack-rust-worker/image-cache/dtk26.04-vllm0.18.1-e0901159/docker-data`与临时
+  `/run/gpustack-rust-m8acc5h/docker.sock`。缓存只允许保存上述固定Runner digest和Docker元数据，
+  不得包含残留容器。
 
 ## 分段门禁
 
@@ -31,13 +33,15 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
 3. 正式授权：授权文件必须为0600单链接文件，绑定最终HEAD、preflight manifest SHA-256、固定
    stage和非空nonce。preflight通过不自动授权真实运行。
 4. 正式执行：106通过物理网络建立唯一SSH master和反向Unix Socket，创建唯一隔离Cluster、获取
-   registration token、启动隔离daemon、按digest拉取Runner；随后启动哈希固定、只监听
+   registration token、启动隔离daemon；若持久缓存已有固定digest则直接复用，否则才拉取Runner。
+   随后启动哈希固定、只监听
    `127.0.0.1:28091`的本机代理和最新Rust Worker，创建唯一Model并观察完整Worker拥有状态链。
 5. 运行验收：容器inspect必须只含DCU0节点和只读HYHAL，不含DCU1，不使用privileged；vLLM
    health、Server推理、Worker直连推理、日志和幂等查询均通过。
-6. 清理与独立审计：删除Model及关联资源、停止Worker、删除Worker/Cluster、停止隔离daemon；只
-   删除冻结的实验目录，主daemon的镜像、容器和数据保持逐项不变。post-audit重新核对Server、端口、
-   进程、容器、目录和DCU零残留。
+6. 清理与独立审计：先保存有界Worker、serve和容器日志，再停止Worker、唯一实验容器、隔离daemon
+   与代理，随后删除Model及关联资源、Worker、Cluster和临时实验目录。固定Runner缓存保留供后续复用，
+   但不得保留容器或运行进程；主daemon的镜像、容器和数据保持逐项不变。post-audit重新核对Server、
+   端口、进程、临时目录和DCU零活动残留，并验证缓存身份和权限。
 
 ## 立即停止条件
 
@@ -64,7 +68,8 @@ root/0600/单链接且不在`/proc/net/unix`活跃的同名残留Socket；其他
 隐藏临时文件并核对SHA-256后原子发布；代理硬编码绑定IPv4 loopback，Worker的`server_url`固定为
 `http://127.0.0.1:28091/`。Worker仍以真实`192.168.10.15:22150/22151`注册，106必须能直连两个
 端口。Worker二进制传输最长等待600秒；失败或超时不得发布部分文件、不得重试业务写入。cleanup
-按精确PID停止代理，安全unlink Socket后关闭master，并删除整个保留实验目录。
+必须在删除Server Model前保存诊断并按精确PID停止Worker、隔离daemon和代理，之后安全unlink Socket、
+关闭master并删除临时实验目录；独立Runner缓存不属于临时目录，只有显式缓存维护操作才可删除。
 
 正式授权文件必须是调用用户拥有的0600普通单链接JSON文件，且只含以下结构：
 
