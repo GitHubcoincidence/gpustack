@@ -9405,3 +9405,7 @@
   Docker namespace的普通文件/`net:[...]`/`nsfs`身份，使用普通`umount`后再删除；其他挂载、歧义、
   force或lazy unmount全部失败关闭。当前状态为`runner_compatibility_decision_pending`：D355 Runner
   不再可用于formal重试，先选择或构建Z100L兼容Runner并做隔离诊断；attempt 8尚未授权。
+- 验证与同步：D367实现提交为`ea2b2d23dd1135c65004a550a8cca0bd16710f97`。90与106均通过
+  `python3 -m py_compile`和五段M8-ACC.5H self-test；90另外通过`cargo fmt --all --check`及
+  `cargo check --workspace --locked --offline`。两端仓库快进到同一提交且工作树干净；本次没有启动
+  Worker、Docker、模型或DCU工作负载。

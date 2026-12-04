@@ -2005,7 +2005,9 @@ Docker、端口、进程、临时目录和两张DCU全部恢复基线，持久Ru
 D367把cleanup补齐为精确、普通的Docker namespace unmount，并把阶段停止位置改为
 `runner_compatibility_decision_pending`。下一步不是直接运行attempt 8，而是选择厂商支持Z100L的
 Runner或构建可审计镜像，先在隔离诊断中验证RMSNorm/模型健康，再修订digest和协议并重新走完整
-preflight与授权。
+preflight与授权。实现提交`ea2b2d23dd1135c65004a550a8cca0bd16710f97`已在90与106通过Python
+语法和M8-ACC.5H self-test，90上的Rust格式和locked/offline workspace检查也通过；两端同步且
+工作树干净，验证过程未启动任何运行时资源。
 
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
