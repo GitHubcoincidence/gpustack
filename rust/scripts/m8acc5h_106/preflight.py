@@ -173,12 +173,10 @@ path = {str(config.remote_server_socket)!r}
 info = os.lstat(path)
 kind = 'socket' if stat.S_ISSOCK(info.st_mode) else 'other'
 print(f'server_socket_metadata={{kind}}:{{stat.S_IMODE(info.st_mode):o}}:{{info.st_uid}}:{{info.st_nlink}}')
-active = sum(
-    1
-    for line in open('/proc/net/unix', encoding='utf-8')
-    if line.split() and line.split()[-1] == path
-)
-print(f'server_socket_listeners={{active}}')
+{support.UNIX_LISTENER_COUNTER}
+with open('/proc/net/unix', encoding='utf-8') as stream:
+    listeners = count_unix_listeners(stream, path)
+print(f'server_socket_listeners={{listeners}}')
 PY
 printf 'docker_version=%s\\n' "$(docker version --format '{{{{.Server.Version}}}}')"
 printf 'docker_root=%s\\n' "$(docker info --format '{{{{.DockerRootDir}}}}')"

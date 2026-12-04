@@ -199,6 +199,12 @@ unix_entries = [
     '002: 00000002 00000000 00010000 0001 01 3 /run/foreign.sock',
 ]
 assert count_unix_listeners(unix_entries, socket_path) == 1
+preflight_source = (config.proxy_script.parent / 'preflight.py').read_text(
+    encoding='utf-8'
+)
+assert '{support.UNIX_LISTENER_COUNTER}' in preflight_source
+assert "print(f'server_socket_listeners={{listeners}}')" in preflight_source
+assert 'server_socket_listeners={active}' not in preflight_source
 
 
 class CleanupEvidence:

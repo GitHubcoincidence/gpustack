@@ -1936,6 +1936,13 @@ Unix转发、模型10文件/999,602,609字节、Runner linux/amd64 digest、目�
 双DCU空闲全部通过。记录提交会再次改变治理HEAD，因此当前状态为`final_preflight_pending`：下一步
 只运行新HEAD上的全新只读preflight；即使通过，也不自动授权formal attempt 6。
 
+记录HEAD`06fe830d`上的最终preflight attempt 16在`remote_host`门安全STOP：Server health为200、
+Socket元数据正确且SSH master建立/关闭完整通过，但`preflight.py`遗漏D364的新监听算法，仍把同一路径
+的一个监听条目和健康请求产生的一个已连接条目合计为2，从而误报反向Socket不可用。该次未进入Docker、
+模型或DCU写入，也没有残留。修复只让preflight复用已通过self-test的`SO_ACCEPTCON`监听计数器并增加
+静态回归断言，不改变D364协议、身份或成功标准；新HEAD仍须全新只读preflight，formal attempt 6仍未
+授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
