@@ -1063,11 +1063,13 @@ printf 'remote_runtime_stopped=true\n'
 
 
 def remove_remote_trees(config: Config, evidence: support.Evidence) -> None:
-    """Remove only the two exact reserved roots after canonical ownership checks."""
+    """Unmount Docker's exact stale netns and remove the three reserved roots."""
     script = f'''set -o errexit -o nounset -o pipefail
 python3 - <<'PY'
 import os
 import shutil
+import stat
+import subprocess
 from pathlib import Path
 
 targets = [
@@ -1075,6 +1077,7 @@ targets = [
     (Path({str(config.remote_run_root)!r}), Path('/run')),
     (Path({str(config.remote_evidence)!r}), Path('/data/gpustack-rust-worker/evidence')),
 ]
+namespace_mount = Path({str(config.remote_docker_exec / 'netns/default')!r})
 for target, parent in targets:
     if not target.exists() and not target.is_symlink():
         continue
@@ -1084,6 +1087,60 @@ for target, parent in targets:
         raise SystemExit(f'cleanup target escaped reserved parent: {{target}}')
     if target.stat().st_uid != 0 or not target.is_dir():
         raise SystemExit(f'cleanup target identity drifted: {{target}}')
+
+def mount_entries():
+    entries = []
+    for line in Path('/proc/self/mountinfo').read_text(encoding='utf-8').splitlines():
+        parts = line.split()
+        if len(parts) < 10 or '-' not in parts:
+            continue
+        mount_point = parts[4]
+        for escaped, value in (
+            ('\\\\040', ' '),
+            ('\\\\011', '\\t'),
+            ('\\\\012', '\\n'),
+            ('\\\\134', '\\\\'),
+        ):
+            mount_point = mount_point.replace(escaped, value)
+        path = Path(mount_point)
+        if any(path == target or target in path.parents for target, _ in targets):
+            entries.append((path, parts, parts.index('-')))
+    return entries
+
+mounts = mount_entries()
+unexpected = [str(path) for path, _, _ in mounts if path != namespace_mount]
+if unexpected:
+    raise SystemExit(f'cleanup target contains an unexpected mount: {{unexpected}}')
+if len(mounts) > 1:
+    raise SystemExit('cleanup namespace mount is ambiguous')
+if mounts:
+    path, parts, separator = mounts[0]
+    info = path.lstat()
+    if (
+        path.is_symlink()
+        or not stat.S_ISREG(info.st_mode)
+        or info.st_uid != 0
+        or not parts[3].startswith('net:[')
+        or parts[separator + 1] != 'nsfs'
+        or parts[separator + 2] != 'nsfs'
+    ):
+        raise SystemExit('cleanup namespace mount identity drifted')
+    result = subprocess.run(
+        ['umount', '--', str(namespace_mount)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise SystemExit(f'normal namespace unmount failed: {{result.stderr[-1000:]}}')
+    if mount_entries():
+        raise SystemExit('cleanup namespace mount survived normal unmount')
+    print(f'namespace_mount_removed={{namespace_mount}}')
+
+for target, _ in targets:
+    if not target.exists() and not target.is_symlink():
+        continue
     shutil.rmtree(target)
 print('remote_trees_removed=true')
 PY

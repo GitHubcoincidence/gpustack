@@ -9365,3 +9365,43 @@
   SHA-256为`868119d3a5eb60ce5ee73e6d31177193dbcaaf4cfd6180fa7bdeeb8650c61333`。记录提交会再次
   改变治理HEAD，因此当前停止于`final_preflight_pending`；必须在记录后的最终HEAD运行全新只读
   preflight。即使最终preflight通过，也只进入formal attempt 7授权门，不自动启动任何真实运行。
+
+### 2026-12-05：M8-ACC.5H formal attempt 7定位HCU算子兼容性并完整恢复
+
+- 最终门与授权：治理HEAD`84c1447a7547db3311101acc6e1aa75477ce6ed7`的preflight attempt 22
+  PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-preflight-20261204-a22`，
+  manifest SHA-256为`230b957e4ebaf03646bc40082cc0ff787ed66253a9a33a91ae885de96239b93c`。
+  授权文件逐值绑定该HEAD、manifest、固定stage和唯一nonce；正式窗口开始前再次证明目标名称、
+  端口、进程和临时目录未占用，主Docker快照一致、固定缓存安全且DCU0/DCU1空闲。
+- 执行前缀：正式执行完成120秒稳定窗，创建Cluster 9、Worker 425
+  (`abdb3098-9cdd-4780-afa4-6043728d4993`)、Model 34和Instance 124。固定Runner digest命中持久
+  缓存，没有重复pull；唯一容器ID为
+  `ab6ad5c7470e392c44a23a445804042113558093abc68cc120386afc2441d9f1`，只选择DCU0。Runner镜像
+  ID为`sha256:0c1f13aef3e70efc7c9f02b98325ef90e93dff936e100606e482f4f1fc6034d8`，大小
+  33,479,136,606字节。
+- 根因：完整容器日志证明vLLM 0.18.1已在0.90秒内加载Qwen2权重；失败发生在KV-cache内存分析的
+  dummy forward，调用路径进入`vllm_hcu/ops/rms_norm.py`和
+  `torch.ops.vllm.hcu_rmsnorm_forward_autograd`，最终返回`HIP error: invalid device function`。
+  宿主KFD事实为Z100L、PCI device `0x55b7`、`gfx_target_version=90106`；镜像环境声明
+  `AMDGPU_TARGETS=gfx906;gfx926;gfx928;gfx936;gfx938`，但环境声明不能证明该自定义算子的实际设备
+  代码可执行。正式manifest SHA-256为
+  `347251d285fcc118b149e09e248f87ce31fec18201b0d386a459352e67d2e3a6`，结果固定为
+  `FAIL/wait_instance`。判定范围是固定Runner/HCU RMSNorm算子兼容性，不是Rust Worker调度、设备
+  注入或模型文件失败。
+- 自动清理与补救：主cleanup和watchdog都在删除Server资源、停止Worker/容器/daemon/代理并保存完整
+  诊断后，到`remove_remote_trees`因
+  `/run/gpustack-rust-m8acc5h/docker-exec/netns/default`的唯一`nsfs`挂载收到`EBUSY`；两份cleanup
+  manifest SHA-256分别为`e0c124556b69f00b1263b5e15254cfe3cd2c6b0e9939e07f8230c33431e9539e`和
+  `4c28f0c56627f55e65d15b79759253d48999b674d1d235383f01ec97025126b2`。授权内恢复核验精确挂载
+  root、类型和`net:[...]`身份后只执行普通`umount`，再删除固定临时目录；恢复manifest SHA-256为
+  `734824b5e62833a62592db6edc35bc935dc6d17b013a705f88cea0cb3a2ad4a3`，PASS。
+- 独立审计与授权退役：post-audit manifest SHA-256为
+  `fb1626483ea9eb33c0f770f50b77d194e67090c2eb49d0b613de2976334b36d4`，PASS；Cluster 9、Worker
+  425、Model 34及关联记录均为404，主Docker与基线一致，端口/进程/临时目录归零，持久缓存保持
+  root所有且零容器，两张DCU空闲。一次性授权文件已经不可逆删除，退役manifest SHA-256为
+  `762d2af3a6f3a433fbc1f1b4428e3563fb16524b005142129e2a150232dc2fc2`，PASS。
+- 工具修订与停止点：D367让cleanup只在三个精确临时根的规范路径和root所有权通过后，识别唯一固定
+  Docker namespace的普通文件/`net:[...]`/`nsfs`身份，使用普通`umount`后再删除；其他挂载、歧义、
+  force或lazy unmount全部失败关闭。当前状态为`runner_compatibility_decision_pending`：D355 Runner
+  不再可用于formal重试，先选择或构建Z100L兼容Runner并做隔离诊断；attempt 8尚未授权。

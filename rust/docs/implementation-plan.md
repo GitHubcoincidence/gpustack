@@ -1982,6 +1982,31 @@ preflight attempt 19因106远端跟踪引用滞后在source门STOP；修复引�
 最多进入`ready_for_maintenance_authorization`，formal attempt 7仍须用户按最终HEAD和manifest重新
 明确授权。
 
+最终治理HEAD`84c1447a7547db3311101acc6e1aa75477ce6ed7`的preflight attempt 22通过，manifest
+SHA-256为`230b957e4ebaf03646bc40082cc0ff787ed66253a9a33a91ae885de96239b93c`。用户明确授权后的
+formal attempt 7创建Cluster 9、Worker 425、Model 34和Instance 124；持久缓存命中固定Runner，
+没有重复pull，唯一容器仅注入DCU0。vLLM 0.18.1在0.90秒内完成Qwen2权重加载，随后在KV-cache
+内存分析的dummy forward中调用`hcu_rmsnorm_forward_autograd`并返回`HIP error: invalid device
+function`，正式结果保持`FAIL/wait_instance`，manifest SHA-256为
+`347251d285fcc118b149e09e248f87ce31fec18201b0d386a459352e67d2e3a6`。这证明Rust Worker已经完成
+控制面调度、DTK身份传递、容器创建和模型文件交付；失败范围收敛到固定Runner的HCU自定义算子与
+Z100L执行环境兼容性，不能把海光提升为`runnable`。
+
+主cleanup和watchdog均先保存了完整容器/Worker/daemon诊断并删除Server资源，但在递归删除
+`/run/gpustack-rust-m8acc5h/docker-exec/netns/default`时因唯一`nsfs`挂载收到`EBUSY`；对应manifest
+SHA-256分别为`e0c124556b69f00b1263b5e15254cfe3cd2c6b0e9939e07f8230c33431e9539e`和
+`4c28f0c56627f55e65d15b79759253d48999b674d1d235383f01ec97025126b2`。授权内恢复先核验该精确挂载
+的`net:[...]`/`nsfs`身份，仅用普通`umount`解除后删除固定临时目录；恢复、独立post-audit和授权退役
+manifest SHA-256依次为`734824b5e62833a62592db6edc35bc935dc6d17b013a705f88cea0cb3a2ad4a3`、
+`fb1626483ea9eb33c0f770f50b77d194e67090c2eb49d0b613de2976334b36d4`和
+`762d2af3a6f3a433fbc1f1b4428e3563fb16524b005142129e2a150232dc2fc2`，均PASS。Server资源、主
+Docker、端口、进程、临时目录和两张DCU全部恢复基线，持久Runner缓存保留且零容器。
+
+D367把cleanup补齐为精确、普通的Docker namespace unmount，并把阶段停止位置改为
+`runner_compatibility_decision_pending`。下一步不是直接运行attempt 8，而是选择厂商支持Z100L的
+Runner或构建可审计镜像，先在隔离诊断中验证RMSNorm/模型健康，再修订digest和协议并重新走完整
+preflight与授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

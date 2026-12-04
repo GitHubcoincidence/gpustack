@@ -282,6 +282,15 @@ assert cleanup_source.index('stop_remote_runtime') < cleanup_source.index(
 pull_source = inspect.getsource(runtime_tool.pull_runner)
 assert 'runner_cache=hit' in pull_source
 assert 'runner_cache=miss' in pull_source
+remove_source = inspect.getsource(runtime_tool.remove_remote_trees)
+assert "['umount', '--', str(namespace_mount)]" in remove_source
+assert "parts[separator + 1] != 'nsfs'" in remove_source
+assert 'unexpected mount' in remove_source
+assert remove_source.index("['umount', '--'") < remove_source.index(
+    'shutil.rmtree(target)'
+)
+assert 'umount -l' not in remove_source
+assert 'umount -f' not in remove_source
 PY
 
 python3 - "$SCRIPT_DIR" <<'PY'
