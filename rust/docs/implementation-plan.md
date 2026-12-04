@@ -1902,6 +1902,13 @@ Socket和control master已完整清理，未产生业务写入。修复改用Pyt
 数值UID、八进制mode和链接数；新HEAD必须通过两端self-test后使用全新attempt 12，attempt 11不得
 用于授权。
 
+修复提交`083e3a2a`的preflight attempt 12通过并绑定formal attempt 4授权。正式120秒稳定窗和
+即时DCU/端口/目录门均通过，但第一次Cluster POST返回409：attempt 2已软删除的
+`m8acc5h-dtk-cluster-a1`仍占用唯一名称。运行未取得Cluster ID，也未复制二进制、启动Docker、拉取
+Runner、注册Worker、创建Model或使用DCU；主cleanup、watchdog cleanup和独立post-audit全部PASS，
+一次性授权已退役。D363把下一次Cluster身份固定为`m8acc5h-dtk-cluster-a2`，其他输入和成功标准
+不变。下一步完成两端门、提交同步并运行全新preflight attempt 13；formal attempt 5须重新授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

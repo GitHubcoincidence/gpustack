@@ -9272,3 +9272,28 @@
 - 修复与下一步：远端事实改由Python `lstat`生成`kind:octal_mode:numeric_uid:nlink`，避免locale和
   用户名解析；self-test禁止重新引入`stat %F`。下一步完成两端门、提交同步并运行全新attempt 12；
   formal attempt 4仍无授权。
+
+### 2026-12-04：M8-ACC.5H formal attempt 4因软删除Cluster名称冲突失败
+
+- 最终准备：提交`083e3a2a306746c20d78ca49618f495575411092`修复语言无关Socket身份；90与
+  106 self-test、Rust格式、locked/offline workspace check和release build均PASS。preflight
+  attempt 12为PASS，目录
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-preflight-20261204-a12`，manifest
+  SHA-256为`bdfc95c500e9afa6609b743b7a330fab0cc71a1f445aecbc12b82fe5adfcb581`；冻结release
+  Worker SHA-256为`8b20f6501d7ca24750472f76831306535e8aeca31ed85bf2b97c941026cf77b1`。
+- 正式结果：用户明确授权formal attempt 4。五个30秒间隔SSH/Unix Socket稳定样本和即时远端漂移
+  门全部通过；第一次Cluster POST返回HTTP 409 `AlreadyExists`，Server消息明确指出同名旧Cluster
+  已删除但仍占用名称。正式结果固定为`FAIL/create_cluster`；没有取得Cluster ID，没有复制Worker或
+  代理、创建实验目录、启动隔离Docker、拉取Runner、注册Worker、创建Model/Instance/File、启动
+  vLLM或使用DCU。formal manifest SHA-256为
+  `04443bf8d70f2938331647682dd1f84da45797ae89fe8b0607648909c62880b5`。
+- 恢复证据：主cleanup与watchdog二次cleanup均PASS，manifest SHA-256分别为
+  `646597df0c684c3a3c5bd0b2093cd684e92d8880b0d1ce44d04da35562685b0d`和
+  `208373102cf999dca42ca6a8a949008547c09a61012479510dd45268fd1fa218`。独立post-audit PASS，
+  manifest SHA-256为`e6af8326e7491d189317195a2b3d98783c392c3afced567c2aa55d86b0035f6d`；Server 200，
+  API目标、主Docker、海光目录/端口/进程、SSH Socket和两张DCU均回到基线。一次性授权按精确
+  stage/HEAD/preflight身份删除。
+- 归因与下一步：attempt 2曾创建后删除`m8acc5h-dtk-cluster-a1`；API list过滤软删除行，而数据库
+  唯一约束仍拒绝复用，因此attempt 4是harness身份冲突，不是Rust Worker运行时失败。D363固定下一
+  Cluster名称为`m8acc5h-dtk-cluster-a2`，不删除历史行。当前为`retry_preflight_pending`；新HEAD
+  通过全新attempt 13后只进入formal attempt 5授权门，attempt 4授权不得继承。

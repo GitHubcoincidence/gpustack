@@ -15,7 +15,7 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
 - Worker 主机：`openeuler-dcu` / `192.168.10.15` / `enp1s0` / x86_64。
 - 加速卡：只使用 DCU0，backend=`dtk`，稳定身份 `GPU-6f0cb08eb50618c1`；DCU1 禁止注入。
 - Worker：`m8acc5h-dtk-worker-a1`，端口 `22150/22151`。
-- Cluster：`m8acc5h-dtk-cluster-a1`；Model：`m8acc5h-qwen25-05b-a1`。
+- Cluster：`m8acc5h-dtk-cluster-a2`；Model：`m8acc5h-qwen25-05b-a1`。
 - 模型：`/data/models/gpupilot-qwen25-05b`，10个文件、999,602,609字节，逐文件哈希由
   `rust/fixtures/m8acc5h/qwen25-05b.sha256`冻结。
 - Runner：`quay.io/gpustack/runner@sha256:e0901159d230171a3091531e35ac7918462ed9c86a895425bf1f92ce50bdd2d4`。

@@ -45,6 +45,7 @@ assert config.ssh_master_start_command()[-1] == config.hygon_host
 assert config.hygon_host == 'root@192.168.10.15'
 assert config.worker_ip == '192.168.10.15'
 assert config.worker_ifname == 'enp1s0'
+assert config.cluster_name == 'm8acc5h-dtk-cluster-a2'
 assert config.remote_server_url == 'http://127.0.0.1:28091/'
 assert "stat -c '%F" not in (config.proxy_script.parent / 'preflight.py').read_text(
     encoding='utf-8'
