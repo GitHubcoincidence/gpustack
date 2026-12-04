@@ -1926,6 +1926,16 @@ Worker IP探针、只统计`SO_ACCEPTCON` Unix监听，以及注册成功但状�
 ID。当前状态为`retry_checkpoint_pending_verification`；新工具HEAD必须重新通过两端self-test和全新
 只读preflight，任何下一次formal仍需新的明确授权。
 
+修复提交`bb4b91c7`已在90与106分别通过M8-ACC.5H self-test；仓库级`make lint`在90因未安装
+`uv`而未能启动pre-commit，未产生文件变化。preflight attempt 14随后在源码门因非交互SSH未加载
+`~/.cargo/env`、找不到`cargo`而安全STOP，只生成source证据。显式加载仓库固定Rust环境后的
+attempt 15从头PASS，release Worker SHA-256为
+`382679adc1a3845afb992eede386191122cc63c67e155b16222246a89231f9c9`，manifest SHA-256为
+`80df6d3a1455d8f756aa22605b7ea395751923bf47fb496d2ab4c03ca05fb701`；Server health、物理SSH
+Unix转发、模型10文件/999,602,609字节、Runner linux/amd64 digest、目标端口/进程/目录零残留和
+双DCU空闲全部通过。记录提交会再次改变治理HEAD，因此当前状态为`final_preflight_pending`：下一步
+只运行新HEAD上的全新只读preflight；即使通过，也不自动授权formal attempt 6。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
