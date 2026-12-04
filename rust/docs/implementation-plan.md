@@ -1943,6 +1943,13 @@ Socket元数据正确且SSH master建立/关闭完整通过，但`preflight.py`�
 静态回归断言，不改变D364协议、身份或成功标准；新HEAD仍须全新只读preflight，formal attempt 6仍未
 授权。
 
+修复HEAD`ccc3f6c2`的preflight attempt 17随后PASS，manifest SHA-256为
+`bcd364e845241a97bc89a06c20c842c694f791c41502f1ce3a40e334a6c95e74`，证明D364监听修复、
+Server health、release工件、模型/Runner、零运行时残留和双DCU空闲均满足门禁。但授权前复核发现
+attempt 5已经创建并删除Cluster a2和Worker a1；API零匹配不能排除软删除名称仍占用唯一约束。
+D365因此把attempt 6身份轮换为Cluster a3与Worker a2，未创建过的Model a1保持不变。attempt 17因
+身份输入已变化而失效，不得用于formal授权；新HEAD必须重新运行全新只读preflight。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
