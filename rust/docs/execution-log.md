@@ -9338,3 +9338,30 @@
   `70b8de95de81b5c078cf08d0f69fd9fc42fb97c3cf25f4fb6a58f448041b4907`。D366要求先修复日志保存、
   清理顺序和持久Runner缓存，再轮换Cluster a4、Worker a3、Model a2并运行全新preflight；formal
   attempt 7必须重新授权，不得自动执行。
+
+### 2026-12-04：M8-ACC.5H D366工具门、迟到残留清理与preflight attempt 21
+
+- 工具修订：提交`9bf0ebd69a6bec631c0747fcc23061174005ba73`实现D366。正式cleanup会在删除
+  Model前封存有界Worker stderr、dockerd stderr、serve日志、容器日志/inspect和Runner身份，并先
+  停止精确Worker、容器、隔离daemon与loopback代理；隔离Docker改用专用持久缓存，缓存中只允许
+  固定Runner digest且必须保持零容器。下一轮身份固定为Cluster a4、Worker a3和Model a2。
+- 质量门：90与106的`m8acc5h_106/self-test.sh`均PASS；90上的`cargo fmt --all --check`及
+  `cargo check --workspace --locked --offline`均PASS。90未安装`black`、`flake8`和`shellcheck`，
+  因此仓库级对应门没有运行，未以缺失工具冒充通过。
+- 只读拒绝：preflight attempt 19因106的`origin/codex/rust-worker`仍指向旧提交而在source门STOP，
+  manifest SHA-256为`467eb86d3e7c488f0785c5e71c5bcaaf6a45f22b9dad0dc158ab4b7a7312e9a0`；
+  精确更新远端跟踪引用后，attempt 20在remote_host门发现两个旧保留目录并STOP，manifest SHA-256为
+  `916eaca2fc3310148f6e0f3800e151034bda8fc505c83f88b7d785ba5f987854`。两次均未启动Docker、
+  Worker或DCU工作负载。
+- 迟到残留：`/run/gpustack-rust-m8acc5h/docker-exec/netns/default`是隔离dockerd遗留的单一
+  `nsfs`挂载，另一个远端formal evidence目录为空。cleanup a1在挂载保护门停止且没有形成完整manifest；
+  cleanup a2同样在删除前停止并封存，manifest SHA-256为
+  `cf76392f32c6691f03e77b37a738c5c7d48d6ed6130482e9e5c5fb6ba9f5f1cb`。a3确认没有目标进程或
+  22150/22151/23791/28091监听，使用普通`umount`精确解除该`nsfs`引用后删除两个固定空目录；
+  持久Runner缓存保持root所有、0710且未删除。a3 manifest SHA-256为
+  `99aa1a008827a1c4f3be41f5de13766341622c5754b35d757d440c1f5bbf2743`。
+- 当前结果：同一工具HEAD的preflight attempt 21从头PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-preflight-20261204-a21`，manifest
+  SHA-256为`868119d3a5eb60ce5ee73e6d31177193dbcaaf4cfd6180fa7bdeeb8650c61333`。记录提交会再次
+  改变治理HEAD，因此当前停止于`final_preflight_pending`；必须在记录后的最终HEAD运行全新只读
+  preflight。即使最终preflight通过，也只进入formal attempt 7授权门，不自动启动任何真实运行。

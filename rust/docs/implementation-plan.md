@@ -1969,6 +1969,19 @@ Worker a3和Model a2。该改动不改变模型、Runner digest、DCU0、vLLM参
 self-test、workspace质量门、提交同步和新只读preflight后，只能进入formal attempt 7授权门，不能
 复用attempt 6授权或自动重跑。
 
+D366工具提交`9bf0ebd6`已通过90/106 self-test以及90上的Rust格式和locked/offline workspace检查。
+preflight attempt 19因106远端跟踪引用滞后在source门STOP；修复引用后的attempt 20发现隔离dockerd
+遗留的`nsfs`挂载和两个固定空目录，在remote_host门STOP。两次均未启动Docker、Worker或DCU。
+迟到清理a1/a2均由挂载保护在删除前拒绝；a3确认无目标进程和监听后仅用普通`umount`解除精确
+`docker-exec/netns/default`引用，删除两个旧空目录并保留固定Runner持久缓存，manifest SHA-256为
+`99aa1a008827a1c4f3be41f5de13766341622c5754b35d757d440c1f5bbf2743`。
+
+同一HEAD上的preflight attempt 21随后PASS，manifest SHA-256为
+`868119d3a5eb60ce5ee73e6d31177193dbcaaf4cfd6180fa7bdeeb8650c61333`。由于本记录提交会改变HEAD，
+当前状态为`final_preflight_pending`：下一步在同步后的最终治理HEAD运行全新只读preflight；通过后
+最多进入`ready_for_maintenance_authorization`，formal attempt 7仍须用户按最终HEAD和manifest重新
+明确授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
