@@ -9480,3 +9480,22 @@
 - D371修订方向：把SMI输出从键值事实中分离，并让self-test对`cleanup_remote`实际生成的完整Bash和
   内嵌Python分别执行语法检查。当前状态为`z100l_harness_fix_pending`；不得复用formal a1授权或
   把本次结果计入候选Runner评分。
+- D371落地：提交`54d500daf5c8c27f232c71f21ecf1ab409662c24`已推送并通过4274字节、SHA-256为
+  `f28f761af40ca6e486f21c28e1fad25d7e3b9450a8f609d439b9db96dda2a76a`的增量bundle同步106；
+  Linux源码编译、shell语法和五组self-test全部PASS。最终preflight a5 PASS，manifest为
+  `f6e6f4255489d3496643f5516fde6be1b906efeb4b0ee9fb732b011a525c7f34`，a4到a5主Docker不变。
+- formal a2：一次性授权以0600、单链接绑定D371 HEAD/a5 manifest并限定DCU0、独立dockerd、
+  DCU1禁用和主Docker只读。窗口前门、远端准备和探针传输/哈希均通过；`start_docker`执行主daemon
+  `image save`时在`/var/lib/docker/tmp/docker-export-*`报`no space left on device`，结果为
+  `FAIL/start_docker/window_entered=1`，formal manifest为
+  `c99c8ce940f95568252bb7fc8558a967da6edaa4b3d1cbbca94276214ab2d244`。四级Runner门均未运行。
+- 恢复：automatic cleanup和watchdog cleanup都因dockerd真实argv为socket在data-root之前，而工具按
+  相反顺序匹配，安全拒绝为FAIL；watchdog manifest为
+  `407b407d14430934b5d4a65e752267c525a4f5909778fe4762d2722c429e98b6`。只读核验确认唯一独立dockerd/
+  containerd身份、零容器、零挂载后，精确TERM并删除冻结运行目录，恢复证据PASS、manifest为
+  `b51ae66509e25c077f99197aab3dda5adb422ec58dfe5a2d035191843dfa4e87`。post-audit PASS、manifest为
+  `53296150ea7a725a9b35eb8f1cef6236af48bc97b1e42614068396aca8b9b490`；主Docker、两张DCU、端口、
+  进程和路径回到基线，授权已退役。
+- D372方向：registry上的冻结RepoDigest只读探测成功；不清理或重配主Docker根分区，改由独立dockerd
+  把同一digest直接拉入`/data`并核验image ID。cleanup改为无序精确argv匹配。当前状态为
+  `z100l_d372_fix_pending`，不得自动重试formal。

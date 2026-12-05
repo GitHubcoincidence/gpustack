@@ -211,6 +211,8 @@ printf 'hostname=%s\n' "$(hostname)"
 printf 'data_available_bytes=%s\n' "$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')"
 printf 'source_image_id=%s\n' "$(docker image inspect {config.base_image_tag} --format '{{{{.Id}}}}')"
 printf 'source_image_digest=%s\n' "$(docker image inspect {config.base_image_id} --format '{{{{json .RepoDigests}}}}')"
+docker manifest inspect {config.base_image_digest} >/dev/null
+printf 'registry_manifest=available\n'
 printf 'wheel_sha256=%s\n' "$(sha256sum {config.triton_wheel} | cut -d' ' -f1)"
 printf 'sitecustomize_sha256=%s\n' "$(sha256sum {config.sitecustomize} | cut -d' ' -f1)"
 printf 'model_total_bytes=%s\n' "$(du -sb {config.model_path} | awk '{{print $1}}')"
@@ -251,6 +253,10 @@ printf 'device_contract=present\n'
     support.require(
         config.base_image_digest in facts.get('source_image_digest', ''),
         'candidate base image digest drifted',
+    )
+    support.require(
+        facts.get('registry_manifest') == 'available',
+        'candidate registry manifest is unavailable',
     )
     support.require(
         facts.get('wheel_sha256') == config.triton_wheel_sha256,
@@ -366,7 +372,7 @@ printf '{{"probe_identity":"verified"}}\n'
 
 
 def start_docker(config: Config, evidence: support.Evidence) -> None:
-    """Start the bridge-less daemon and import the exact main-daemon image."""
+    """Start the bridge-less daemon and pull the exact registry digest."""
     script = f'''set -o errexit -o nounset -o pipefail
 test ! -e {config.remote_docker_socket} && test ! -L {config.remote_docker_socket}
 nohup dockerd \
@@ -389,7 +395,7 @@ for _ in $(seq 1 120); do
       test "$image" = {config.base_image_id}
     done
     if ! docker --host unix://{config.remote_docker_socket} image inspect {config.base_image_id} >/dev/null 2>&1; then
-      docker image save {config.base_image_id} | docker --host unix://{config.remote_docker_socket} image load
+      docker --host unix://{config.remote_docker_socket} image pull {config.base_image_digest}
     fi
     test "$(docker --host unix://{config.remote_docker_socket} image inspect {config.base_image_id} --format '{{{{.Id}}}}')" = {config.base_image_id}
     docker --host unix://{config.remote_docker_socket} info --format '{{{{json .}}}}'
@@ -590,8 +596,15 @@ if [ -f {config.remote_docker_pid} ]; then
   pid="$(cat {config.remote_docker_pid})"
   case "$pid" in (*[!0-9]*|'') exit 41;; esac
   if [ -d "/proc/$pid" ]; then
-    command="$(tr '\0' ' ' < "/proc/$pid/cmdline")"
-    case "$command" in (*"{config.remote_docker_data}"*"{config.remote_docker_socket}"*) ;; (*) exit 42;; esac
+    test "$(readlink -f "/proc/$pid/exe")" = /usr/bin/dockerd
+    arguments="$(tr '\0' '\n' < "/proc/$pid/cmdline")"
+    for expected in \
+      --host=unix://{config.remote_docker_socket} \
+      --data-root={config.remote_docker_data} \
+      --exec-root={config.remote_docker_exec} \
+      --pidfile={config.remote_docker_pid}; do
+      printf '%s\n' "$arguments" | grep -Fqx -- "$expected"
+    done
     kill -TERM "$pid"
     for _ in $(seq 1 120); do
       [ ! -d "/proc/$pid" ] && break

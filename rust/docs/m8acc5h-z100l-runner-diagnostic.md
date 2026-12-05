@@ -77,8 +77,9 @@ FP32 Torch 参考实现比较。最大误差必须满足 `atol=0.03`、`rtol=0.0
 
 ## 4. 隔离与恢复
 
-- 主 Docker 只执行 `image inspect` 和 `image save`；不在主 daemon 创建容器、镜像 tag 或网络。
-- 候选镜像导入独立 dockerd，其 `data-root`、`exec-root`、Socket 和 PID 文件均使用 D368 专用路径。
+- 主 Docker 只执行 `image inspect`；不在主 daemon 创建容器、镜像 tag、网络或导出临时层。
+- 候选镜像按冻结 RepoDigest 直接拉入独立 dockerd，其 `data-root`、`exec-root`、Socket 和 PID 文件均使用
+  D368 专用路径；preflight和窗口前门都要求该digest可访问，拉取后再次核验image ID。
 - 独立 daemon 禁用 bridge、iptables、IP forwarding 和 IP masquerade。
 - 所有容器使用唯一 owner label、非 privileged、`no-new-privileges` 和精确设备映射。
 - vLLM 只绑定海光宿主回环地址 `127.0.0.1:23150`。

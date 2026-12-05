@@ -50,6 +50,8 @@ printf 'docker_version=%s\n' "$(docker version --format '{{{{.Server.Version}}}}
 printf 'source_image_id=%s\n' "$(docker image inspect {config.base_image_tag} --format '{{{{.Id}}}}')"
 printf 'source_image_size=%s\n' "$(docker image inspect {config.base_image_id} --format '{{{{.Size}}}}')"
 printf 'source_image_digest=%s\n' "$(docker image inspect {config.base_image_id} --format '{{{{json .RepoDigests}}}}')"
+docker manifest inspect {config.base_image_digest} >/dev/null
+printf 'registry_manifest=available\n'
 printf 'wheel_sha256=%s\n' "$(sha256sum {config.triton_wheel} | cut -d' ' -f1)"
 printf 'sitecustomize_sha256=%s\n' "$(sha256sum {config.sitecustomize} | cut -d' ' -f1)"
 printf 'model_total_bytes=%s\n' "$(du -sb {config.model_path} | awk '{{print $1}}')"
@@ -57,7 +59,7 @@ printf 'model_file_count=%s\n' "$(find {config.model_path} -maxdepth 1 -type f |
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
 printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-d368|[v]llm.*{config.served_model_name}' | wc -l)"
 printf 'target_port_listeners=%s\n' "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2 | wc -l)"
-for tool in bash curl docker dockerd find mountpoint python3 sha256sum ss umount; do
+for tool in bash curl docker dockerd find grep mountpoint python3 readlink sha256sum ss umount; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf 'tool_%s=present\n' "$tool"
   else
@@ -102,6 +104,10 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
     support.require(
         config.base_image_digest in facts.get('source_image_digest', ''),
         'candidate base image digest drifted',
+    )
+    support.require(
+        facts.get('registry_manifest') == 'available',
+        'candidate registry manifest is unavailable',
     )
     support.require(
         int(facts.get('source_image_size', '0')) >= 30_000_000_000,

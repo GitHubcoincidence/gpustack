@@ -122,8 +122,8 @@ assert 'none' in metadata
 assert 'host' in vllm
 assert f'type=bind,src={config.model_path},dst=/models/qwen25,readonly' in vllm
 source = inspect.getsource(runtime_tool)
-assert 'docker image save' in source
-assert 'docker pull' not in source
+assert 'image pull {config.base_image_digest}' in source
+assert 'docker image save' not in source
 assert "['umount', '--', str(namespace_mount)]" in source
 assert '--force' not in source[source.index("['umount'"):]
 assert '--lazy' not in source
@@ -147,6 +147,7 @@ facts = (
     'data_available_bytes=100000000000\n'
     f'source_image_id={config.base_image_id}\n'
     f'source_image_digest=["{config.base_image_digest}"]\n'
+    'registry_manifest=available\n'
     f'wheel_sha256={config.triton_wheel_sha256}\n'
     f'sitecustomize_sha256={config.sitecustomize_sha256}\n'
     f'model_total_bytes={config.model_total_bytes}\n'
@@ -206,6 +207,15 @@ runtime_tool.evidence_remote = capture_remote
 runtime_tool.cleanup_remote(config, object(), 'cleanup-syntax')
 runtime_tool.evidence_remote = original_evidence_remote
 cleanup_script = generated_scripts['cleanup-syntax']
+for expected in (
+    'readlink -f "/proc/$pid/exe"',
+    f'--host=unix://{config.remote_docker_socket}',
+    f'--data-root={config.remote_docker_data}',
+    f'--exec-root={config.remote_docker_exec}',
+    f'--pidfile={config.remote_docker_pid}',
+):
+    assert expected in cleanup_script
+assert 'case "$command" in' not in cleanup_script
 syntax = subprocess.run(
     ['bash', '-n'],
     input=cleanup_script,

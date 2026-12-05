@@ -2048,6 +2048,12 @@ Runner。watchdog cleanup因生成Python转义错误为FAIL；独立post-audit P
 D371把SMI与键值事实分流，并把生成Bash/内嵌Python语法纳入self-test。下一步仍须新HEAD的同步、
 self-test、preflight和新授权，不复用formal a1。
 
+D371提交`54d500daf5c8c27f232c71f21ecf1ab409662c24`同步106后，Linux self-test通过；最终只读
+preflight a5为PASS，manifest为`f6e6f4255489d3496643f5516fde6be1b906efeb4b0ee9fb732b011a525c7f34`。
+formal a2通过即时门但在`start_docker`因主daemon的`/var/lib/docker/tmp`空间不足停止，四级Runner门
+均未开始。精确恢复与post-audit已经通过。D372改为独立daemon按冻结RepoDigest直拉，并修正cleanup
+的argv顺序假设；该修订必须重新提交、同步、自测和preflight，formal a2授权不得复用。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
