@@ -125,6 +125,7 @@ assert 'host' in vllm
 assert f'type=bind,src={config.model_path},dst=/models/qwen25,readonly' in vllm
 source = inspect.getsource(runtime_tool)
 assert 'image pull {config.base_image_digest}' in source
+assert 'image ls -q --no-trunc' in source
 assert 'docker image save' not in source
 assert "stat -c '%F:%a:%u'" not in source
 assert "['umount', '--', str(namespace_mount)]" in source

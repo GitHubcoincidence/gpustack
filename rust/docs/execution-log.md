@@ -9519,3 +9519,16 @@
 - D373方向：镜像层源码确认`VllmConfig()`可默认构造且官方包内存在对应上下文用例；修正RMSNorm
   probe、NUL二次转义、失效PID幂等和locale无关缓存检查，并把Torch/Triton与RMSNorm失败步骤拆开。
   当前状态为`z100l_d373_fix_pending`，不得自动重试formal。
+- D373落地：提交`7f94bdf2ecac48e0f14441f5331b6096ea55c503`已推送并通过5369字节、SHA-256为
+  `f8e173e52b230dfd9804be50658a249d7e33cd02b451ed1c3b6478b8e2719d5e`的增量bundle同步106；
+  Linux编译、shell语法和五组self-test均PASS。preflight a7 PASS，manifest为
+  `72451f7b446914d006b4405c0e3e4d9c713bdab763dcf21c0064aacc17e6850f`，缓存身份为`710:0:3`，
+  a6到a7主Docker不变。
+- formal a4：一次性授权绑定D373 HEAD/a7 manifest。独立dockerd从31GB缓存恢复镜像后，工具使用
+  `docker image ls -q`得到12位短ID并与冻结完整ID比较，结果在`start_docker`拒绝；没有启动任何诊断
+  容器或DCU负载。formal manifest为`68c48c53c16e708e2b04fe781f2db2fce1baa73289f7f6c25f39cf8d9af054f5`。
+  automatic cleanup与watchdog cleanup均PASS，watchdog manifest为
+  `bcabe6445d74ff7d5e4c4c0463f42ebafdc9e9dbd894663b9524d946e42ccfa5`；标准post-audit PASS，manifest为
+  `d72ead873d20b4cf3fa5a19b6fb04e5b1db735ea983f57419ea7775a2e1dd47f`，现场和主Docker回到a7基线。
+- D374方向：缓存镜像枚举增加`--no-trunc`并保留后续`image inspect`完整ID复核，self-test固定该约束。
+  当前状态为`z100l_d374_fix_pending`，attempt a4授权已退役，不得自动重试formal。

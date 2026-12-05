@@ -393,7 +393,7 @@ nohup dockerd \
 for _ in $(seq 1 120); do
   if docker --host unix://{config.remote_docker_socket} info >/dev/null 2>&1; then
     test -z "$(docker --host unix://{config.remote_docker_socket} ps -aq)"
-    for image in $(docker --host unix://{config.remote_docker_socket} image ls -q | sort -u); do
+    for image in $(docker --host unix://{config.remote_docker_socket} image ls -q --no-trunc | sort -u); do
       test "$image" = {config.base_image_id}
     done
     if ! docker --host unix://{config.remote_docker_socket} image inspect {config.base_image_id} >/dev/null 2>&1; then
