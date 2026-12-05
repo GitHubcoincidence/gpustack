@@ -9435,3 +9435,8 @@
   当前停止于`z100l_diagnostic_preflight_pending`；下一步先提交同步工具，再在106对最终HEAD运行
   只读preflight。任何真实诊断仍须使用stage
   `M8-ACC.5H-Z100L-runner-diagnostic-window`的新授权文件。
+- 提交与106验证：实现提交`2d63a8c48b66de249e087aa7e745f1543655e653`已推送到
+  `origin/codex/rust-worker`。106的`/home/wujiaxing/gpustack`从`cb2496ca`只允许快进到该提交，
+  分支和远端跟踪一致、工作树干净；Linux原生五段self-test全部PASS。只读`plan`输出SHA-256为
+  `36e69c8fd297bf4961e4272b2d03c57450f25f82983311f7c0feb2ebf061cf33`。本次只登录106并执行
+  Git同步和离线测试，没有从106连接海光机，也没有运行preflight、Docker、模型或DCU操作。
