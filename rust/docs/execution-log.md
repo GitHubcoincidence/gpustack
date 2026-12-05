@@ -9532,3 +9532,24 @@
   `d72ead873d20b4cf3fa5a19b6fb04e5b1db735ea983f57419ea7775a2e1dd47f`，现场和主Docker回到a7基线。
 - D374方向：缓存镜像枚举增加`--no-trunc`并保留后续`image inspect`完整ID复核，self-test固定该约束。
   当前状态为`z100l_d374_fix_pending`，attempt a4授权已退役，不得自动重试formal。
+- D374落地与最终只读门：提交`391552a5112d8224c8eebc249185122b2d19acf0`已推送并同步106；
+  Linux self-test和preflight a8均PASS。a8证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-d368-preflight-20261206-a8`，manifest
+  文件SHA-256为`cb8900c0097041e2f75fd301d20f661bd8cf050fbee48d379352a46313193679`；缓存身份
+  为`710:0:3`，目标进程/端口为零，主Docker从a7到a8不变。
+- formal a5：一次性授权以0600、单链接绑定D374 HEAD/a8 manifest，并限定独立dockerd、DCU0、
+  DCU1禁止和主Docker只读。缓存镜像完整ID双重核验通过；无卡元数据门通过。Torch/Triton门只看到
+  一张Z100L，Torch`2.10.0`、HIP`6.3.26113`、Triton`3.5.0`，确定性vector sum为`33152.0`。
+  独立RMSNorm使用bfloat16 `[4,128]`，最大绝对误差`0.015625`、最大相对误差`0.0078125`，均低于
+  `0.03`阈值。
+- vLLM失败归因：Qwen2.5-0.5B的0.92GiB权重成功加载，但EngineCore在KV cache profile run中调用
+  `vllm_hcu.ops.rms_norm.forward_hip`，随即收到`HIP error: invalid device function`并无法完成readiness。
+  独立探针按默认配置走`native` RMSNorm，真实模型走HCU替换内核，故前者PASS不证明后者兼容。
+  formal结果为`FAIL/vllm-readiness`，manifest文件SHA-256为
+  `755235242907e20743717c7e5e19b2705120f66bd45122cdfc9bc1401b3f02a1`；没有执行模型发现或三次推理。
+- 恢复与裁决：automatic cleanup和watchdog cleanup均PASS，watchdog manifest文件SHA-256为
+  `bcabe6445d74ff7d5e4c4c0463f42ebafdc9e9dbd894663b9524d946e42ccfa5`；独立post-audit PASS，
+  manifest文件SHA-256为`4fa262d0125078e410ac477c40618f13e808fe423629478e747435ce6aa35318`。
+  主Docker、DCU0/DCU1、端口、进程和临时目录恢复基线，31GB缓存保留。D375排除当前候选，状态为
+  `z100l_compatible_kernel_candidate_pending`；下一步寻找明确编译Z100L内核的镜像或重编译
+  `vllm_hcu`，不得直接构建派生Runner或进入Managed attempt 8。

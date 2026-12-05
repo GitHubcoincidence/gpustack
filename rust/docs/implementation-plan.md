@@ -2065,6 +2065,18 @@ a7 manifest为`72451f7b446914d006b4405c0e3e4d9c713bdab763dcf21c0064aacc17e6850f`
 缓存镜像枚举的短ID/完整ID比较处停止，未启动容器或DCU负载；cleanup和post-audit均PASS。D374改为
 `image ls -q --no-trunc`并增加回归断言；再次提交、同步、自测和preflight后才能请求新授权。
 
+D374提交`391552a5112d8224c8eebc249185122b2d19acf0`同步106后，Linux self-test和preflight a8通过，
+a8 manifest为`cb8900c0097041e2f75fd301d20f661bd8cf050fbee48d379352a46313193679`。formal a5成功复用
+31GB缓存并通过无卡元数据、DCU0 Torch/Triton和独立RMSNorm数值门；Qwen2.5-0.5B权重加载完成后，
+`vllm_hcu`的RMSNorm HIP内核在KV cache profile run返回`invalid device function`，vLLM readiness失败。
+formal、watchdog cleanup和独立post-audit manifest分别为
+`755235242907e20743717c7e5e19b2705120f66bd45122cdfc9bc1401b3f02a1`、
+`bcabe6445d74ff7d5e4c4c0463f42ebafdc9e9dbd894663b9524d946e42ccfa5`和
+`4fa262d0125078e410ac477c40618f13e808fe423629478e747435ce6aa35318`；恢复全部通过。
+D375据此排除当前候选，状态改为`z100l_compatible_kernel_candidate_pending`。下一步不构建派生Runner，
+而是选择明确包含Z100L目标架构内核的候选，或重新编译匹配的`vllm_hcu`后从D368四级门重新验证；
+任何新镜像运行仍须新的只读preflight和独立授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
