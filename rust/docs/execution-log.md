@@ -9449,3 +9449,18 @@
 - 首轮影响与停止点：a1只创建106证据目录并通过既有SSH密钥读取海光状态，没有启动dockerd、容器、
   vLLM或DCU负载，也没有修改海光主Docker。记录a1将改变治理HEAD，因此状态为
   `z100l_final_preflight_pending`；下一步同步本记录并运行全新a2，a1不得用于真实诊断授权。
+- D369同步异常：106访问GitHub时以GnuTLS `-110`失败；交互shell未启用`errexit`，后续命令在旧
+  HEAD继续并生成preflight a2。a2虽然只读PASS，manifest为
+  `9095abb180e95a04f8c2ede477728aab650b1593c54344034f0e2a84ca22726e`，但绑定的仍是
+  `163bb8732edfb22096d28c7e336a727212dc7a7c`，因此固定为superseded且不得用于授权。未产生
+  Docker、容器、模型服务或DCU工作负载。
+- 离线同步与a3：本地生成只含D369提交的2728字节Git bundle，SHA-256为
+  `f848a8c5611f1a76f9207582b0f0f790a700f52853b4276d15e11b7ef6406728`；106验证先决提交和bundle
+  身份后只允许快进到`e097e5e86de6b40a753fae2436729286a8a8b9c0`，随后从两端删除bundle。
+  Linux self-test再次PASS；a3只读preflight PASS，manifest为
+  `c020930314f7ceae3ff59a6a30086e624605375712e16e621db508f489327250`，其manifest条目复算、
+  0700权限、主Docker a1到a3身份不变和三端HEAD一致均通过。
+- 正式前工具审计：在创建授权文件前发现执行器只验证封存preflight，没有在写入远端目录前重查
+  授权等待期间可能变化的DCU、主Docker、输入、端口和路径。D370要求把即时
+  `remote_pre_mutation_gate`放在`window_entered`之前；当前没有创建授权文件或进入真实窗口，状态
+  回到`z100l_tool_hardening_pending`。修订后必须重新同步、self-test和preflight，再请求新授权。

@@ -202,6 +202,116 @@ def validate_inputs(
     )
 
 
+def remote_pre_mutation_gate(
+    config: Config, evidence: support.Evidence, preflight: Path
+) -> None:
+    """Recheck mutable host facts immediately before entering the window."""
+    script = f'''set -o errexit -o nounset -o pipefail
+printf 'hostname=%s\n' "$(hostname)"
+printf 'data_available_bytes=%s\n' "$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')"
+printf 'source_image_id=%s\n' "$(docker image inspect {config.base_image_tag} --format '{{{{.Id}}}}')"
+printf 'source_image_digest=%s\n' "$(docker image inspect {config.base_image_id} --format '{{{{json .RepoDigests}}}}')"
+printf 'wheel_sha256=%s\n' "$(sha256sum {config.triton_wheel} | cut -d' ' -f1)"
+printf 'sitecustomize_sha256=%s\n' "$(sha256sum {config.sitecustomize} | cut -d' ' -f1)"
+printf 'model_total_bytes=%s\n' "$(du -sb {config.model_path} | awk '{{print $1}}')"
+printf 'model_file_count=%s\n' "$(find {config.model_path} -maxdepth 1 -type f | wc -l)"
+printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
+printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-d368|[v]llm.*{config.served_model_name}' | wc -l)"
+printf 'target_port_listeners=%s\n' "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2 | wc -l)"
+for path in {config.remote_root} {config.remote_run_root}; do
+  test ! -e "$path" && test ! -L "$path"
+done
+if [ -e {config.remote_cache} ] || [ -L {config.remote_cache} ]; then
+  test ! -L {config.remote_cache}
+  test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
+  test "$(stat -c '%F:%a:%u' {config.remote_cache})" = directory:710:0
+  printf 'cache_state=present\n'
+else
+  printf 'cache_state=absent\n'
+fi
+for path in {' '.join(str(path) for path in config.device_paths + config.denied_device_paths)}; do
+  test -c "$path"
+done
+test -d {config.hyhal_path} && test ! -L {config.hyhal_path}
+printf 'device_contract=present\n'
+/opt/hyhal/bin/hy-smi
+'''
+    result = evidence_remote(
+        config, evidence, 'pre-mutation-facts', script, timeout=180
+    )
+    facts = support.parse_key_values(result.stdout)
+    support.require(facts.get('hostname') == config.hygon_hostname, 'hostname drifted')
+    support.require(
+        int(facts.get('data_available_bytes', '0')) >= 80_000_000_000,
+        '/data free space is below 80 GB',
+    )
+    support.require(
+        facts.get('source_image_id') == config.base_image_id,
+        'candidate base image ID drifted',
+    )
+    support.require(
+        config.base_image_digest in facts.get('source_image_digest', ''),
+        'candidate base image digest drifted',
+    )
+    support.require(
+        facts.get('wheel_sha256') == config.triton_wheel_sha256,
+        'Triton wheel drifted',
+    )
+    support.require(
+        facts.get('sitecustomize_sha256') == config.sitecustomize_sha256,
+        'sitecustomize patch drifted',
+    )
+    support.require(
+        facts.get('model_total_bytes') == str(config.model_total_bytes),
+        'model byte count drifted',
+    )
+    support.require(
+        facts.get('model_file_count') == str(config.model_file_count),
+        'model file count drifted',
+    )
+    for fact in ('target_main_containers', 'target_processes', 'target_port_listeners'):
+        support.require(facts.get(fact) == '0', f'{fact} is not zero')
+    support.require(
+        facts.get('cache_state') in ('absent', 'present'), 'cache state is invalid'
+    )
+    support.require(facts.get('device_contract') == 'present', 'device nodes drifted')
+    for index in (0, 1):
+        pattern = rf'^{index}\s+.*\s0%\s+0\.0%\s+Normal\s*$'
+        support.require(
+            re.search(pattern, result.stdout, re.MULTILINE) is not None,
+            f'DCU{index} is not idle at window entry',
+        )
+    snapshot = evidence_remote(
+        config,
+        evidence,
+        'pre-mutation-main-docker',
+        '''set -o errexit -o nounset -o pipefail
+printf '[containers]\n'
+docker ps -aq --no-trunc | sort
+printf '[images]\n'
+docker image ls -q --no-trunc | sort -u
+''',
+        timeout=120,
+    )
+    baseline = (preflight / 'main-docker-baseline.stdout').read_text(
+        encoding='utf-8'
+    )
+    support.require(snapshot.stdout == baseline, 'main Docker identity drifted')
+    model_hashes = evidence_remote(
+        config,
+        evidence,
+        'pre-mutation-model-hashes',
+        f'''set -o errexit -o nounset -o pipefail
+find {config.model_path} -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum
+''',
+        timeout=600,
+    )
+    expected_hashes = (preflight / 'model-hashes.stdout').read_text(
+        encoding='utf-8'
+    )
+    support.require(model_hashes.stdout == expected_hashes, 'model manifest drifted')
+
+
 def prepare_remote(config: Config, evidence: support.Evidence) -> None:
     """Create protected roots and stage only hash-verified public inputs."""
     script = f'''set -o errexit -o nounset -o pipefail
@@ -582,6 +692,8 @@ def execute(args: argparse.Namespace) -> int:
                 'stage': config.authorization_stage,
             },
         )
+        failed_step = 'pre_mutation_gate'
+        remote_pre_mutation_gate(config, evidence, args.preflight)
         failed_step = 'prepare_remote'
         state['window_entered'] = True
         evidence.json('state.json', state)

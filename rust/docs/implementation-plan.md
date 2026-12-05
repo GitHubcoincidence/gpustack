@@ -2032,6 +2032,14 @@ Managed全链。只有Managed状态链、推理、日志、幂等和恢复全部
 `z100l_final_preflight_pending`：同步本记录后的最终治理HEAD并运行全新a2，通过后最多进入真实诊断
 授权门，不能复用a1或自动执行容器/DCU阶段。
 
+同步D369时106访问GitHub发生GnuTLS `-110`，交互shell因未启用`errexit`继续在旧HEAD上生成a2；
+a2 manifest为`9095abb180e95a04f8c2ede477728aab650b1593c54344034f0e2a84ca22726e`，但其
+`expected_head`仍为`163bb8732edfb22096d28c7e336a727212dc7a7c`，固定为superseded且不得授权。
+随后使用2728字节、SHA-256为`f848a8c5611f1a76f9207582b0f0f790a700f52853b4276d15e11b7ef6406728`
+的最小Git bundle把106快进到D369 HEAD，并运行a3通过；但正式前审计发现执行器缺少授权等待后的
+即时环境复核。因此D370先增加`remote_pre_mutation_gate`并验证它严格位于`window_entered`之前；
+本轮真实授权不继承，下一步重新运行新HEAD的self-test和只读preflight。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

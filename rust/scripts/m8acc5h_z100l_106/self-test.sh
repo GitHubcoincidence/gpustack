@@ -93,7 +93,10 @@ PY
 printf '[4/5] container isolation and cleanup contract\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import inspect
+import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
 from config import Config
@@ -124,6 +127,71 @@ assert 'docker pull' not in source
 assert "['umount', '--', str(namespace_mount)]" in source
 assert '--force' not in source[source.index("['umount'"):]
 assert '--lazy' not in source
+execute_source = inspect.getsource(runtime_tool.execute)
+assert execute_source.index('remote_pre_mutation_gate') < execute_source.index(
+    "state['window_entered'] = True"
+)
+gate_source = inspect.getsource(runtime_tool.remote_pre_mutation_gate)
+for invariant in (
+    'for index in (0, 1)',
+    'is not idle at window entry',
+    'main Docker identity drifted',
+    'pre-mutation-model-hashes',
+    'model manifest drifted',
+    'target_port_listeners',
+):
+    assert invariant in gate_source
+
+facts = (
+    f'hostname={config.hygon_hostname}\n'
+    'data_available_bytes=100000000000\n'
+    f'source_image_id={config.base_image_id}\n'
+    f'source_image_digest=["{config.base_image_digest}"]\n'
+    f'wheel_sha256={config.triton_wheel_sha256}\n'
+    f'sitecustomize_sha256={config.sitecustomize_sha256}\n'
+    f'model_total_bytes={config.model_total_bytes}\n'
+    f'model_file_count={config.model_file_count}\n'
+    'target_main_containers=0\n'
+    'target_processes=0\n'
+    'target_port_listeners=0\n'
+    'cache_state=absent\n'
+    'device_contract=present\n'
+    '0 Z100L 0% 0.0% Normal\n'
+    '1 Z100L 0% 0.0% Normal\n'
+)
+docker_snapshot = '[containers]\n[images]\n'
+model_hashes = 'a' * 64 + '  config.json\n'
+original_evidence_remote = runtime_tool.evidence_remote
+with tempfile.TemporaryDirectory() as directory:
+    preflight = Path(directory)
+    (preflight / 'main-docker-baseline.stdout').write_text(
+        docker_snapshot, encoding='utf-8'
+    )
+    (preflight / 'model-hashes.stdout').write_text(
+        model_hashes, encoding='utf-8'
+    )
+    drift_main_docker = [False]
+
+    def fake_evidence_remote(config, evidence, name, script, timeout=60, check=True):
+        if name == 'pre-mutation-facts':
+            stdout = facts
+        elif name == 'pre-mutation-main-docker':
+            stdout = docker_snapshot + ('drift\n' if drift_main_docker[0] else '')
+        else:
+            assert name == 'pre-mutation-model-hashes'
+            stdout = model_hashes
+        return subprocess.CompletedProcess([], 0, stdout, '')
+
+    runtime_tool.evidence_remote = fake_evidence_remote
+    runtime_tool.remote_pre_mutation_gate(config, object(), preflight)
+    drift_main_docker[0] = True
+    try:
+        runtime_tool.remote_pre_mutation_gate(config, object(), preflight)
+    except runtime_tool.support.GateError:
+        pass
+    else:
+        raise SystemExit('pre-mutation gate accepted main Docker drift')
+runtime_tool.evidence_remote = original_evidence_remote
 PY
 
 printf '[5/5] inference response semantics\n'
