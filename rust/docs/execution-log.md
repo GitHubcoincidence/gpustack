@@ -9464,3 +9464,19 @@
   授权等待期间可能变化的DCU、主Docker、输入、端口和路径。D370要求把即时
   `remote_pre_mutation_gate`放在`window_entered`之前；当前没有创建授权文件或进入真实窗口，状态
   回到`z100l_tool_hardening_pending`。修订后必须重新同步、self-test和preflight，再请求新授权。
+- D370实现与最终门：提交`e3cf9e42f75c1b3f6a023b85747012849fc978e0`增加即时门、逐文件模型哈希
+  对照和主Docker漂移拒绝回归；本地语法与self-test通过。106通过5745字节、SHA-256为
+  `877abd5ea1f7f1f38954641087cad0a240845a87955d017d791086cd99d6f310`的最小bundle快进并删除
+  两端临时文件；Linux self-test PASS。最终preflight a4 PASS，manifest为
+  `96aca1ec83fae689f9c64790fa04a49157903d56fb6ef7c26fe82285dcd4ffec`，主Docker从a3到a4不变。
+- formal a1：用户按D370 HEAD和a4 manifest重新明确授权。授权文件通过0600、单链接、调用者所有、
+  stage/HEAD/manifest/nonce验证后执行；结果在约30秒内为`FAIL/pre_mutation_gate/window_entered=0`，
+  formal manifest为`f18ec194f103b30ba741469f60fcae1a8c262389716514880a071cf93e92b198`。所有冻结事实输出正确，
+  失败由`hy-smi`的重复分隔线被`parse_key_values`解析为重复键导致，不是镜像、模型或DCU失败。
+- 恢复审计：watchdog cleanup因生成的内嵌Python在mountinfo转义表处出现unterminated string而FAIL，
+  manifest为`2777c56eb455ac0e3033666bf98d26eeaec34fb408198d9a3034add7ff9a730f`；由于窗口未进入，独立
+  post-audit仍为PASS，manifest为`53296150ea7a725a9b35eb8f1cef6236af48bc97b1e42614068396aca8b9b490`。
+  主Docker、端口、进程、运行目录和两张DCU均为基线，授权已不可逆退役。
+- D371修订方向：把SMI输出从键值事实中分离，并让self-test对`cleanup_remote`实际生成的完整Bash和
+  内嵌Python分别执行语法检查。当前状态为`z100l_harness_fix_pending`；不得复用formal a1授权或
+  把本次结果计入候选Runner评分。

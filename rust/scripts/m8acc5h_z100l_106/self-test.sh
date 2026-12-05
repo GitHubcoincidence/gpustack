@@ -156,9 +156,8 @@ facts = (
     'target_port_listeners=0\n'
     'cache_state=absent\n'
     'device_contract=present\n'
-    '0 Z100L 0% 0.0% Normal\n'
-    '1 Z100L 0% 0.0% Normal\n'
 )
+hy_smi = '0 Z100L 0% 0.0% Normal\n1 Z100L 0% 0.0% Normal\n'
 docker_snapshot = '[containers]\n[images]\n'
 model_hashes = 'a' * 64 + '  config.json\n'
 original_evidence_remote = runtime_tool.evidence_remote
@@ -175,6 +174,8 @@ with tempfile.TemporaryDirectory() as directory:
     def fake_evidence_remote(config, evidence, name, script, timeout=60, check=True):
         if name == 'pre-mutation-facts':
             stdout = facts
+        elif name == 'pre-mutation-hy-smi':
+            stdout = hy_smi
         elif name == 'pre-mutation-main-docker':
             stdout = docker_snapshot + ('drift\n' if drift_main_docker[0] else '')
         else:
@@ -192,6 +193,32 @@ with tempfile.TemporaryDirectory() as directory:
     else:
         raise SystemExit('pre-mutation gate accepted main Docker drift')
 runtime_tool.evidence_remote = original_evidence_remote
+
+generated_scripts = {}
+
+
+def capture_remote(config, evidence, name, script, timeout=60, check=True):
+    generated_scripts[name] = script
+    return subprocess.CompletedProcess([], 0, '', '')
+
+
+runtime_tool.evidence_remote = capture_remote
+runtime_tool.cleanup_remote(config, object(), 'cleanup-syntax')
+runtime_tool.evidence_remote = original_evidence_remote
+cleanup_script = generated_scripts['cleanup-syntax']
+syntax = subprocess.run(
+    ['bash', '-n'],
+    input=cleanup_script,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    text=True,
+    check=False,
+)
+assert syntax.returncode == 0, syntax.stderr
+embedded_python = cleanup_script.split("python3 - <<'PY'\n", 1)[1].rsplit(
+    '\nPY\n', 1
+)[0]
+compile(embedded_python, '<generated-cleanup>', 'exec')
 PY
 
 printf '[5/5] inference response semantics\n'

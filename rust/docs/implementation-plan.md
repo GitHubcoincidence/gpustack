@@ -2040,6 +2040,14 @@ a2 manifest为`9095abb180e95a04f8c2ede477728aab650b1593c54344034f0e2a84ca22726e`
 即时环境复核。因此D370先增加`remote_pre_mutation_gate`并验证它严格位于`window_entered`之前；
 本轮真实授权不继承，下一步重新运行新HEAD的self-test和只读preflight。
 
+D370加固提交`e3cf9e42f75c1b3f6a023b85747012849fc978e0`同步后，Linux self-test和最终只读
+preflight a4通过，a4 manifest为`96aca1ec83fae689f9c64790fa04a49157903d56fb6ef7c26fe82285dcd4ffec`。
+用户重新授权的formal a1在即时门读取的镜像、模型、设备、端口、目录、空间和两张DCU值全部正确，
+但`hy-smi`分隔线触发`duplicate fact`，结果固定为`FAIL/pre_mutation_gate/window_entered=0`，不能评价
+Runner。watchdog cleanup因生成Python转义错误为FAIL；独立post-audit PASS、授权退役且现场零变化。
+D371把SMI与键值事实分流，并把生成Bash/内嵌Python语法纳入self-test。下一步仍须新HEAD的同步、
+self-test、preflight和新授权，不复用formal a1。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

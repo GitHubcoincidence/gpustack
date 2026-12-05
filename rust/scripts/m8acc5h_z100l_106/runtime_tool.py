@@ -234,7 +234,6 @@ for path in {' '.join(str(path) for path in config.device_paths + config.denied_
 done
 test -d {config.hyhal_path} && test ! -L {config.hyhal_path}
 printf 'device_contract=present\n'
-/opt/hyhal/bin/hy-smi
 '''
     result = evidence_remote(
         config, evidence, 'pre-mutation-facts', script, timeout=180
@@ -275,10 +274,17 @@ printf 'device_contract=present\n'
         facts.get('cache_state') in ('absent', 'present'), 'cache state is invalid'
     )
     support.require(facts.get('device_contract') == 'present', 'device nodes drifted')
+    smi = evidence_remote(
+        config,
+        evidence,
+        'pre-mutation-hy-smi',
+        '/opt/hyhal/bin/hy-smi\n',
+        timeout=120,
+    )
     for index in (0, 1):
         pattern = rf'^{index}\s+.*\s0%\s+0\.0%\s+Normal\s*$'
         support.require(
-            re.search(pattern, result.stdout, re.MULTILINE) is not None,
+            re.search(pattern, smi.stdout, re.MULTILINE) is not None,
             f'DCU{index} is not idle at window entry',
         )
     snapshot = evidence_remote(
@@ -623,7 +629,10 @@ def mount_entries():
             continue
         mount_point = parts[4]
         for escaped, value in (
-            ('\\040', ' '), ('\\011', '\t'), ('\\012', '\n'), ('\\134', '\\')
+            ('\\\\040', ' '),
+            ('\\\\011', '\\t'),
+            ('\\\\012', '\\n'),
+            ('\\\\134', '\\\\'),
         ):
             mount_point = mount_point.replace(escaped, value)
         path = Path(mount_point)
