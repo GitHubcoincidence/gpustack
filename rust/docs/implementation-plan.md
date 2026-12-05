@@ -2054,6 +2054,12 @@ formal a2通过即时门但在`start_docker`因主daemon的`/var/lib/docker/tmp`
 均未开始。精确恢复与post-audit已经通过。D372改为独立daemon按冻结RepoDigest直拉，并修正cleanup
 的argv顺序假设；该修订必须重新提交、同步、自测和preflight，formal a2授权不得复用。
 
+D372提交`2169362ad2a592dffd2d394c4bf82239fe86a619`同步后，Linux self-test通过；preflight a6
+PASS，manifest为`731c98aa0f5780fbc4fe54c4e4983b4079c243af130abc2ed97fd3b46d1a742b`。formal a3
+成功按digest拉取并验证独立镜像，无卡元数据和Torch/Triton通过，但RMSNorm探针在算子执行前因缺少
+vLLM当前配置上下文失败；vLLM模型门未开始。D373增加真实配置上下文、生成脚本NUL回归和locale
+无关缓存/恢复检查；保留已验证31GB缓存。下一步重新提交、同步、自测和只读preflight，再请求新授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

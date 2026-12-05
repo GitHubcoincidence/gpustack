@@ -58,8 +58,9 @@ Torch、Triton、vLLM、vLLM-HCU 包版本和平台信息。该门用于回答�
 
 ### 3.3 RMSNorm 数值门
 
-通过 vLLM 公共 `RMSNorm` 层触发真实算子选择路径，用固定随机种子和 BF16 输入执行，再与
-FP32 Torch 参考实现比较。最大误差必须满足 `atol=0.03`、`rtol=0.03`。任何
+通过 vLLM 公共 `RMSNorm` 层触发真实算子选择路径；层初始化和执行位于该版本要求的
+`set_current_vllm_config(VllmConfig())`上下文中。使用固定随机种子和BF16输入执行，再与
+FP32 Torch参考实现比较。最大误差必须满足`atol=0.03`、`rtol=0.03`。任何
 `invalid device function`、算子缺失、静默 CPU 回退或数值越界都直接判为候选失败，不能通过禁用
 自定义算子把结果改判为通过。
 

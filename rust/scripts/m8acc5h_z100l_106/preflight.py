@@ -75,7 +75,10 @@ for path in {paths}; do
   fi
 done
 if [ -e {config.remote_cache} ] || [ -L {config.remote_cache} ]; then
-  cache_meta="$(stat -c '%F:%a:%u:%h' {config.remote_cache})"
+  test -d {config.remote_cache}
+  test ! -L {config.remote_cache}
+  test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
+  cache_meta="$(stat -c '%a:%u:%h' {config.remote_cache})"
   printf 'cache_state=present\n'
   printf 'cache_metadata=%s\n' "$cache_meta"
 else
@@ -155,7 +158,7 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
     )
     if facts.get('cache_state') == 'present':
         support.require(
-            facts.get('cache_metadata', '').startswith('directory:710:0:'),
+            facts.get('cache_metadata', '').startswith('710:0:'),
             'persistent cache metadata drifted',
         )
 

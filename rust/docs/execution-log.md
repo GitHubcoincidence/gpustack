@@ -9499,3 +9499,23 @@
 - D372方向：registry上的冻结RepoDigest只读探测成功；不清理或重配主Docker根分区，改由独立dockerd
   把同一digest直接拉入`/data`并核验image ID。cleanup改为无序精确argv匹配。当前状态为
   `z100l_d372_fix_pending`，不得自动重试formal。
+- D372落地：提交`2169362ad2a592dffd2d394c4bf82239fe86a619`已推送，并通过4733字节、SHA-256为
+  `5cbcaaaa896169ba1bc7690508ab78072e600135980a2cae3e5a915d2b5428c3`的增量bundle同步106；
+  Linux编译、shell语法和五组self-test均PASS。preflight a6 PASS，manifest为
+  `731c98aa0f5780fbc4fe54c4e4983b4079c243af130abc2ed97fd3b46d1a742b`，registry可达、缓存初始为空，
+  a5到a6主Docker不变。
+- formal a3：一次性授权绑定D372 HEAD/a6 manifest。冻结digest直接拉入`/data`独立data-root并验证
+  image ID，缓存约31GB；无卡元数据门通过。DCU0 Torch/Triton门通过，容器仅见1张Z100L，Torch
+  `2.10.0`、HIP`6.3.26113`、Triton`3.5.0`，确定性vector sum为`33152.0`。RMSNorm在层构造时因
+  未进入`set_current_vllm_config`上下文失败，尚未执行算子/数值比较，vLLM模型门未开始。formal结果
+  为FAIL，manifest为`9d957b7c146d38b03ecee13182ab954a2be80150fac720b1b54529b0efd1f752`。
+- 恢复与审计：watchdog cleanup因生成shell含提前解释的NUL而FAIL，manifest为
+  `fb26f0c9ecaf685f47ef7d294a11dcc07b27755d853444cee83ee8e65dd8147c`。三次补救在删除前分别因
+  已退出PID、进程查询自匹配和中文`stat %F`安全拒绝；第四次语言无关精确恢复PASS，manifest为
+  `4672c21cb692ffb7676f9ab853e7ca168289a6369e80e4b9ba60b1b1ea1c8516`，保留31GB缓存。标准post-audit
+  因同一locale假失败，manifest为`6543a77f756ecdd85629f5ce00453cee95cf04e53aa0b8e5ac91a371fad09e54`；
+  等价语言无关post-audit PASS，manifest为`a7af8440ce0e514cb151fabf805fba2c134140912ab999014b53c6977955ca78`，
+  主Docker逐字等于a6基线、两张DCU空闲、进程/端口/运行目录归零，授权已退役。
+- D373方向：镜像层源码确认`VllmConfig()`可默认构造且官方包内存在对应上下文用例；修正RMSNorm
+  probe、NUL二次转义、失效PID幂等和locale无关缓存检查，并把Torch/Triton与RMSNorm失败步骤拆开。
+  当前状态为`z100l_d373_fix_pending`，不得自动重试formal。

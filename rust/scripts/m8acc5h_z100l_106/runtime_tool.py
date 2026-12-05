@@ -224,9 +224,10 @@ for path in {config.remote_root} {config.remote_run_root}; do
   test ! -e "$path" && test ! -L "$path"
 done
 if [ -e {config.remote_cache} ] || [ -L {config.remote_cache} ]; then
+  test -d {config.remote_cache}
   test ! -L {config.remote_cache}
   test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
-  test "$(stat -c '%F:%a:%u' {config.remote_cache})" = directory:710:0
+  test "$(stat -c '%a:%u' {config.remote_cache})" = 710:0
   printf 'cache_state=present\n'
 else
   printf 'cache_state=absent\n'
@@ -333,9 +334,10 @@ test ! -e {config.remote_run_root} && test ! -L {config.remote_run_root}
 install -d -m 0700 {config.remote_root}/input {config.remote_root}/probes
 install -d -m 0700 {config.remote_run_root}
 if [ -e {config.remote_cache} ] || [ -L {config.remote_cache} ]; then
+  test -d {config.remote_cache}
   test ! -L {config.remote_cache}
   test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
-  test "$(stat -c '%F:%a:%u' {config.remote_cache})" = directory:710:0
+  test "$(stat -c '%a:%u' {config.remote_cache})" = 710:0
 else
   install -d -m 0710 {config.remote_cache}
 fi
@@ -493,8 +495,8 @@ PY'''
     )
 
 
-def operator_phases(config: Config, evidence: support.Evidence) -> None:
-    """Run Torch/Triton and public vLLM RMSNorm on only DCU0."""
+def torch_triton_phase(config: Config, evidence: support.Evidence) -> None:
+    """Run the deterministic Torch and Triton probe on only DCU0."""
     prefix = candidate_bootstrap(config) + '\n' + device_contract(config) + '\n'
     run_probe_container(
         config,
@@ -505,6 +507,11 @@ def operator_phases(config: Config, evidence: support.Evidence) -> None:
         True,
         1200,
     )
+
+
+def rmsnorm_phase(config: Config, evidence: support.Evidence) -> None:
+    """Compare the public vLLM RMSNorm path with a Torch reference on DCU0."""
+    prefix = candidate_bootstrap(config) + '\n' + device_contract(config) + '\n'
     run_probe_container(
         config,
         evidence,
@@ -596,21 +603,24 @@ if [ -f {config.remote_docker_pid} ]; then
   pid="$(cat {config.remote_docker_pid})"
   case "$pid" in (*[!0-9]*|'') exit 41;; esac
   if [ -d "/proc/$pid" ]; then
-    test "$(readlink -f "/proc/$pid/exe")" = /usr/bin/dockerd
-    arguments="$(tr '\0' '\n' < "/proc/$pid/cmdline")"
-    for expected in \
-      --host=unix://{config.remote_docker_socket} \
-      --data-root={config.remote_docker_data} \
-      --exec-root={config.remote_docker_exec} \
-      --pidfile={config.remote_docker_pid}; do
-      printf '%s\n' "$arguments" | grep -Fqx -- "$expected"
-    done
-    kill -TERM "$pid"
-    for _ in $(seq 1 120); do
-      [ ! -d "/proc/$pid" ] && break
-      sleep 1
-    done
-    test ! -d "/proc/$pid"
+    if [ "$(readlink -f "/proc/$pid/exe")" = /usr/bin/dockerd ]; then
+      arguments="$(tr '\\0' '\\n' < "/proc/$pid/cmdline")"
+      for expected in \
+        --host=unix://{config.remote_docker_socket} \
+        --data-root={config.remote_docker_data} \
+        --exec-root={config.remote_docker_exec} \
+        --pidfile={config.remote_docker_pid}; do
+        printf '%s\n' "$arguments" | grep -Fqx -- "$expected"
+      done
+      kill -TERM "$pid"
+      for _ in $(seq 1 120); do
+        [ ! -d "/proc/$pid" ] && break
+        sleep 1
+      done
+      test ! -d "/proc/$pid"
+    else
+      printf 'stale_reused_pid=%s\n' "$pid"
+    fi
   fi
 fi
 python3 - <<'PY'
@@ -624,6 +634,22 @@ targets = [
     (Path({str(config.remote_run_root)!r}), Path('/run')),
 ]
 namespace_mount = Path({str(config.remote_docker_exec / 'netns/default')!r})
+process_markers = (
+    '--host=unix://' + {str(config.remote_docker_socket)!r},
+    '--data-root=' + {str(config.remote_docker_data)!r},
+    '--exec-root=' + {str(config.remote_docker_exec)!r},
+)
+matches = []
+for command_path in Path('/proc').glob('[0-9]*/cmdline'):
+    try:
+        arguments = command_path.read_bytes().split(b'\\0')
+    except (FileNotFoundError, PermissionError, ProcessLookupError):
+        continue
+    decoded = [item.decode(errors='replace') for item in arguments if item]
+    if any(marker in decoded for marker in process_markers):
+        matches.append((command_path.parent.name, decoded))
+if matches:
+    raise SystemExit(f'exact runtime processes remain: {{matches}}')
 for target, parent in targets:
     if not target.exists() and not target.is_symlink():
         continue
@@ -725,7 +751,9 @@ def execute(args: argparse.Namespace) -> int:
         failed_step = 'metadata'
         metadata_phase(config, evidence)
         failed_step = 'torch_triton'
-        operator_phases(config, evidence)
+        torch_triton_phase(config, evidence)
+        failed_step = 'rmsnorm'
+        rmsnorm_phase(config, evidence)
         failed_step = 'vllm'
         vllm_phase(config, evidence)
         status = 'PASS'
@@ -803,9 +831,10 @@ test -z "$(docker ps -aq --filter label={config.owner_label}={config.owner_value
 test -z "$(pgrep -af '[d]ockerd.*z100l-d368|[v]llm.*{config.served_model_name}')"
 test -z "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2)"
 if [ -e {config.remote_cache} ] || [ -L {config.remote_cache} ]; then
+  test -d {config.remote_cache}
   test ! -L {config.remote_cache}
   test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
-  test "$(stat -c '%F:%a:%u' {config.remote_cache})" = directory:710:0
+  test "$(stat -c '%a:%u' {config.remote_cache})" = 710:0
 fi
 printf 'runtime_absent=true\n'
 /opt/hyhal/bin/hy-smi

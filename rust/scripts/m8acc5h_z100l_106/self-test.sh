@@ -23,7 +23,7 @@ done
 printf '[2/5] frozen configuration and no-side-effect plan\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import sys
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, sys.argv[1])
 from config import Config
@@ -48,6 +48,8 @@ assert config.ssh_command()[-3:] == [config.hygon_host, 'bash', '-s']
 assert plan['devices'] == [str(path) for path in config.device_paths]
 assert plan['denied_devices'] == [str(path) for path in config.denied_device_paths]
 assert plan['phases'][-1] == 'exact-cleanup-and-post-audit'
+preflight_source = (Path(sys.argv[1]) / 'preflight.py').read_text(encoding='utf-8')
+assert "stat -c '%F:%a:%u" not in preflight_source
 PY
 
 printf '[3/5] authorization and evidence binding\n'
@@ -124,6 +126,7 @@ assert f'type=bind,src={config.model_path},dst=/models/qwen25,readonly' in vllm
 source = inspect.getsource(runtime_tool)
 assert 'image pull {config.base_image_digest}' in source
 assert 'docker image save' not in source
+assert "stat -c '%F:%a:%u'" not in source
 assert "['umount', '--', str(namespace_mount)]" in source
 assert '--force' not in source[source.index("['umount'"):]
 assert '--lazy' not in source
@@ -207,6 +210,8 @@ runtime_tool.evidence_remote = capture_remote
 runtime_tool.cleanup_remote(config, object(), 'cleanup-syntax')
 runtime_tool.evidence_remote = original_evidence_remote
 cleanup_script = generated_scripts['cleanup-syntax']
+assert '\x00' not in cleanup_script
+assert "tr '\\0' '\\n'" in cleanup_script
 for expected in (
     'readlink -f "/proc/$pid/exe"',
     f'--host=unix://{config.remote_docker_socket}',
@@ -229,6 +234,9 @@ embedded_python = cleanup_script.split("python3 - <<'PY'\n", 1)[1].rsplit(
     '\nPY\n', 1
 )[0]
 compile(embedded_python, '<generated-cleanup>', 'exec')
+
+rmsnorm_source = config.probe_files()[1].read_text(encoding='utf-8')
+assert 'with set_current_vllm_config(VllmConfig()):' in rmsnorm_source
 PY
 
 printf '[5/5] inference response semantics\n'
