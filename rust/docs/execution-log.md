@@ -9440,3 +9440,12 @@
   分支和远端跟踪一致、工作树干净；Linux原生五段self-test全部PASS。只读`plan`输出SHA-256为
   `36e69c8fd297bf4961e4272b2d03c57450f25f82983311f7c0feb2ebf061cf33`。本次只登录106并执行
   Git同步和离线测试，没有从106连接海光机，也没有运行preflight、Docker、模型或DCU操作。
+- 首轮只读preflight：治理HEAD`163bb8732edfb22096d28c7e336a727212dc7a7c`上的a1为PASS，证据
+  目录是`/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-d368-preflight-20261205-a1`，
+  manifest文件SHA-256为`3903b937fecffdd3e39f8917a59ec621f13e975e6b44a4b8b29673845041f1a9`；目录为
+  0700、调用者所有，清单全部条目复算通过。候选基础镜像大小32,598,470,648字节，image ID、
+  RepoDigest、wheel/补丁哈希、模型999,602,609字节/10文件、DCU0设备节点、主Docker ID集合、
+  端口/进程/目标容器零占用和两张DCU空闲均满足冻结条件；持久候选缓存尚不存在。
+- 首轮影响与停止点：a1只创建106证据目录并通过既有SSH密钥读取海光状态，没有启动dockerd、容器、
+  vLLM或DCU负载，也没有修改海光主Docker。记录a1将改变治理HEAD，因此状态为
+  `z100l_final_preflight_pending`；下一步同步本记录并运行全新a2，a1不得用于真实诊断授权。

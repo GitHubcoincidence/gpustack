@@ -2026,6 +2026,12 @@ Runner，记录镜像digest、SBOM、包清单、源码提交和许可审查；�
 Managed全链。只有Managed状态链、推理、日志、幂等和恢复全部通过，Z100L才从“可探测/可调度”
 提升为`runnable`，随后才能实现Server/Worker的自动镜像选择。
 
+治理HEAD`163bb8732edfb22096d28c7e336a727212dc7a7c`上的首轮只读preflight a1已PASS，manifest
+文件SHA-256为`3903b937fecffdd3e39f8917a59ec621f13e975e6b44a4b8b29673845041f1a9`；证据目录
+权限为0700，全部manifest条目复算通过，106仓库保持干净。由于D369记录会推进HEAD，当前状态改为
+`z100l_final_preflight_pending`：同步本记录后的最终治理HEAD并运行全新a2，通过后最多进入真实诊断
+授权门，不能复用a1或自动执行容器/DCU阶段。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
