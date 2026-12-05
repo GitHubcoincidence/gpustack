@@ -1,0 +1,116 @@
+# M8-ACC.5H Z100L Runner 兼容性诊断协议
+
+## 1. 结论与边界
+
+GPUStack 当前 Runner catalog 中没有可直接判定为支持 Z100L 的镜像。已经失败的
+`dtk26.04-vllm0.18.1` 不能继续作为候选：它能完成单卡注入和模型权重加载，但在
+`hcu_rmsnorm_forward_autograd` 上返回 `HIP error: invalid device function`。
+
+本阶段不是从零编写 vLLM 镜像，也不把社区补丁直接视为产品支持。首个诊断候选由以下三层组成：
+
+1. 海光机主 Docker 中已有的 DTK 26.04、vLLM 0.21.0 基础镜像；
+2. 哈希固定的 gfx906 Triton wheel；
+3. 哈希固定的 `sitecustomize.py` 兼容补丁。
+
+只有该组合依次通过算子、数值、模型和隔离门，才允许把相同输入烘焙成可审计的派生 Runner。
+派生 Runner 仍须经过 Rust Worker 的 Managed 正式门，才能把 Z100L 标记为 `runnable`。
+
+## 2. 输入身份
+
+| 输入 | 冻结身份 | 说明 |
+| --- | --- | --- |
+| 基础镜像 | `harbor.sourcefind.cn:5443/hcu/admin/base/vllm:0.21.0-ubuntu22.04-dtk2604-py3.10` | 海光机已有，不从网络重新拉取 |
+| 镜像 ID | `sha256:46e8dc8f78ef6378b499cd31d4ca72992b45ba12e21cbbe0fb06a50187db0dc0` | 正式执行只接受该内容身份 |
+| RepoDigest | `sha256:42450e69ac1b74c48b10f1990b762b2823a85cb36590a96b27cdc6387c0bc212` | 防止同名 tag 漂移 |
+| Triton wheel | `triton-3.5.0+git34747741-cp310-cp310-linux_x86_64.whl` | 来源为现有 gfx906 社区分支，不等同于厂商支持 |
+| wheel SHA-256 | `0b8d62adcb5e8513befa0a0381effebc13fd98e340009ea524f7ee9c77909de0` | 任何变化都重新评审 |
+| Python 补丁 SHA-256 | `8742a84469e4baa55e43e8aed5686170b186f1a8cb65b987ed66ebb949904014` | 只在候选阶段通过 `PYTHONPATH` 启用 |
+| 模型 | Qwen2.5-0.5B-Instruct，999,602,609 字节 | 继续复用已逐文件冻结的模型清单 |
+| 加速卡 | `dtk:0` / `GPU-6f0cb08eb50618c1` | 只允许 DCU0，DCU1 必须不可见且空闲 |
+
+官方 HYGON-AI 当前公开的 vLLM 镜像表列出 BW1100、BW1000、K100_AI 等适用硬件，未把
+Z100L 列为已验证目标；其 `vllm-plugin-das` 也明确要求 DTK、PyTorch、vLLM 和算子 ABI 精确
+匹配。因此“相同 DTK 大版本”不足以证明 Z100L 算子可执行。参考：
+
+- <https://github.com/HYGON-AI/inference-cookbook-das/blob/main/docs/model-deployment/docker_images.md>
+- <https://github.com/HYGON-AI/vllm-plugin-das>
+
+## 3. 分级诊断
+
+### 3.1 无 DCU 元数据门
+
+容器不注入 `/dev/kfd`、`/dev/mkfd` 或 DRM 节点，也不加载社区补丁。记录基础镜像中的
+Torch、Triton、vLLM、vLLM-HCU 包版本和平台信息。该门用于回答“基础镜像本来是什么”，不能
+证明 GPU 可执行。
+
+### 3.2 单卡 Torch/Triton 门
+
+只注入 DCU0 的四个节点：
+
+- `/dev/kfd`
+- `/dev/mkfd`
+- `/dev/dri/card1`
+- `/dev/dri/renderD128`
+
+容器内必须看不到 `/dev/dri/card2` 和 `/dev/dri/renderD129`，且
+`torch.cuda.device_count()` 必须等于 1。随后运行确定性 Torch 张量计算和 Triton vector-add，
+逐元素等于 Torch 参考结果才通过。
+
+### 3.3 RMSNorm 数值门
+
+通过 vLLM 公共 `RMSNorm` 层触发真实算子选择路径，用固定随机种子和 BF16 输入执行，再与
+FP32 Torch 参考实现比较。最大误差必须满足 `atol=0.03`、`rtol=0.03`。任何
+`invalid device function`、算子缺失、静默 CPU 回退或数值越界都直接判为候选失败，不能通过禁用
+自定义算子把结果改判为通过。
+
+### 3.4 模型端到端门
+
+只有前三门通过才启动 Qwen2.5-0.5B：
+
+- `GET /health` 返回 200；
+- `GET /v1/models` 包含冻结的 served model name；
+- `POST /v1/completions` 在 `temperature=0`、固定 seed 下连续三次返回相同且非空文本；
+- vLLM 进程只看到一张卡，DCU1 在负载期间仍为空闲；
+- 容器完整 inspect 和日志进入证据链。
+
+这一门通过只说明“候选组合能在 Z100L 上执行该模型”，还不是 GPUStack Managed 验收。
+
+## 4. 隔离与恢复
+
+- 主 Docker 只执行 `image inspect` 和 `image save`；不在主 daemon 创建容器、镜像 tag 或网络。
+- 候选镜像导入独立 dockerd，其 `data-root`、`exec-root`、Socket 和 PID 文件均使用 D368 专用路径。
+- 独立 daemon 禁用 bridge、iptables、IP forwarding 和 IP masquerade。
+- 所有容器使用唯一 owner label、非 privileged、`no-new-privileges` 和精确设备映射。
+- vLLM 只绑定海光宿主回环地址 `127.0.0.1:23150`。
+- finally 与外层 watchdog 都只按精确标签、PID cmdline 和固定规范路径恢复。
+- Docker 遗留 netns 只允许对唯一固定 `nsfs` 执行普通 `umount`；拒绝 force、lazy、歧义或其他挂载。
+- 普通清理删除运行根和临时输入，保留 root 所有、0710 的独立镜像缓存，避免重复导入 32 GB 镜像。
+- 独立 post-audit 要求两张 DCU 空闲、端口/进程/临时目录归零，且主 Docker 的容器 ID 与镜像 ID
+  集合和 preflight 完全一致。
+
+## 5. 授权与证据链
+
+只读 preflight 冻结最终 Git HEAD、probe 哈希、基础镜像、社区输入、模型清单、主 Docker 身份、
+设备节点、空间和两张 DCU 空闲状态。真实执行需要 0600 单链接授权文件，逐值绑定：
+
+- stage：`M8-ACC.5H-Z100L-runner-diagnostic-window`
+- 最终 Git HEAD
+- preflight manifest SHA-256
+- 唯一 nonce
+
+执行器验证授权后才进入窗口，并在结束时不可逆删除授权文件。preflight 通过、工具提交或本文档
+接受都不自动授权真实容器或 DCU 操作。
+
+## 6. 通过后的下一步
+
+若四级诊断通过：
+
+1. 从精确基础镜像 digest、wheel、补丁和安装步骤生成 Dockerfile；
+2. 构建派生 Runner，记录镜像 ID、digest、SBOM、包清单和输入哈希；
+3. 评审社区补丁许可、源码提交和可维护性；
+4. 把新 Runner digest 作为新的冻结输入，重新运行 Rust Worker Managed preflight；
+5. 经独立授权执行完整 Worker 注册、调度、状态链、推理、日志、幂等和恢复门；
+6. Managed 门通过后再设计 Runner catalog 的 Z100L 选择规则。
+
+若任一门失败，则保留失败层级和完整日志，停止在 `runner_candidate_rejected`，不得跳过该层继续
+模型部署，也不得把环境变量规避当成硬件支持。

@@ -1,0 +1,753 @@
+#!/usr/bin/env python3
+"""Plan, execute, clean, and audit the isolated Z100L Runner diagnostic."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+from pathlib import Path
+from typing import Any, Dict, List
+
+from config import Config
+import support
+
+
+def git_text(config: Config, *arguments: str) -> str:
+    """Read one Git value from the 106 working tree."""
+    result = support.run(['git', *arguments], cwd=config.repo)
+    support.require(result.returncode == 0, f'git command failed: {arguments}')
+    return result.stdout.strip()
+
+
+def evidence_remote(
+    config: Config,
+    evidence: support.Evidence,
+    name: str,
+    script: str,
+    timeout: int = 60,
+    check: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    """Run one remote step and save its complete result."""
+    result = support.remote(config, script, timeout=timeout)
+    evidence.text(f'{name}.stdout', result.stdout)
+    evidence.text(f'{name}.stderr', result.stderr)
+    evidence.text(f'{name}.exit', f'{result.returncode}\n')
+    if check:
+        support.require(result.returncode == 0, f'{name} failed')
+    return result
+
+
+def docker_host(config: Config) -> List[str]:
+    """Return the fixed isolated Docker CLI prefix."""
+    return ['docker', '--host', f'unix://{config.remote_docker_socket}']
+
+
+def common_container_args(
+    config: Config,
+    name: str,
+    network: str,
+    devices: bool,
+    model: bool = False,
+    candidate: bool = True,
+) -> List[str]:
+    """Build the immutable ownership, mount, and isolation tuple."""
+    arguments = [
+        *docker_host(config),
+        'run',
+        '--name',
+        name,
+        '--label',
+        f'{config.owner_label}={config.owner_value}',
+        '--network',
+        network,
+        '--shm-size',
+        '4g',
+        '--security-opt',
+        'no-new-privileges:true',
+        '--security-opt',
+        'seccomp=unconfined',
+        '--security-opt',
+        'label=disable',
+        '--entrypoint',
+        '/bin/bash',
+    ]
+    if candidate:
+        arguments.extend(
+            [
+                '--mount',
+                f'type=bind,src={config.remote_root}/input,dst=/opt/z100l-input,readonly',
+                '--mount',
+                f'type=bind,src={config.remote_root}/probes,dst=/opt/z100l-probes,readonly',
+                '--env',
+                'PYTHONPATH=/opt/z100l-input',
+                '--env',
+                'TRITON_HOME=/tmp/triton-cache',
+            ]
+        )
+    if devices:
+        arguments.extend(
+            [
+                '--env',
+                'HYGON_VISIBLE_DEVICES=void',
+                '--env',
+                'VLLM_HCU_USE_CUSTOM_OPS=1',
+                '--env',
+                'VLLM_HCU_USE_CUSTOM_GEMMA_RMS_NORM=1',
+                '--env',
+                'VLLM_ROCM_USE_AITER=0',
+                '--env',
+                'VLLM_ROCM_USE_AITER_MOE=0',
+                '--env',
+                'VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM=0',
+                '--env',
+                'VLLM_HCU_USE_CUSTOM_CAUSAL_CONV1D=0',
+                '--mount',
+                f'type=bind,src={config.hyhal_path},dst=/opt/hyhal,readonly',
+            ]
+        )
+        for path in config.device_paths:
+            arguments.extend(['--device', f'{path}:{path}:rwm'])
+    if model:
+        arguments.extend(
+            [
+                '--mount',
+                f'type=bind,src={config.model_path},dst=/models/qwen25,readonly',
+            ]
+        )
+    return arguments
+
+
+def candidate_bootstrap(config: Config) -> str:
+    """Install the frozen Triton wheel inside an ephemeral container layer."""
+    return (
+        'python3 -m pip install --no-index --no-deps --force-reinstall '
+        f'/opt/z100l-input/{config.triton_wheel.name}'
+    )
+
+
+def device_contract(config: Config) -> str:
+    """Require selected nodes and reject the second DCU inside the container."""
+    lines = [f'test -c {shlex.quote(str(path))}' for path in config.device_paths]
+    lines.extend(
+        f'test ! -e {shlex.quote(str(path))}' for path in config.denied_device_paths
+    )
+    return '\n'.join(lines)
+
+
+def plan_value(config: Config) -> Dict[str, Any]:
+    """Return the complete no-side-effect diagnostic plan."""
+    metadata_name = f'{config.container_prefix}-metadata'
+    torch_name = f'{config.container_prefix}-torch'
+    rmsnorm_name = f'{config.container_prefix}-rmsnorm'
+    vllm_name = f'{config.container_prefix}-vllm'
+    return {
+        'authorization_stage': config.authorization_stage,
+        'base_image': {
+            'digest': config.base_image_digest,
+            'id': config.base_image_id,
+            'tag': config.base_image_tag,
+        },
+        'candidate_inputs': {
+            'sitecustomize': str(config.sitecustomize),
+            'sitecustomize_sha256': config.sitecustomize_sha256,
+            'triton_wheel': str(config.triton_wheel),
+            'triton_wheel_sha256': config.triton_wheel_sha256,
+        },
+        'containers': [metadata_name, torch_name, rmsnorm_name, vllm_name],
+        'devices': [str(path) for path in config.device_paths],
+        'denied_devices': [str(path) for path in config.denied_device_paths],
+        'model': {
+            'path': str(config.model_path),
+            'served_name': config.served_model_name,
+        },
+        'phases': [
+            'base-image-metadata-without-DCU',
+            'single-DCU-Torch-and-Triton',
+            'single-DCU-vLLM-RMSNorm-reference-comparison',
+            'single-DCU-vLLM-health-models-and-three-completions',
+            'exact-cleanup-and-post-audit',
+        ],
+        'persistent_cache': str(config.remote_cache),
+        'port': config.vllm_port,
+    }
+
+
+def validate_inputs(
+    config: Config,
+    expected_head: str,
+    preflight: Path,
+    preflight_sha: str,
+    authorization: Path,
+) -> Dict[str, Any]:
+    """Validate source, sealed preflight, and one-time authorization."""
+    support.require(
+        git_text(config, 'rev-parse', 'HEAD') == expected_head, 'HEAD drifted'
+    )
+    support.require(
+        git_text(config, 'rev-parse', 'origin/codex/rust-worker') == expected_head,
+        'origin reference drifted',
+    )
+    support.require(
+        git_text(config, 'status', '--porcelain') == '', 'worktree is dirty'
+    )
+    support.verify_manifest(preflight, preflight_sha)
+    return support.validate_authorization(
+        authorization,
+        expected_head,
+        preflight_sha,
+        config.authorization_stage,
+    )
+
+
+def prepare_remote(config: Config, evidence: support.Evidence) -> None:
+    """Create protected roots and stage only hash-verified public inputs."""
+    script = f'''set -o errexit -o nounset -o pipefail
+umask 077
+test ! -e {config.remote_root} && test ! -L {config.remote_root}
+test ! -e {config.remote_run_root} && test ! -L {config.remote_run_root}
+install -d -m 0700 {config.remote_root}/input {config.remote_root}/probes
+install -d -m 0700 {config.remote_run_root}
+if [ -e {config.remote_cache} ] || [ -L {config.remote_cache} ]; then
+  test ! -L {config.remote_cache}
+  test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
+  test "$(stat -c '%F:%a:%u' {config.remote_cache})" = directory:710:0
+else
+  install -d -m 0710 {config.remote_cache}
+fi
+cp --reflink=auto -- {config.triton_wheel} {config.remote_root}/input/{config.triton_wheel.name}
+cp -- {config.sitecustomize} {config.remote_root}/input/sitecustomize.py
+chmod 0444 {config.remote_root}/input/{config.triton_wheel.name} {config.remote_root}/input/sitecustomize.py
+test "$(sha256sum {config.remote_root}/input/{config.triton_wheel.name} | cut -d' ' -f1)" = {config.triton_wheel_sha256}
+test "$(sha256sum {config.remote_root}/input/sitecustomize.py | cut -d' ' -f1)" = {config.sitecustomize_sha256}
+printf '{{"prepared":true}}\n'
+'''
+    evidence_remote(config, evidence, 'remote-prepare', script, timeout=600)
+    for probe in config.probe_files():
+        result = support.run(
+            config.scp_command(probe, config.remote_root / 'probes' / probe.name),
+            timeout=120,
+        )
+        evidence.text(f'copy-{probe.name}.stdout', result.stdout)
+        evidence.text(f'copy-{probe.name}.stderr', result.stderr)
+        evidence.text(f'copy-{probe.name}.exit', f'{result.returncode}\n')
+        support.require(result.returncode == 0, f'copy failed: {probe.name}')
+    hashes = ' '.join(
+        f'{support.sha256_file(path)}:{path.name}' for path in config.probe_files()
+    )
+    verify = f'''set -o errexit -o nounset -o pipefail
+chmod 0444 {config.remote_root}/probes/*.py
+for expected in {hashes}; do
+  digest="${{expected%%:*}}"
+  name="${{expected#*:}}"
+  test "$(sha256sum {config.remote_root}/probes/$name | cut -d' ' -f1)" = "$digest"
+done
+printf '{{"probe_identity":"verified"}}\n'
+'''
+    evidence_remote(config, evidence, 'remote-probe-identity', verify)
+
+
+def start_docker(config: Config, evidence: support.Evidence) -> None:
+    """Start the bridge-less daemon and import the exact main-daemon image."""
+    script = f'''set -o errexit -o nounset -o pipefail
+test ! -e {config.remote_docker_socket} && test ! -L {config.remote_docker_socket}
+nohup dockerd \
+  --host=unix://{config.remote_docker_socket} \
+  --data-root={config.remote_docker_data} \
+  --exec-root={config.remote_docker_exec} \
+  --pidfile={config.remote_docker_pid} \
+  --storage-driver=overlay2 \
+  --bridge=none \
+  --iptables=false \
+  --ip-forward=false \
+  --ip-masq=false \
+  --selinux-enabled=true \
+  --log-level=info \
+  > {config.remote_root}/dockerd.stdout 2> {config.remote_root}/dockerd.stderr < /dev/null &
+for _ in $(seq 1 120); do
+  if docker --host unix://{config.remote_docker_socket} info >/dev/null 2>&1; then
+    test -z "$(docker --host unix://{config.remote_docker_socket} ps -aq)"
+    for image in $(docker --host unix://{config.remote_docker_socket} image ls -q | sort -u); do
+      test "$image" = {config.base_image_id}
+    done
+    if ! docker --host unix://{config.remote_docker_socket} image inspect {config.base_image_id} >/dev/null 2>&1; then
+      docker image save {config.base_image_id} | docker --host unix://{config.remote_docker_socket} image load
+    fi
+    test "$(docker --host unix://{config.remote_docker_socket} image inspect {config.base_image_id} --format '{{{{.Id}}}}')" = {config.base_image_id}
+    docker --host unix://{config.remote_docker_socket} info --format '{{{{json .}}}}'
+    exit 0
+  fi
+  sleep 1
+done
+tail -n 100 {config.remote_root}/dockerd.stderr >&2 || true
+exit 1
+'''
+    evidence_remote(config, evidence, 'isolated-docker-start', script, timeout=7200)
+
+
+def remove_container(
+    config: Config, evidence: support.Evidence, name: str, prefix: str
+) -> None:
+    """Capture and remove one exact diagnostic container."""
+    inspect = f'''set -o errexit -o nounset -o pipefail
+docker --host unix://{config.remote_docker_socket} inspect {shlex.quote(name)}
+'''
+    evidence_remote(config, evidence, f'{prefix}-inspect', inspect, check=False)
+    logs = f'''set -o errexit -o nounset -o pipefail
+docker --host unix://{config.remote_docker_socket} logs {shlex.quote(name)}
+'''
+    evidence_remote(config, evidence, f'{prefix}-logs', logs, check=False)
+    remove = f'''set -o errexit -o nounset -o pipefail
+if docker --host unix://{config.remote_docker_socket} inspect {shlex.quote(name)} >/dev/null 2>&1; then
+  owner="$(docker --host unix://{config.remote_docker_socket} inspect {shlex.quote(name)} --format '{{{{index .Config.Labels "{config.owner_label}"}}}}')"
+  test "$owner" = {config.owner_value}
+  docker --host unix://{config.remote_docker_socket} rm --force {shlex.quote(name)}
+else
+  printf 'container_absent=%s\n' {shlex.quote(name)}
+fi
+'''
+    evidence_remote(config, evidence, f'{prefix}-remove', remove)
+
+
+def run_probe_container(
+    config: Config,
+    evidence: support.Evidence,
+    name: str,
+    prefix: str,
+    command: str,
+    devices: bool,
+    timeout: int,
+    candidate: bool = True,
+) -> None:
+    """Run one bounded container and preserve diagnostics before removal."""
+    arguments = common_container_args(
+        config, name, 'none', devices, candidate=candidate
+    )
+    arguments.extend([config.base_image_id, '-ceu', command])
+    result = evidence_remote(
+        config,
+        evidence,
+        f'{prefix}-run',
+        'set -o errexit -o nounset -o pipefail\n' + shlex.join(arguments) + '\n',
+        timeout=timeout,
+        check=False,
+    )
+    try:
+        remove_container(config, evidence, name, prefix)
+    finally:
+        support.require(result.returncode == 0, f'{prefix} failed')
+
+
+def metadata_phase(config: Config, evidence: support.Evidence) -> None:
+    """Record package and platform metadata without exposing a DCU."""
+    command = '''python3 - <<'PY'
+import importlib.metadata
+import json
+import platform
+
+packages = {}
+for name in ('torch', 'triton', 'vllm', 'vllm-hcu'):
+    try:
+        packages[name] = importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        packages[name] = None
+print(
+    json.dumps(
+        {'packages': packages, 'platform': platform.platform()}, sort_keys=True
+    )
+)
+PY'''
+    run_probe_container(
+        config,
+        evidence,
+        f'{config.container_prefix}-metadata',
+        'metadata',
+        command,
+        False,
+        300,
+        candidate=False,
+    )
+
+
+def operator_phases(config: Config, evidence: support.Evidence) -> None:
+    """Run Torch/Triton and public vLLM RMSNorm on only DCU0."""
+    prefix = candidate_bootstrap(config) + '\n' + device_contract(config) + '\n'
+    run_probe_container(
+        config,
+        evidence,
+        f'{config.container_prefix}-torch',
+        'torch-triton',
+        prefix + 'python3 /opt/z100l-probes/torch_triton_probe.py',
+        True,
+        1200,
+    )
+    run_probe_container(
+        config,
+        evidence,
+        f'{config.container_prefix}-rmsnorm',
+        'rmsnorm',
+        prefix + 'python3 /opt/z100l-probes/rmsnorm_probe.py',
+        True,
+        1200,
+    )
+
+
+def vllm_phase(config: Config, evidence: support.Evidence) -> None:
+    """Start vLLM, prove readiness, and issue three deterministic completions."""
+    name = f'{config.container_prefix}-vllm'
+    command = (
+        candidate_bootstrap(config)
+        + '\n'
+        + device_contract(config)
+        + '\nexec vllm serve /models/qwen25 '
+        + f'--host 127.0.0.1 --port {config.vllm_port} '
+        + f'--served-model-name {config.served_model_name} '
+        + '--tensor-parallel-size 1 --max-model-len 2048 '
+        + '--gpu-memory-utilization 0.5 --dtype auto --enforce-eager'
+    )
+    arguments = common_container_args(config, name, 'host', True, model=True)
+    arguments.extend(['--detach', config.base_image_id, '-ceu', command])
+    start = evidence_remote(
+        config,
+        evidence,
+        'vllm-start',
+        'set -o errexit -o nounset -o pipefail\n' + shlex.join(arguments) + '\n',
+        timeout=120,
+    )
+    container_id = start.stdout.strip()
+    support.require(
+        re.fullmatch(r'[0-9a-f]{64}', container_id) is not None,
+        'vLLM container ID is invalid',
+    )
+    try:
+        readiness = f'''set -o errexit -o nounset -o pipefail
+for _ in $(seq 1 900); do
+  state="$(docker --host unix://{config.remote_docker_socket} inspect {name} --format '{{{{.State.Status}}}}')"
+  if [ "$state" != running ]; then
+    docker --host unix://{config.remote_docker_socket} logs {name} >&2 || true
+    exit 31
+  fi
+  code="$(curl --silent --output /dev/null --write-out '%{{http_code}}' --max-time 3 http://127.0.0.1:{config.vllm_port}/health || true)"
+  if [ "$code" = 200 ]; then
+    printf 'health_http=200\n'
+    exit 0
+  fi
+  sleep 1
+done
+exit 32
+'''
+        evidence_remote(config, evidence, 'vllm-readiness', readiness, timeout=960)
+        inference = f'''set -o errexit -o nounset -o pipefail
+python3 {config.remote_root}/probes/inference_probe.py \
+  --base-url http://127.0.0.1:{config.vllm_port} \
+  --model {config.served_model_name}
+'''
+        evidence_remote(config, evidence, 'vllm-inference', inference, timeout=180)
+        smi = evidence_remote(
+            config, evidence, 'hy-smi-during-vllm', '/opt/hyhal/bin/hy-smi\n', 120
+        )
+        pattern = r'^1\s+.*\s0%\s+0\.0%\s+Normal\s*$'
+        support.require(
+            re.search(pattern, smi.stdout, re.MULTILINE) is not None,
+            'DCU1 did not remain idle during vLLM',
+        )
+    finally:
+        remove_container(config, evidence, name, 'vllm')
+
+
+def cleanup_remote(config: Config, evidence: support.Evidence, prefix: str) -> None:
+    """Stop exact owned containers and daemon, then remove temporary roots."""
+    script = f'''set -o errexit -o nounset -o pipefail
+if [ -S {config.remote_docker_socket} ]; then
+  ids="$(docker --host unix://{config.remote_docker_socket} ps -aq)"
+  for id in $ids; do
+    owner="$(docker --host unix://{config.remote_docker_socket} inspect "$id" --format '{{{{index .Config.Labels "{config.owner_label}"}}}}')"
+    test "$owner" = {config.owner_value}
+  done
+  if [ -n "$ids" ]; then
+    docker --host unix://{config.remote_docker_socket} rm --force $ids
+  fi
+fi
+if [ -f {config.remote_docker_pid} ]; then
+  pid="$(cat {config.remote_docker_pid})"
+  case "$pid" in (*[!0-9]*|'') exit 41;; esac
+  if [ -d "/proc/$pid" ]; then
+    command="$(tr '\0' ' ' < "/proc/$pid/cmdline")"
+    case "$command" in (*"{config.remote_docker_data}"*"{config.remote_docker_socket}"*) ;; (*) exit 42;; esac
+    kill -TERM "$pid"
+    for _ in $(seq 1 120); do
+      [ ! -d "/proc/$pid" ] && break
+      sleep 1
+    done
+    test ! -d "/proc/$pid"
+  fi
+fi
+python3 - <<'PY'
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+targets = [
+    (Path({str(config.remote_root)!r}), Path('/data/gpustack-rust-worker')),
+    (Path({str(config.remote_run_root)!r}), Path('/run')),
+]
+namespace_mount = Path({str(config.remote_docker_exec / 'netns/default')!r})
+for target, parent in targets:
+    if not target.exists() and not target.is_symlink():
+        continue
+    if target.is_symlink() or target.resolve() != target:
+        raise SystemExit(f'unsafe cleanup target: {{target}}')
+    if target.parent != parent or target == parent:
+        raise SystemExit(f'cleanup target escaped parent: {{target}}')
+    if target.stat().st_uid != 0 or not target.is_dir():
+        raise SystemExit(f'cleanup target identity drifted: {{target}}')
+
+def mount_entries():
+    entries = []
+    for line in Path('/proc/self/mountinfo').read_text(encoding='utf-8').splitlines():
+        parts = line.split()
+        if len(parts) < 10 or '-' not in parts:
+            continue
+        mount_point = parts[4]
+        for escaped, value in (
+            ('\\040', ' '), ('\\011', '\t'), ('\\012', '\n'), ('\\134', '\\')
+        ):
+            mount_point = mount_point.replace(escaped, value)
+        path = Path(mount_point)
+        if any(path == target or target in path.parents for target, _ in targets):
+            entries.append((path, parts, parts.index('-')))
+    return entries
+
+mounts = mount_entries()
+unexpected = [str(path) for path, _, _ in mounts if path != namespace_mount]
+if unexpected or len(mounts) > 1:
+    raise SystemExit(f'unexpected or ambiguous cleanup mount: {{unexpected}}')
+if mounts:
+    path, parts, separator = mounts[0]
+    info = path.lstat()
+    if (
+        path.is_symlink()
+        or not stat.S_ISREG(info.st_mode)
+        or info.st_uid != 0
+        or not parts[3].startswith('net:[')
+        or parts[separator + 1] != 'nsfs'
+        or parts[separator + 2] != 'nsfs'
+    ):
+        raise SystemExit('cleanup namespace mount identity drifted')
+    result = subprocess.run(
+        ['umount', '--', str(namespace_mount)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise SystemExit(f'normal namespace unmount failed: {{result.stderr[-1000:]}}')
+for target, _ in targets:
+    if target.exists() or target.is_symlink():
+        shutil.rmtree(target)
+print('remote_trees_removed=true')
+PY
+'''
+    evidence_remote(config, evidence, prefix, script, timeout=600)
+
+
+def execute(args: argparse.Namespace) -> int:
+    """Run the authorized diagnostic and always converge through cleanup."""
+    config = Config()
+    evidence = support.Evidence(args.evidence)
+    state: Dict[str, Any] = {'window_entered': False}
+    status = 'FAIL'
+    failed_step = 'validation'
+    exit_code = 1
+    authorization_valid = False
+    try:
+        authorization = validate_inputs(
+            config,
+            args.expected_head,
+            args.preflight,
+            args.preflight_sha,
+            args.authorization,
+        )
+        authorization_valid = True
+        evidence.json(
+            'authorization-identity.json',
+            {
+                'nonce_sha256': hashlib.sha256(
+                    authorization['nonce'].encode('utf-8')
+                ).hexdigest(),
+                'stage': config.authorization_stage,
+            },
+        )
+        failed_step = 'prepare_remote'
+        state['window_entered'] = True
+        evidence.json('state.json', state)
+        prepare_remote(config, evidence)
+        failed_step = 'start_docker'
+        start_docker(config, evidence)
+        failed_step = 'metadata'
+        metadata_phase(config, evidence)
+        failed_step = 'torch_triton'
+        operator_phases(config, evidence)
+        failed_step = 'vllm'
+        vllm_phase(config, evidence)
+        status = 'PASS'
+        failed_step = 'none'
+        exit_code = 0
+    except Exception as error:
+        evidence.text('failure.txt', f'{type(error).__name__}: {error}\n')
+    finally:
+        if state['window_entered']:
+            try:
+                cleanup_remote(config, evidence, 'automatic-cleanup')
+            except Exception as error:
+                status = 'FAIL'
+                exit_code = 1
+                evidence.text(
+                    'cleanup-failure.txt', f'{type(error).__name__}: {error}\n'
+                )
+        if authorization_valid:
+            try:
+                os.unlink(args.authorization)
+                evidence.text('authorization-retired.txt', 'retired=true\n')
+            except OSError as error:
+                status = 'FAIL'
+                exit_code = 1
+                evidence.text(
+                    'authorization-retirement-failure.txt',
+                    f'{type(error).__name__}: {error}\n',
+                )
+        evidence.text(
+            'result.txt',
+            f'status={status}\n'
+            'stage=M8-ACC.5H-Z100L-runner-diagnostic\n'
+            f'failed_step={failed_step}\n'
+            f'window_entered={int(state["window_entered"])}\n',
+        )
+        manifest_sha = evidence.seal()
+        print(f'diagnostic_status={status}')
+        print(f'evidence={evidence.path}')
+        print(f'manifest_sha256={manifest_sha}')
+    return exit_code
+
+
+def cleanup_command(args: argparse.Namespace) -> int:
+    """Run an idempotent exact cleanup with its own evidence chain."""
+    config = Config()
+    evidence = support.Evidence(args.evidence)
+    status = 'FAIL'
+    try:
+        cleanup_remote(config, evidence, 'manual-cleanup')
+        status = 'PASS'
+        return_code = 0
+    except Exception as error:
+        evidence.text('failure.txt', f'{type(error).__name__}: {error}\n')
+        return_code = 1
+    finally:
+        evidence.text('result.txt', f'status={status}\nstage=Z100L-cleanup\n')
+        manifest_sha = evidence.seal()
+        print(f'cleanup_status={status}')
+        print(f'evidence={evidence.path}')
+        print(f'manifest_sha256={manifest_sha}')
+    return return_code
+
+
+def post_audit(args: argparse.Namespace) -> int:
+    """Prove temporary resources are gone and both DCUs are idle."""
+    config = Config()
+    evidence = support.Evidence(args.evidence)
+    status = 'FAIL'
+    try:
+        support.verify_manifest(args.preflight, args.preflight_sha)
+        script = f'''set -o errexit -o nounset -o pipefail
+test ! -e {config.remote_root} && test ! -L {config.remote_root}
+test ! -e {config.remote_run_root} && test ! -L {config.remote_run_root}
+test -z "$(docker ps -aq --filter label={config.owner_label}={config.owner_value})"
+test -z "$(pgrep -af '[d]ockerd.*z100l-d368|[v]llm.*{config.served_model_name}')"
+test -z "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2)"
+if [ -e {config.remote_cache} ] || [ -L {config.remote_cache} ]; then
+  test ! -L {config.remote_cache}
+  test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
+  test "$(stat -c '%F:%a:%u' {config.remote_cache})" = directory:710:0
+fi
+printf 'runtime_absent=true\n'
+/opt/hyhal/bin/hy-smi
+'''
+        result = evidence_remote(config, evidence, 'remote-post-audit', script, 180)
+        for index in (0, 1):
+            pattern = rf'^{index}\s+.*\s0%\s+0\.0%\s+Normal\s*$'
+            support.require(
+                re.search(pattern, result.stdout, re.MULTILINE) is not None,
+                f'DCU{index} is not idle after cleanup',
+            )
+        snapshot = evidence_remote(
+            config,
+            evidence,
+            'main-docker-post-audit',
+            '''set -o errexit -o nounset -o pipefail
+printf '[containers]\n'
+docker ps -aq --no-trunc | sort
+printf '[images]\n'
+docker image ls -q --no-trunc | sort -u
+''',
+            120,
+        )
+        baseline = (args.preflight / 'main-docker-baseline.stdout').read_text(
+            encoding='utf-8'
+        )
+        support.require(snapshot.stdout == baseline, 'main Docker identity drifted')
+        status = 'PASS'
+        return_code = 0
+    except Exception as error:
+        evidence.text('failure.txt', f'{type(error).__name__}: {error}\n')
+        return_code = 1
+    finally:
+        evidence.text('result.txt', f'status={status}\nstage=Z100L-post-audit\n')
+        manifest_sha = evidence.seal()
+        print(f'post_audit_status={status}')
+        print(f'evidence={evidence.path}')
+        print(f'manifest_sha256={manifest_sha}')
+    return return_code
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the explicit subcommand surface."""
+    parser = argparse.ArgumentParser()
+    subcommands = parser.add_subparsers(dest='command', required=True)
+    subcommands.add_parser('plan')
+
+    execute_parser = subcommands.add_parser('execute')
+    execute_parser.add_argument('--expected-head', required=True)
+    execute_parser.add_argument('--preflight', required=True, type=Path)
+    execute_parser.add_argument('--preflight-sha', required=True)
+    execute_parser.add_argument('--authorization', required=True, type=Path)
+    execute_parser.add_argument('--evidence', required=True, type=Path)
+
+    cleanup_parser = subcommands.add_parser('cleanup')
+    cleanup_parser.add_argument('--evidence', required=True, type=Path)
+
+    audit_parser = subcommands.add_parser('post-audit')
+    audit_parser.add_argument('--preflight', required=True, type=Path)
+    audit_parser.add_argument('--preflight-sha', required=True)
+    audit_parser.add_argument('--evidence', required=True, type=Path)
+    return parser
+
+
+def main() -> None:
+    """Dispatch the selected diagnostic stage."""
+    args = build_parser().parse_args()
+    if args.command == 'plan':
+        print(json.dumps(plan_value(Config()), indent=2, sort_keys=True))
+        raise SystemExit(0)
+    if args.command == 'execute':
+        raise SystemExit(execute(args))
+    if args.command == 'cleanup':
+        raise SystemExit(cleanup_command(args))
+    raise SystemExit(post_audit(args))
+
+
+if __name__ == '__main__':
+    main()

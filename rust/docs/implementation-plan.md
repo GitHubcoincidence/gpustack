@@ -2009,6 +2009,23 @@ preflight与授权。实现提交`ea2b2d23dd1135c65004a550a8cca0bd16710f97`已�
 语法和M8-ACC.5H self-test，90上的Rust格式和locked/offline workspace检查也通过；两端同步且
 工作树干净，验证过程未启动任何运行时资源。
 
+D368固定首个Z100L候选，不直接重跑Managed attempt 8。基础镜像使用海光机主Docker中已经存在的
+DTK 26.04/vLLM 0.21.0精确image ID和RepoDigest；gfx906 Triton wheel与`sitecustomize.py`按
+SHA-256冻结，并明确标为社区诊断输入。工具目录`rust/scripts/m8acc5h_z100l_106/`提供只读
+preflight、授权执行器、watchdog、精确cleanup、post-audit和三类容器内probe。顺序固定为无卡
+元数据、Torch/Triton、RMSNorm数值对照和Qwen2.5-0.5B端到端推理；前一层失败不得进入后一层。
+
+真实诊断只允许DCU0的`/dev/kfd`、`/dev/mkfd`、`card1`和`renderD128`，容器必须看不到DCU1
+的`card2`与`renderD129`。主Docker只读`inspect/save`，所有容器和候选镜像进入独立dockerd；
+运行根清理、持久镜像缓存、唯一owner label、PID cmdline、普通netns unmount和主Docker ID集合
+对照构成恢复门。当前只完成代码、协议和离线self-test，状态为`z100l_diagnostic_preflight_pending`；
+同步并在106运行最终HEAD的只读preflight前不得创建容器，preflight通过后仍须用户单独明确授权。
+
+四级诊断通过也不直接修改Runner catalog。下一阶段先把精确基础digest、wheel和补丁烘焙为派生
+Runner，记录镜像digest、SBOM、包清单、源码提交和许可审查；再以新digest重新运行Rust Worker
+Managed全链。只有Managed状态链、推理、日志、幂等和恢复全部通过，Z100L才从“可探测/可调度”
+提升为`runnable`，随后才能实现Server/Worker的自动镜像选择。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

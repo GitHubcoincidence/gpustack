@@ -9409,3 +9409,29 @@
   `python3 -m py_compile`和五段M8-ACC.5H self-test；90另外通过`cargo fmt --all --check`及
   `cargo check --workspace --locked --offline`。两端仓库快进到同一提交且工作树干净；本次没有启动
   Worker、Docker、模型或DCU工作负载。
+
+### 2026-12-05：D368冻结Z100L Runner候选与隔离诊断工具
+
+- catalog结论：本地`gpustack-runner==0.1.28`和GPUStack v2.2.3 image selector均未提供新的
+  Z100L已验证Runner；DTK vLLM 0.18.1已由D367算子失败排除。HYGON-AI公开镜像表提供vLLM
+  0.21.0等版本，但公开适用硬件未列Z100L，因此不能把海光镜像名称直接解释为Z100L支持。
+- 现有候选：海光机已有vLLM 0.21.0基础镜像，image ID为
+  `sha256:46e8dc8f78ef6378b499cd31d4ca72992b45ba12e21cbbe0fb06a50187db0dc0`，RepoDigest为
+  `sha256:42450e69ac1b74c48b10f1990b762b2823a85cb36590a96b27cdc6387c0bc212`。现有gfx906
+  Triton wheel和`sitecustomize.py`分别按SHA-256
+  `0b8d62adcb5e8513befa0a0381effebc13fd98e340009ea524f7ee9c77909de0`与
+  `8742a84469e4baa55e43e8aed5686170b186f1a8cb65b987ed66ebb949904014`冻结；其来源是社区分支，
+  只作为诊断输入。
+- 工具实现：新增`m8acc5h_z100l_106`工具组，分离无卡基础元数据与启用补丁后的Torch/Triton、
+  RMSNorm数值对照、Qwen2.5-0.5B端到端推理。执行器只注入DCU0的四个节点，显式拒绝DCU1
+  节点；使用独立dockerd、唯一label、非privileged安全选项、回环端口、finally/watchdog、精确
+  netns普通unmount和独立post-audit。主Docker只读导出已有镜像，post-audit按容器ID和镜像ID集合
+  对照preflight基线。
+- 本地验证：Windows原生Python 3.12完成所有新Python文件`py_compile`；Git Bash完成全部shell
+  `bash -n`；五段离线self-test通过，覆盖冻结配置、计划输出、授权/证据绑定、单卡容器参数、无
+  `docker pull`约束、普通unmount语义和三次确定性推理响应检查。本地没有black、flake8或
+  shellcheck可执行文件，未把缺失门冒充通过。
+- 外部影响：本阶段没有连接海光机、没有复制镜像、没有启动Docker/容器、没有访问模型或使用DCU。
+  当前停止于`z100l_diagnostic_preflight_pending`；下一步先提交同步工具，再在106对最终HEAD运行
+  只读preflight。任何真实诊断仍须使用stage
+  `M8-ACC.5H-Z100L-runner-diagnostic-window`的新授权文件。
