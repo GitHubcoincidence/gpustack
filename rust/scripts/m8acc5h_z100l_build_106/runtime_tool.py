@@ -36,7 +36,11 @@ files = {}
 for path in sorted(wheelhouse.iterdir(), key=lambda item: item.name):
     if not path.is_file() or path.is_symlink():
         raise SystemExit(f'invalid wheelhouse entry: {path.name}')
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    hasher = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            hasher.update(block)
+    digest = hasher.hexdigest()
     if digest in files:
         raise SystemExit(f'duplicate wheelhouse digest: {digest}')
     files[digest] = path.name
@@ -131,7 +135,7 @@ esac'''
     return f'''set -o errexit -o nounset -o pipefail
 umask 077
 
-if [ -S {socket} ]; then
+if [ -S {socket} ] && {shell_join(docker_command(config, 'info'))} >/dev/null 2>&1; then
   ids="$({docker})"
   if [ -n "$ids" ]; then
     {shell_join(docker_command(config, 'rm', '-f'))} $ids
@@ -153,6 +157,8 @@ if [ -f {pidfile} ]; then
     kill -0 "$pid" 2>/dev/null && {{ printf 'STOP: dockerd did not stop\\n' >&2; exit 1; }}
   fi
 fi
+
+test "$(pgrep -af '[d]ockerd.*z100l-source-build' | wc -l)" -eq 0
 
 for path in {run_root} {lock_temp}; do
   if [ -e "$path" ] || [ -L "$path" ]; then
@@ -209,14 +215,15 @@ def dependency_lock_script(config: Config) -> str:
             '--pids-limit=2048',
             '--cap-drop=ALL',
             '--security-opt=no-new-privileges:true',
+            '--security-opt=label=disable',
             '--label',
             f'{config.owner_label}={config.owner_value}',
             '--mount',
             f'type=bind,src={source},dst=/source,readonly',
             '--mount',
             f'type=bind,src={lock_temp},dst=/lock',
+            '--entrypoint=/bin/bash',
             config.base_image_digest,
-            'bash',
             '-lc',
             resolve_command,
         )
@@ -239,12 +246,13 @@ def dependency_lock_script(config: Config) -> str:
             '--pids-limit=2048',
             '--cap-drop=ALL',
             '--security-opt=no-new-privileges:true',
+            '--security-opt=label=disable',
             '--label',
             f'{config.owner_label}={config.owner_value}',
             '--mount',
             f'type=bind,src={lock_temp},dst=/lock,readonly',
+            '--entrypoint=/bin/bash',
             config.base_image_digest,
-            'bash',
             '-lc',
             verify_command,
         )
@@ -282,7 +290,7 @@ fail() {{ printf 'STOP: %s\\n' "$*" >&2; exit 1; }}
 test "$(hostname)" = {shlex.quote(config.hygon_hostname)}
 test "$(git -C {shlex.quote(source)} rev-parse HEAD)" = {shlex.quote(config.source_commit)}
 test -z "$(git -C {shlex.quote(source)} status --porcelain)"
-test "$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')" -ge {config.minimum_data_available_bytes}
+available_before="$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')"
 for path in {shlex.quote(remote_root)} {shlex.quote(run_root)}; do
   test ! -e "$path" && test ! -L "$path"
 done
@@ -292,7 +300,9 @@ if [ -e {shlex.quote(cache)} ] || [ -L {shlex.quote(cache)} ]; then
   test -d {shlex.quote(cache)} && test ! -L {shlex.quote(cache)}
   test "$(readlink -f {shlex.quote(cache)})" = {shlex.quote(cache)}
   case "$(stat -c '%a:%u' {shlex.quote(cache)})" in 710:0) ;; *) fail 'cache metadata drifted' ;; esac
+  test "$available_before" -ge {config.minimum_post_lock_available_bytes} || fail 'cached build space is below gate'
 else
+  test "$available_before" -ge {config.minimum_data_available_bytes} || fail 'initial build space is below gate'
   install -d -m 0710 {shlex.quote(cache)}
 fi
 install -d -m 0700 {shlex.quote(docker_data)} {shlex.quote(docker_exec)} {shlex.quote(lock_temp)}
@@ -351,9 +361,14 @@ def post_audit_script(config: Config, expect_complete: bool) -> str:
 test "$(pgrep -af '[d]ockerd.*z100l-source-build|[p]ip.*dependency-lock' | wc -l)" -eq 0
 test ! -e {shlex.quote(str(config.remote_run_root))}
 {complete_check}
-test -d {shlex.quote(str(config.remote_cache))}
-test ! -L {shlex.quote(str(config.remote_cache))}
-test "$(stat -c '%a:%u' {shlex.quote(str(config.remote_cache))})" = '710:0'
+if [ -e {shlex.quote(str(config.remote_cache))} ] || [ -L {shlex.quote(str(config.remote_cache))} ]; then
+  test -d {shlex.quote(str(config.remote_cache))}
+  test ! -L {shlex.quote(str(config.remote_cache))}
+  test "$(stat -c '%a:%u' {shlex.quote(str(config.remote_cache))})" = '710:0'
+  printf 'dependency_cache_state=present\n'
+else
+  printf 'dependency_cache_state=absent\n'
+fi
 printf 'dependency_lock_state={expected}\n'
 printf 'post_audit=PASS\n'
 '''

@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import subprocess
 from pathlib import Path
 from typing import Any, Dict
 
@@ -19,7 +20,7 @@ def git_text(config: Config, *arguments: str) -> str:
     return result.stdout.strip()
 
 
-def main_docker_snapshot(config: Config) -> support.subprocess.CompletedProcess[str]:
+def main_docker_snapshot(config: Config) -> subprocess.CompletedProcess[str]:
     """Capture the main Docker identity without changing it."""
     return support.remote(
         config,
@@ -39,7 +40,7 @@ def evidence_remote(
     name: str,
     script: str,
     timeout: int,
-) -> support.subprocess.CompletedProcess[str]:
+) -> subprocess.CompletedProcess[str]:
     """Run one remote program and preserve both output streams."""
     result = support.remote(config, script, timeout=timeout)
     evidence.text(f'{name}.stdout', result.stdout)

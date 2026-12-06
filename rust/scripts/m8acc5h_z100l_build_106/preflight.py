@@ -87,11 +87,7 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
     """Apply the frozen host, source, image, and isolation gates."""
     support.require(facts.get('hostname') == config.hygon_hostname, 'hostname drifted')
     support.require(facts.get('architecture') == 'x86_64', 'architecture drifted')
-    support.require(
-        int(facts.get('data_available_bytes', '0'))
-        >= config.minimum_data_available_bytes,
-        '/data free space is below the source-build gate',
-    )
+    available_bytes = int(facts.get('data_available_bytes', '0'))
     support.require(
         int(facts.get('memory_available_bytes', '0'))
         >= config.minimum_memory_available_bytes,
@@ -159,6 +155,15 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
         support.require(
             facts.get('cache_metadata', '').startswith('710:0:'),
             'persistent cache metadata drifted',
+        )
+        support.require(
+            available_bytes >= config.minimum_post_lock_available_bytes,
+            '/data free space is below the cached dependency-lock gate',
+        )
+    else:
+        support.require(
+            available_bytes >= config.minimum_data_available_bytes,
+            '/data free space is below the initial source-build gate',
         )
     for tool in (
         'bash',

@@ -102,6 +102,8 @@ assert '/dev/kfd' not in lock_script
 assert '/dev/dri' not in lock_script
 assert '--network=host' in lock_script
 assert '--network=none' in lock_script
+assert '--entrypoint=/bin/bash' in lock_script
+assert '--security-opt=label=disable' in lock_script
 assert '--require-hashes' in lock_script
 assert config.base_image_digest in lock_script
 assert f'--data-root={config.remote_docker_data}' in lock_script
