@@ -1,0 +1,127 @@
+"""Fail-closed helpers for the Z100L source-build harness."""
+
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from config import Config
+
+
+class GateError(RuntimeError):
+    """Raised when a frozen source-build invariant does not match."""
+
+
+def require(condition: bool, message: str) -> None:
+    """Reject the current operation when one invariant is false."""
+    if not condition:
+        raise GateError(message)
+
+
+def sha256_file(path: Path) -> str:
+    """Hash one regular file without following a replacement symlink."""
+    require(path.is_file() and not path.is_symlink(), f'not a regular file: {path}')
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def private_file(path: Path) -> None:
+    """Require a caller-owned 0600 single-link credential file."""
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode), f'credential is not regular: {path}')
+    require(not path.is_symlink(), f'credential is a symlink: {path}')
+    require(stat.S_IMODE(info.st_mode) == 0o600, f'credential mode is not 0600: {path}')
+    require(info.st_nlink == 1, f'credential link count is not one: {path}')
+    require(info.st_uid == os.getuid(), f'credential owner is not the caller: {path}')
+
+
+def run(
+    arguments: List[str],
+    cwd: Optional[Path] = None,
+    timeout: int = 60,
+    input_text: Optional[str] = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run one argv-only command and retain its complete text output."""
+    return subprocess.run(
+        arguments,
+        cwd=cwd,
+        input=input_text,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def remote(
+    config: Config, script: str, timeout: int = 60
+) -> subprocess.CompletedProcess[str]:
+    """Execute a fixed Bash program through the protected SSH key."""
+    return run(config.ssh_command(), timeout=timeout, input_text=script)
+
+
+def parse_key_values(value: str) -> Dict[str, str]:
+    """Parse constrained key=value probe output."""
+    parsed: Dict[str, str] = {}
+    for line in value.splitlines():
+        if '=' not in line:
+            continue
+        key, item = line.split('=', 1)
+        require(key and key not in parsed, f'duplicate fact: {key}')
+        parsed[key] = item
+    return parsed
+
+
+class Evidence:
+    """Create and seal one protected evidence directory."""
+
+    def __init__(self, path: Path) -> None:
+        require(
+            not path.exists() and not path.is_symlink(), 'evidence path is occupied'
+        )
+        path.mkdir(mode=0o700, parents=True)
+        self.path = path
+
+    def text(self, name: str, value: str) -> None:
+        """Write one protected UTF-8 evidence file."""
+        target = self.path / name
+        target.write_text(value, encoding='utf-8')
+        target.chmod(0o600)
+
+    def json(self, name: str, value: Any) -> None:
+        """Write one deterministic protected JSON evidence file."""
+        self.text(
+            name, json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + '\n'
+        )
+
+    def seal(self) -> str:
+        """Scan and hash every evidence file."""
+        secret_patterns = (
+            re.compile(rb'gpustack_[A-Za-z0-9_]{20,}'),
+            re.compile(rb'Authorization:\s*Bearer', re.IGNORECASE),
+            re.compile(rb'BEGIN [A-Z ]*PRIVATE KEY'),
+        )
+        lines = []
+        for path in sorted(self.path.iterdir(), key=lambda item: item.name):
+            if path.name == 'manifest.sha256':
+                continue
+            require(
+                path.is_file() and not path.is_symlink(),
+                'evidence contains non-file data',
+            )
+            data = path.read_bytes()
+            require(
+                not any(pattern.search(data) for pattern in secret_patterns),
+                f'evidence secret scan failed: {path.name}',
+            )
+            lines.append(f'{sha256_file(path)}  {path.name}')
+        self.text('manifest.sha256', '\n'.join(lines) + '\n')
+        return sha256_file(self.path / 'manifest.sha256')
