@@ -47,6 +47,8 @@ assert config.ssh_command()[-3:] == [config.hygon_host, 'bash', '-s']
 assert plan['devices'] == [str(path) for path in config.device_paths]
 assert plan['denied_devices'] == [str(path) for path in config.denied_device_paths]
 assert plan['phases'][-1] == 'exact-cleanup-and-post-audit'
+for wrapper in Path(sys.argv[1]).glob('*.sh'):
+    assert 'Z100L_D368' not in wrapper.read_text(encoding='utf-8')
 preflight_source = (Path(sys.argv[1]) / 'preflight.py').read_text(encoding='utf-8')
 assert "stat -c '%F:%a:%u" not in preflight_source
 PY

@@ -9,4 +9,4 @@ readonly REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
 source "$REPO_ROOT/hack/lib/init.sh"
 
 exec python3 "$SCRIPT_DIR/runtime_tool.py" cleanup \
-  --evidence "${Z100L_D368_CLEANUP_EVIDENCE:?cleanup evidence is required}"
+  --evidence "${Z100L_V085_CLEANUP_EVIDENCE:?cleanup evidence is required}"

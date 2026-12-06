@@ -15,9 +15,9 @@ executor_exit=$?
 set -o errexit
 
 if [[ "$executor_exit" -ne 0 && \
-  -d "${Z100L_D368_FORMAL_EVIDENCE:?formal evidence is required}" && \
-  ! -e "${Z100L_D368_WATCHDOG_CLEANUP_EVIDENCE:?watchdog cleanup is required}" ]]; then
-  Z100L_D368_CLEANUP_EVIDENCE="$Z100L_D368_WATCHDOG_CLEANUP_EVIDENCE" \
+  -d "${Z100L_V085_FORMAL_EVIDENCE:?formal evidence is required}" && \
+  ! -e "${Z100L_V085_WATCHDOG_CLEANUP_EVIDENCE:?watchdog cleanup is required}" ]]; then
+  Z100L_V085_CLEANUP_EVIDENCE="$Z100L_V085_WATCHDOG_CLEANUP_EVIDENCE" \
     bash "$SCRIPT_DIR/cleanup.sh" || true
 fi
 

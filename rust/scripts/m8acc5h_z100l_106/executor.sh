@@ -9,8 +9,8 @@ readonly REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
 source "$REPO_ROOT/hack/lib/init.sh"
 
 exec python3 "$SCRIPT_DIR/runtime_tool.py" execute \
-  --expected-head "${Z100L_D368_EXPECTED_HEAD:?expected HEAD is required}" \
-  --preflight "${Z100L_D368_PREFLIGHT_EVIDENCE:?preflight evidence is required}" \
-  --preflight-sha "${Z100L_D368_PREFLIGHT_SHA:?preflight SHA is required}" \
-  --authorization "${Z100L_D368_AUTHORIZATION:?authorization is required}" \
-  --evidence "${Z100L_D368_FORMAL_EVIDENCE:?formal evidence is required}"
+  --expected-head "${Z100L_V085_EXPECTED_HEAD:?expected HEAD is required}" \
+  --preflight "${Z100L_V085_PREFLIGHT_EVIDENCE:?preflight evidence is required}" \
+  --preflight-sha "${Z100L_V085_PREFLIGHT_SHA:?preflight SHA is required}" \
+  --authorization "${Z100L_V085_AUTHORIZATION:?authorization is required}" \
+  --evidence "${Z100L_V085_FORMAL_EVIDENCE:?formal evidence is required}"
