@@ -9595,3 +9595,21 @@
   25,175,957,504字节，总计92,400,238,592字节；逐个复核为root所有非symlink目录、活动进程0、
   mount 0。本轮未删除目录、未拉取基础镜像、未创建容器、未映射或使用DCU。状态为
   `source_build_space_reclamation_authorization_pending`，需明确授权精确删除三个缓存后才能继续。
+- D379空间回收：用户明确批准删除上述三个精确缓存。attempt 1至3均在任何删除前由安全门停止：
+  attempt 1为空mount结果与`pipefail`组合导致提前退出；attempt 2使用`findmnt --target`时把承载目录的
+  `/data`文件系统误判为目录内mount；attempt 3发现D378合计手算多4,096字节。三个逐项值始终不变，
+  正确合计为92,400,234,496字节；前三次manifest文件SHA-256依次为
+  `2e479a3e0d4eade45605a75deb3ef96d8d6ffd643c88e9f90bfce8926d120774`、
+  `c5f0decf89a82659c654f231f7df3ea96714fdccd728ec6a044df4dedee9e169`和
+  `503adbedf78293c1027f15aa08d13b83d612150e642c4a7e19c8250f7f07be3f`。
+- formal attempt 4：按三个路径分别校验精确父目录、规范路径、root所有权、非symlink、零mount及固定
+  逐项字节后，使用`rm --one-file-system`完成删除。主Docker快照SHA-256前后均为
+  `52569f495adc9f1aee8fd62f7e5a439345da80c696876a59d0bf5ec59e805656`；`/data`可用空间由
+  161,051,119,616增至253,434,241,024字节，增加92,383,121,408字节并通过220,000,000,000字节门。
+  attempt 4 manifest文件SHA-256为
+  `20aa8779a8d85224d29fe1b03c127bef0e93bc56cc1108eee5aee538f415249b`。
+- 独立post-audit：三个目标路径均不存在；源码树仍为干净提交
+  `ea1623ed98d4b08d25b0154c54e5d81e3a126cdc`；长期`evidence`、`image-cache`父目录和源码目录保留；
+  源码构建进程为0，主Docker中原有历史容器未被删除。post-audit PASS，manifest文件SHA-256为
+  `369643e25f9b19b874d172bcfcb6554ac799a6620b6d804ae39cac0d82abf779`。三个缓存只能通过重新下载
+  固定digest恢复；当前状态为`source_build_harness_pending`。

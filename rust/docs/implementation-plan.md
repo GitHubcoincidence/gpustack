@@ -2115,17 +2115,21 @@ D378只读构建预检冻结了实际输入：DTK 26.04基础镜像manifest dige
 wheel分别为1,215,468,925和120,053,194字节。Triton v3.6.0固定为完整提交
 `7c56a5e40f7fd928dfd5c72902d5def0097db73a`，补丁和源码requirements均已哈希。
 
-当前构建门为`source_build_space_reclamation_authorization_pending`。三个已排除候选缓存的精确路径为：
+用户已批准D379空间回收，三个已排除候选缓存的精确路径为：
 
 - `/data/gpustack-rust-worker/image-cache/dtk26.04-vllm0.18.1-e0901159`；
 - `/data/gpustack-rust-worker/image-cache/dtk26.04-vllm0.21.0-z100l-d368`；
 - `/data/gpustack-rust-worker/image-cache/dtk25.04.1-vllm0.8.5-z100l-v085`。
 
-它们合计占用92,400,238,592字节，均为root所有的非symlink目录，无活动dockerd/containerd、无mount。
-删除必须逐目录再次验证规范路径、所有者、链接数、活动进程和mount，删除后再验证三个路径不存在且
-`/data`可用字节不少于220,000,000,000。不得删除同级其他目录、长期证据、模型或主Docker数据。
-完成空间门后再实现并运行零设备映射的独立源码构建器；不得直接运行上游会映射`/dev/kfd`和整个
-`/dev/dri`的`build_triton_gfx906.sh`。
+逐项重新计算后的正确合计为92,400,234,496字节；D378中的合计多计4,096字节，但三个逐项值均未
+变化。formal attempt 4在逐目录再次验证规范路径、root所有权、非symlink和零mount后完成删除，主
+Docker快照哈希前后一致。`/data`可用空间从161,051,119,616字节增至253,434,241,024字节，实际可用
+空间增加92,383,121,408字节，超过220,000,000,000字节门槛。独立post-audit确认三个路径不存在、
+源码仍固定在干净提交`ea1623ed98d4b08d25b0154c54e5d81e3a126cdc`且没有构建进程。
+
+当前构建门为`source_build_harness_pending`。下一步实现并运行零设备映射的独立源码构建器；不得直接
+运行上游会映射`/dev/kfd`和整个`/dev/dri`的`build_triton_gfx906.sh`。构建工具仍须先通过只读
+preflight，真实拉取约19.07GB压缩基础镜像和1.5至3小时构建作为单独执行步骤记录。
 
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
