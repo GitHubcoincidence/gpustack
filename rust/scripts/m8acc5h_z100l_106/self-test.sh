@@ -36,10 +36,9 @@ manifest = support.parse_manifest(config.model_manifest)
 assert len(manifest) == config.model_file_count
 assert config.base_image_id.startswith('sha256:')
 assert config.base_image_digest.endswith(
-    'sha256:42450e69ac1b74c48b10f1990b762b2823a85cb36590a96b27cdc6387c0bc212'
+    'sha256:92edff609d044adf5e2b7d42828c34df68e50e95aec3476907628bcd6711959b'
 )
-assert config.triton_wheel_sha256 == '0b8d62adcb5e8513befa0a0381effebc13fd98e340009ea524f7ee9c77909de0'
-assert config.sitecustomize_sha256 == '8742a84469e4baa55e43e8aed5686170b186f1a8cb65b987ed66ebb949904014'
+assert config.base_image_compressed_bytes == 6_633_316_596
 assert config.remote_cache.parent == PurePosixPath(
     '/data/gpustack-rust-worker/image-cache'
 )
@@ -116,6 +115,7 @@ vllm = runtime_tool.common_container_args(
 )
 assert '--privileged' not in metadata + accelerated + vllm
 assert '--device' not in metadata
+assert 'VLLM_HCU_USE_CUSTOM_OPS=1' not in accelerated
 for path in config.device_paths:
     assert f'{path}:{path}:rwm' in accelerated
 for path in config.denied_device_paths:
@@ -149,11 +149,12 @@ for invariant in (
 facts = (
     f'hostname={config.hygon_hostname}\n'
     'data_available_bytes=100000000000\n'
-    f'source_image_id={config.base_image_id}\n'
-    f'source_image_digest=["{config.base_image_digest}"]\n'
-    'registry_manifest=available\n'
-    f'wheel_sha256={config.triton_wheel_sha256}\n'
-    f'sitecustomize_sha256={config.sitecustomize_sha256}\n'
+    f'registry_digest={config.base_image_digest.rsplit("@", 1)[1]}\n'
+    'registry_architecture=amd64\n'
+    'registry_os=linux\n'
+    f'registry_config_digest={config.base_image_id}\n'
+    'registry_layers=28\n'
+    f'registry_compressed_bytes={config.base_image_compressed_bytes}\n'
     f'model_total_bytes={config.model_total_bytes}\n'
     f'model_file_count={config.model_file_count}\n'
     'target_main_containers=0\n'
@@ -237,7 +238,8 @@ embedded_python = cleanup_script.split("python3 - <<'PY'\n", 1)[1].rsplit(
 compile(embedded_python, '<generated-cleanup>', 'exec')
 
 rmsnorm_source = config.probe_files()[1].read_text(encoding='utf-8')
-assert 'with set_current_vllm_config(VllmConfig()):' in rmsnorm_source
+assert 'set_current_vllm_config' not in rmsnorm_source
+assert 'output = layer(value)' in rmsnorm_source
 PY
 
 printf '[5/5] inference response semantics\n'
@@ -253,7 +255,7 @@ calls = []
 def fake_request(url, body=None):
     calls.append((url, body))
     if url.endswith('/v1/models'):
-        return 200, {'data': [{'id': 'd368-qwen25-05b'}]}
+        return 200, {'data': [{'id': 'z100l-v085-qwen25-05b'}]}
     return 200, {'choices': [{'text': ' B'}]}
 
 
@@ -261,12 +263,12 @@ inference_probe.request_json = fake_request
 sys.argv = [
     'inference_probe.py',
     '--base-url',
-    'http://127.0.0.1:23150',
+    'http://127.0.0.1:23250',
     '--model',
-    'd368-qwen25-05b',
+    'z100l-v085-qwen25-05b',
 ]
 inference_probe.main()
 assert len(calls) == 4
 PY
 
-printf 'z100l_d368_self_test=PASS\n'
+printf 'z100l_v085_self_test=PASS\n'

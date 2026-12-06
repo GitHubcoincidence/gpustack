@@ -78,13 +78,7 @@ def common_container_args(
         arguments.extend(
             [
                 '--mount',
-                f'type=bind,src={config.remote_root}/input,dst=/opt/z100l-input,readonly',
-                '--mount',
                 f'type=bind,src={config.remote_root}/probes,dst=/opt/z100l-probes,readonly',
-                '--env',
-                'PYTHONPATH=/opt/z100l-input',
-                '--env',
-                'TRITON_HOME=/tmp/triton-cache',
             ]
         )
     if devices:
@@ -92,18 +86,6 @@ def common_container_args(
             [
                 '--env',
                 'HYGON_VISIBLE_DEVICES=void',
-                '--env',
-                'VLLM_HCU_USE_CUSTOM_OPS=1',
-                '--env',
-                'VLLM_HCU_USE_CUSTOM_GEMMA_RMS_NORM=1',
-                '--env',
-                'VLLM_ROCM_USE_AITER=0',
-                '--env',
-                'VLLM_ROCM_USE_AITER_MOE=0',
-                '--env',
-                'VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM=0',
-                '--env',
-                'VLLM_HCU_USE_CUSTOM_CAUSAL_CONV1D=0',
                 '--mount',
                 f'type=bind,src={config.hyhal_path},dst=/opt/hyhal,readonly',
             ]
@@ -118,14 +100,6 @@ def common_container_args(
             ]
         )
     return arguments
-
-
-def candidate_bootstrap(config: Config) -> str:
-    """Install the frozen Triton wheel inside an ephemeral container layer."""
-    return (
-        'python3 -m pip install --no-index --no-deps --force-reinstall '
-        f'/opt/z100l-input/{config.triton_wheel.name}'
-    )
 
 
 def device_contract(config: Config) -> str:
@@ -151,10 +125,8 @@ def plan_value(config: Config) -> Dict[str, Any]:
             'tag': config.base_image_tag,
         },
         'candidate_inputs': {
-            'sitecustomize': str(config.sitecustomize),
-            'sitecustomize_sha256': config.sitecustomize_sha256,
-            'triton_wheel': str(config.triton_wheel),
-            'triton_wheel_sha256': config.triton_wheel_sha256,
+            'compressed_bytes': config.base_image_compressed_bytes,
+            'external_overlays': [],
         },
         'containers': [metadata_name, torch_name, rmsnorm_name, vllm_name],
         'devices': [str(path) for path in config.device_paths],
@@ -209,16 +181,11 @@ def remote_pre_mutation_gate(
     script = f'''set -o errexit -o nounset -o pipefail
 printf 'hostname=%s\n' "$(hostname)"
 printf 'data_available_bytes=%s\n' "$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')"
-printf 'source_image_id=%s\n' "$(docker image inspect {config.base_image_tag} --format '{{{{.Id}}}}')"
-printf 'source_image_digest=%s\n' "$(docker image inspect {config.base_image_id} --format '{{{{json .RepoDigests}}}}')"
-docker manifest inspect {config.base_image_digest} >/dev/null
-printf 'registry_manifest=available\n'
-printf 'wheel_sha256=%s\n' "$(sha256sum {config.triton_wheel} | cut -d' ' -f1)"
-printf 'sitecustomize_sha256=%s\n' "$(sha256sum {config.sitecustomize} | cut -d' ' -f1)"
+docker manifest inspect --verbose {config.base_image_digest} | python3 -c 'import base64,json,sys; outer=json.load(sys.stdin); descriptor=outer["Descriptor"]; manifest=json.loads(base64.b64decode(outer["Raw"])); print("registry_digest="+descriptor["digest"]); print("registry_architecture="+descriptor["platform"]["architecture"]); print("registry_os="+descriptor["platform"]["os"]); print("registry_config_digest="+manifest["config"]["digest"]); print("registry_layers="+str(len(manifest["layers"]))); print("registry_compressed_bytes="+str(sum(layer["size"] for layer in manifest["layers"])))'
 printf 'model_total_bytes=%s\n' "$(du -sb {config.model_path} | awk '{{print $1}}')"
 printf 'model_file_count=%s\n' "$(find {config.model_path} -maxdepth 1 -type f | wc -l)"
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
-printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-d368|[v]llm.*{config.served_model_name}' | wc -l)"
+printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-v085|[v]llm.*{config.served_model_name}' | wc -l)"
 printf 'target_port_listeners=%s\n' "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2 | wc -l)"
 for path in {config.remote_root} {config.remote_run_root}; do
   test ! -e "$path" && test ! -L "$path"
@@ -244,28 +211,31 @@ printf 'device_contract=present\n'
     facts = support.parse_key_values(result.stdout)
     support.require(facts.get('hostname') == config.hygon_hostname, 'hostname drifted')
     support.require(
-        int(facts.get('data_available_bytes', '0')) >= 80_000_000_000,
-        '/data free space is below 80 GB',
+        int(facts.get('data_available_bytes', '0')) >= 40_000_000_000,
+        '/data free space is below 40 GB',
     )
     support.require(
-        facts.get('source_image_id') == config.base_image_id,
-        'candidate base image ID drifted',
+        facts.get('registry_digest') == config.base_image_digest.rsplit('@', 1)[1],
+        'candidate registry digest drifted',
     )
     support.require(
-        config.base_image_digest in facts.get('source_image_digest', ''),
-        'candidate base image digest drifted',
+        facts.get('registry_config_digest') == config.base_image_id,
+        'candidate config digest drifted',
     )
     support.require(
-        facts.get('registry_manifest') == 'available',
-        'candidate registry manifest is unavailable',
+        facts.get('registry_architecture') == 'amd64',
+        'candidate architecture drifted',
     )
     support.require(
-        facts.get('wheel_sha256') == config.triton_wheel_sha256,
-        'Triton wheel drifted',
+        facts.get('registry_os') == 'linux', 'candidate operating system drifted'
     )
     support.require(
-        facts.get('sitecustomize_sha256') == config.sitecustomize_sha256,
-        'sitecustomize patch drifted',
+        facts.get('registry_layers') == '28', 'candidate layer count drifted'
+    )
+    support.require(
+        facts.get('registry_compressed_bytes')
+        == str(config.base_image_compressed_bytes),
+        'candidate compressed size drifted',
     )
     support.require(
         facts.get('model_total_bytes') == str(config.model_total_bytes),
@@ -326,12 +296,12 @@ find {config.model_path} -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256
 
 
 def prepare_remote(config: Config, evidence: support.Evidence) -> None:
-    """Create protected roots and stage only hash-verified public inputs."""
+    """Create protected roots and stage only hash-verified probes."""
     script = f'''set -o errexit -o nounset -o pipefail
 umask 077
 test ! -e {config.remote_root} && test ! -L {config.remote_root}
 test ! -e {config.remote_run_root} && test ! -L {config.remote_run_root}
-install -d -m 0700 {config.remote_root}/input {config.remote_root}/probes
+install -d -m 0700 {config.remote_root}/probes
 install -d -m 0700 {config.remote_run_root}
 if [ -e {config.remote_cache} ] || [ -L {config.remote_cache} ]; then
   test -d {config.remote_cache}
@@ -341,11 +311,6 @@ if [ -e {config.remote_cache} ] || [ -L {config.remote_cache} ]; then
 else
   install -d -m 0710 {config.remote_cache}
 fi
-cp --reflink=auto -- {config.triton_wheel} {config.remote_root}/input/{config.triton_wheel.name}
-cp -- {config.sitecustomize} {config.remote_root}/input/sitecustomize.py
-chmod 0444 {config.remote_root}/input/{config.triton_wheel.name} {config.remote_root}/input/sitecustomize.py
-test "$(sha256sum {config.remote_root}/input/{config.triton_wheel.name} | cut -d' ' -f1)" = {config.triton_wheel_sha256}
-test "$(sha256sum {config.remote_root}/input/sitecustomize.py | cut -d' ' -f1)" = {config.sitecustomize_sha256}
 printf '{{"prepared":true}}\n'
 '''
     evidence_remote(config, evidence, 'remote-prepare', script, timeout=600)
@@ -497,7 +462,7 @@ PY'''
 
 def torch_triton_phase(config: Config, evidence: support.Evidence) -> None:
     """Run the deterministic Torch and Triton probe on only DCU0."""
-    prefix = candidate_bootstrap(config) + '\n' + device_contract(config) + '\n'
+    prefix = device_contract(config) + '\n'
     run_probe_container(
         config,
         evidence,
@@ -511,7 +476,7 @@ def torch_triton_phase(config: Config, evidence: support.Evidence) -> None:
 
 def rmsnorm_phase(config: Config, evidence: support.Evidence) -> None:
     """Compare the public vLLM RMSNorm path with a Torch reference on DCU0."""
-    prefix = candidate_bootstrap(config) + '\n' + device_contract(config) + '\n'
+    prefix = device_contract(config) + '\n'
     run_probe_container(
         config,
         evidence,
@@ -527,14 +492,12 @@ def vllm_phase(config: Config, evidence: support.Evidence) -> None:
     """Start vLLM, prove readiness, and issue three deterministic completions."""
     name = f'{config.container_prefix}-vllm'
     command = (
-        candidate_bootstrap(config)
-        + '\n'
-        + device_contract(config)
+        device_contract(config)
         + '\nexec vllm serve /models/qwen25 '
         + f'--host 127.0.0.1 --port {config.vllm_port} '
         + f'--served-model-name {config.served_model_name} '
         + '--tensor-parallel-size 1 --max-model-len 2048 '
-        + '--gpu-memory-utilization 0.5 --dtype auto --enforce-eager'
+        + '--gpu-memory-utilization 0.5 --dtype bfloat16 --enforce-eager'
     )
     arguments = common_container_args(config, name, 'host', True, model=True)
     arguments.extend(['--detach', config.base_image_id, '-ceu', command])
@@ -828,7 +791,7 @@ def post_audit(args: argparse.Namespace) -> int:
 test ! -e {config.remote_root} && test ! -L {config.remote_root}
 test ! -e {config.remote_run_root} && test ! -L {config.remote_run_root}
 test -z "$(docker ps -aq --filter label={config.owner_label}={config.owner_value})"
-test -z "$(pgrep -af '[d]ockerd.*z100l-d368|[v]llm.*{config.served_model_name}')"
+test -z "$(pgrep -af '[d]ockerd.*z100l-v085|[v]llm.*{config.served_model_name}')"
 test -z "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2)"
 if [ -e {config.remote_cache} ] || [ -L {config.remote_cache} ]; then
   test -d {config.remote_cache}

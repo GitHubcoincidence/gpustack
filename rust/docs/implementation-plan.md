@@ -2077,6 +2077,19 @@ D375据此排除当前候选，状态改为`z100l_compatible_kernel_candidate_pe
 而是选择明确包含Z100L目标架构内核的候选，或重新编译匹配的`vllm_hcu`后从D368四级门重新验证；
 任何新镜像运行仍须新的只读preflight和独立授权。
 
+D376选择SourceFind的DTK 25.04.1/vLLM 0.8.5 Z100候选作为第二条低成本验证路径。registry只读核验已经
+冻结linux/amd64 manifest digest、config/image ID、28层和6,633,316,596字节压缩层总量；它不在主
+Docker中，正式流程只允许独立dockerd按digest拉入全新的`dtk25.04.1-vllm0.8.5-z100l-v085`
+缓存。GPUWorks只明确声明Z100，Z100L共享gfx906只能支持“值得验证”，不能提前记为兼容。
+
+候选2禁止沿用候选1的Triton wheel、`sitecustomize.py`和`VLLM_HCU_*`强制配置，直接运行镜像自带
+Torch、Triton和vLLM路径。工具继续执行无卡包元数据、单DCU Torch/Triton、公共vLLM RMSNorm数值
+对照和Qwen2.5-0.5B健康/模型发现/三次推理；DCU1保持不可见且空闲。运行身份改为独立端口23250、
+`z100l-v085`目录/标签/进程模式，旧31GB缓存和D375证据不得覆盖或删除。代码同步106并通过Linux
+self-test后，先运行最终HEAD的只读preflight；它只检查registry、模型、设备、空间、主Docker基线和
+空闲状态，不拉镜像、不启动容器。preflight通过仍停在授权门；只有用户明确批准，才能拉取6.63GB
+压缩镜像并使用DCU0。若候选2失败，再启动已审计的`z100-vllm` gfx906源码构建，不并行扩大变量。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

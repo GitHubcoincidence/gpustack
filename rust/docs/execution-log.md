@@ -9553,3 +9553,15 @@
   主Docker、DCU0/DCU1、端口、进程和临时目录恢复基线，31GB缓存保留。D375排除当前候选，状态为
   `z100l_compatible_kernel_candidate_pending`；下一步寻找明确编译Z100L内核的镜像或重编译
   `vllm_hcu`，不得直接构建派生Runner或进入Managed attempt 8。
+
+- 候选2只读调研：海光节点通过官方SourceFind registry读取
+  `vllm:0.8.5-ubuntu22.04-dtk25.04.1-py3.10`清单成功；固定manifest digest为
+  `sha256:92edff609d044adf5e2b7d42828c34df68e50e95aec3476907628bcd6711959b`，config/image ID为
+  `sha256:4fb54ad6960d23a4166126b5b8186bbc671862e53f8709e70886e11be9d8ffc9`，平台linux/amd64，
+  28层、压缩总量6,633,316,596字节（约6.63GB/6.18GiB）。主Docker未缓存该镜像，本次未拉取、
+  未启动容器、未使用DCU。公开GPUWorks目录把此tag用于Z100而非Z100L，故只接受为gfx906候选。
+- D376工具改造：`m8acc5h_z100l_106`切换到独立`z100l-v085`运行身份和缓存；移除候选1的Triton/
+  sitecustomize覆盖与HCU强制开关；preflight改为按不可变digest验证远端manifest、config digest、平台、
+  层数和压缩大小，不要求候选预先存在于主Docker。模型、单卡设备注入、四级诊断、finally/watchdog/
+  post-audit边界保持不变。当前状态为`z100l_v085_tool_verification_pending`；代码提交、106 Linux
+  self-test和最终HEAD只读preflight完成前，不得申请或执行真实镜像拉取与DCU诊断。

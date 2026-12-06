@@ -18,35 +18,23 @@ class Config:
 
         self.base_image_tag = (
             'harbor.sourcefind.cn:5443/hcu/admin/base/'
-            'vllm:0.21.0-ubuntu22.04-dtk2604-py3.10'
+            'vllm:0.8.5-ubuntu22.04-dtk25.04.1-py3.10'
         )
         self.base_image_id = (
-            'sha256:46e8dc8f78ef6378b499cd31d4ca72992b45ba12e21cbbe0fb06a50187db0dc0'
+            'sha256:4fb54ad6960d23a4166126b5b8186bbc671862e53f8709e70886e11be9d8ffc9'
         )
         self.base_image_digest = (
             'harbor.sourcefind.cn:5443/hcu/admin/base/'
             'vllm@sha256:'
-            '42450e69ac1b74c48b10f1990b762b2823a85cb36590a96b27cdc6387c0bc212'
+            '92edff609d044adf5e2b7d42828c34df68e50e95aec3476907628bcd6711959b'
         )
-        self.triton_wheel = PurePosixPath(
-            '/data/deploy/triton-gfx906-wheel/'
-            'triton-3.5.0+git34747741-cp310-cp310-linux_x86_64.whl'
-        )
-        self.triton_wheel_sha256 = (
-            '0b8d62adcb5e8513befa0a0381effebc13fd98e340009ea524f7ee9c77909de0'
-        )
-        self.sitecustomize = PurePosixPath(
-            '/data/deploy/triton-gfx906-source/sitecustomize.py'
-        )
-        self.sitecustomize_sha256 = (
-            '8742a84469e4baa55e43e8aed5686170b186f1a8cb65b987ed66ebb949904014'
-        )
+        self.base_image_compressed_bytes = 6_633_316_596
 
         self.model_path = PurePosixPath('/data/models/gpupilot-qwen25-05b')
         self.model_manifest = self.repo / 'rust/fixtures/m8acc5h/qwen25-05b.sha256'
         self.model_file_count = 10
         self.model_total_bytes = 999602609
-        self.served_model_name = 'd368-qwen25-05b'
+        self.served_model_name = 'z100l-v085-qwen25-05b'
 
         self.accelerator_index = 0
         self.accelerator_stable_id = 'GPU-6f0cb08eb50618c1'
@@ -62,21 +50,23 @@ class Config:
         ]
         self.hyhal_path = PurePosixPath('/usr/local/hyhal')
 
-        self.container_prefix = 'gpustack-rust-z100l-d368'
-        self.owner_label = 'io.gpustack.z100l-d368-owner'
-        self.owner_value = 'm8acc5h-z100l-d368'
-        self.vllm_port = 23150
-        self.remote_root = PurePosixPath('/data/gpustack-rust-worker/z100l-d368')
-        self.remote_run_root = PurePosixPath('/run/gpustack-rust-z100l-d368')
+        self.container_prefix = 'gpustack-rust-z100l-v085'
+        self.owner_label = 'io.gpustack.z100l-v085-owner'
+        self.owner_value = 'm8acc5h-z100l-v085'
+        self.vllm_port = 23250
+        self.remote_root = PurePosixPath('/data/gpustack-rust-worker/z100l-v085')
+        self.remote_run_root = PurePosixPath('/run/gpustack-rust-z100l-v085')
         self.remote_cache = PurePosixPath(
             '/data/gpustack-rust-worker/image-cache/'
-            'dtk26.04-vllm0.21.0-z100l-d368'
+            'dtk25.04.1-vllm0.8.5-z100l-v085'
         )
         self.remote_docker_data = self.remote_cache / 'docker-data'
         self.remote_docker_exec = self.remote_run_root / 'docker-exec'
         self.remote_docker_socket = self.remote_run_root / 'docker.sock'
         self.remote_docker_pid = self.remote_run_root / 'dockerd.pid'
-        self.authorization_stage = 'M8-ACC.5H-Z100L-runner-diagnostic-window'
+        self.authorization_stage = (
+            'M8-ACC.5H-Z100L-vLLM-0.8.5-diagnostic-window'
+        )
 
     def probe_files(self) -> List[Path]:
         """Return the local probe files copied into the protected run root."""
