@@ -8,7 +8,7 @@ readonly REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
 # shellcheck disable=SC1091
 source "$REPO_ROOT/hack/lib/init.sh"
 
-printf '[1/4] Python and shell syntax\n'
+printf '[1/5] Python and shell syntax\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import sys
 from pathlib import Path
@@ -20,7 +20,7 @@ for script in "$SCRIPT_DIR"/*.sh; do
   bash -n "$script"
 done
 
-printf '[2/4] frozen identities\n'
+printf '[2/5] frozen identities\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import sys
 
@@ -37,9 +37,10 @@ assert config.base_image_digest.endswith(
 )
 assert config.base_image_compressed_bytes == 19_074_775_146
 assert config.minimum_data_available_bytes == 220_000_000_000
+assert config.minimum_post_lock_available_bytes == 140_000_000_000
 PY
 
-printf '[3/4] zero-device build recipe\n'
+printf '[3/5] zero-device build recipe\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import sys
 
@@ -68,7 +69,71 @@ assert '--network=host' in build
 assert f'--memory={config.build_memory_bytes}' in build
 PY
 
-printf '[4/4] generated remote inventory syntax\n'
+printf '[4/5] dependency-lock and cleanup contracts\n'
+python3 - "$SCRIPT_DIR" <<'PY'
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from config import Config
+import runtime_tool
+import support
+
+config = Config()
+lock_script = runtime_tool.dependency_lock_script(config)
+cleanup_script = runtime_tool.cleanup_script(config)
+post_script = runtime_tool.post_audit_script(config, True)
+for script in (lock_script, cleanup_script, post_script):
+    result = subprocess.run(
+        ['bash', '-n'],
+        input=script,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+assert '--device' not in lock_script
+assert '/dev/kfd' not in lock_script
+assert '/dev/dri' not in lock_script
+assert '--network=host' in lock_script
+assert '--network=none' in lock_script
+assert '--require-hashes' in lock_script
+assert config.base_image_digest in lock_script
+assert f'--data-root={config.remote_docker_data}' in lock_script
+assert 'rm -rf --one-file-system' in cleanup_script
+assert str(config.remote_cache) not in cleanup_script.split(
+    'rm -rf --one-file-system'
+)[-1]
+
+if os.name == 'nt':
+    support.private_file = lambda path: None
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    authorization = root / 'authorization.json'
+    authorization.write_text(
+        json.dumps(
+            {
+                'stage': config.authorization_stage,
+                'approved': True,
+                'expected_head': '1' * 40,
+                'preflight_manifest_sha256': '2' * 64,
+                'nonce': 'offline-self-test',
+            }
+        ),
+        encoding='utf-8',
+    )
+    authorization.chmod(0o600)
+    support.validate_authorization(
+        authorization, '1' * 40, '2' * 64, config.authorization_stage
+    )
+PY
+
+printf '[5/5] generated remote inventory syntax\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import subprocess
 import sys

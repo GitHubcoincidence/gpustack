@@ -1,0 +1,359 @@
+"""Generated remote programs for the zero-device dependency-lock window."""
+
+import shlex
+from typing import List
+
+from config import Config
+
+
+def shell_join(arguments: List[str]) -> str:
+    """Render one argv list without shell interpolation."""
+    return shlex.join(arguments)
+
+
+def docker_command(config: Config, *arguments: str) -> List[str]:
+    """Address only the isolated Docker daemon."""
+    return [
+        'docker',
+        f'--host=unix://{config.remote_docker_socket}',
+        *arguments,
+    ]
+
+
+def lock_generation_python() -> str:
+    """Return the remote lock generator that cross-checks pip and wheelhouse hashes."""
+    return r'''import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+report = json.loads((root / 'resolution.json').read_text(encoding='utf-8'))
+wheelhouse = root / 'wheelhouse'
+
+files = {}
+for path in sorted(wheelhouse.iterdir(), key=lambda item: item.name):
+    if not path.is_file() or path.is_symlink():
+        raise SystemExit(f'invalid wheelhouse entry: {path.name}')
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest in files:
+        raise SystemExit(f'duplicate wheelhouse digest: {digest}')
+    files[digest] = path.name
+
+packages = {}
+for item in report.get('install', []):
+    metadata = item.get('metadata') or {}
+    name = re.sub(r'[-_.]+', '-', metadata.get('name', '')).lower()
+    version = metadata.get('version', '')
+    hashes = (item.get('download_info') or {}).get('archive_info', {}).get(
+        'hashes', {}
+    )
+    digest = hashes.get('sha256')
+    if not name or not version or not digest:
+        raise SystemExit('resolution entry lacks name, version, or sha256')
+    if name in packages and packages[name] != (version, digest):
+        raise SystemExit(f'conflicting resolution for {name}')
+    if digest not in files:
+        raise SystemExit(f'resolved archive missing from wheelhouse: {name}')
+    packages[name] = (version, digest)
+
+resolved_hashes = {digest for _, digest in packages.values()}
+if resolved_hashes != set(files):
+    extra = sorted(set(files) - resolved_hashes)
+    missing = sorted(resolved_hashes - set(files))
+    raise SystemExit(f'wheelhouse/report mismatch extra={extra} missing={missing}')
+
+lines = [
+    f'{name}=={version} --hash=sha256:{digest}'
+    for name, (version, digest) in sorted(packages.items())
+]
+(root / 'resolved-requirements.txt').write_text(
+    '\n'.join(lines) + '\n', encoding='utf-8'
+)
+(root / 'wheelhouse.sha256').write_text(
+    ''.join(f'{digest}  wheelhouse/{files[digest]}\n' for digest in sorted(files)),
+    encoding='utf-8',
+)
+(root / 'lock-summary.json').write_text(
+    json.dumps(
+        {
+            'archive_count': len(files),
+            'package_count': len(packages),
+            'packages': {
+                name: {
+                    'archive': files[digest],
+                    'sha256': digest,
+                    'version': version,
+                }
+                for name, (version, digest) in sorted(packages.items())
+            },
+        },
+        indent=2,
+        sort_keys=True,
+    )
+    + '\n',
+    encoding='utf-8',
+)
+'''
+
+
+def cleanup_script(config: Config) -> str:
+    """Stop only the isolated daemon and remove incomplete lock state."""
+    socket = shlex.quote(str(config.remote_docker_socket))
+    run_root = shlex.quote(str(config.remote_run_root))
+    remote_root = shlex.quote(str(config.remote_root))
+    lock = shlex.quote(str(config.remote_lock))
+    lock_temp = shlex.quote(str(config.remote_lock_temp))
+    pidfile = shlex.quote(str(config.remote_docker_pid))
+    expected = [
+        f'--host=unix://{config.remote_docker_socket}',
+        f'--data-root={config.remote_docker_data}',
+        f'--exec-root={config.remote_docker_exec}',
+        f'--pidfile={config.remote_docker_pid}',
+    ]
+    expected_checks = '\n'.join(
+        f'''case "\n$argv\n" in
+  *$'\n'{shlex.quote(value)}$'\n'*) ;;
+  *) printf 'STOP: dockerd argv is missing %s\\n' {shlex.quote(value)} >&2; exit 1 ;;
+esac'''
+        for value in expected
+    )
+    docker = shell_join(
+        docker_command(
+            config,
+            'ps',
+            '-aq',
+            '--filter',
+            f'label={config.owner_label}={config.owner_value}',
+        )
+    )
+    return f'''set -o errexit -o nounset -o pipefail
+umask 077
+
+if [ -S {socket} ]; then
+  ids="$({docker})"
+  if [ -n "$ids" ]; then
+    {shell_join(docker_command(config, 'rm', '-f'))} $ids
+  fi
+fi
+
+if [ -f {pidfile} ]; then
+  pid="$(cat {pidfile})"
+  case "$pid" in (*[!0-9]*|'') printf 'STOP: invalid dockerd PID\\n' >&2; exit 1;; esac
+  if kill -0 "$pid" 2>/dev/null; then
+    test "$(readlink -f "/proc/$pid/exe")" = "$(readlink -f "$(command -v dockerd)")"
+    argv="$(tr '\0' '\n' < "/proc/$pid/cmdline")"
+{expected_checks}
+    kill -TERM "$pid"
+    for _ in $(seq 1 60); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 1
+    done
+    kill -0 "$pid" 2>/dev/null && {{ printf 'STOP: dockerd did not stop\\n' >&2; exit 1; }}
+  fi
+fi
+
+for path in {run_root} {lock_temp}; do
+  if [ -e "$path" ] || [ -L "$path" ]; then
+    test -d "$path" && test ! -L "$path"
+    case "$(readlink -f "$path")" in
+      {run_root}|{lock_temp}) ;;
+      *) printf 'STOP: cleanup path escaped: %s\\n' "$path" >&2; exit 1 ;;
+    esac
+    test "$({{ findmnt -rn -R -o TARGET "$path" || true; }} | wc -l)" -eq 0
+    rm -rf --one-file-system -- "$path"
+  fi
+done
+
+if [ -d {remote_root} ] && [ ! -e {lock}/.complete ]; then
+  test ! -L {remote_root}
+  test "$(readlink -f {remote_root})" = {remote_root}
+  test "$({{ findmnt -rn -R -o TARGET {remote_root} || true; }} | wc -l)" -eq 0
+  rm -rf --one-file-system -- {remote_root}
+fi
+printf 'dependency_lock_cleanup=PASS\n'
+'''
+
+
+def dependency_lock_script(config: Config) -> str:
+    """Create and verify a hashed wheelhouse without accelerator devices."""
+    source = str(config.source_root)
+    lock_temp = str(config.remote_lock_temp)
+    lock = str(config.remote_lock)
+    run_root = str(config.remote_run_root)
+    cache = str(config.remote_cache)
+    docker_data = str(config.remote_docker_data)
+    docker_exec = str(config.remote_docker_exec)
+    docker_socket = str(config.remote_docker_socket)
+    docker_pid = str(config.remote_docker_pid)
+    remote_root = str(config.remote_root)
+    resolve_command = (
+        '. /opt/dtk/env.sh >/dev/null 2>&1 && '
+        'python3 -m pip install --dry-run --ignore-installed '
+        '--only-binary=:all: --report /lock/resolution.json '
+        '-r /source/requirements/dcu-build.txt && '
+        'python3 -m pip download --only-binary=:all: '
+        '--dest /lock/wheelhouse -r /source/requirements/dcu-build.txt'
+    )
+    resolve = shell_join(
+        docker_command(
+            config,
+            'run',
+            '--rm',
+            '--name',
+            config.lock_container_name,
+            '--network=host',
+            f'--memory={config.build_memory_bytes}',
+            f'--memory-swap={config.build_memory_bytes}',
+            '--pids-limit=2048',
+            '--cap-drop=ALL',
+            '--security-opt=no-new-privileges:true',
+            '--label',
+            f'{config.owner_label}={config.owner_value}',
+            '--mount',
+            f'type=bind,src={source},dst=/source,readonly',
+            '--mount',
+            f'type=bind,src={lock_temp},dst=/lock',
+            config.base_image_digest,
+            'bash',
+            '-lc',
+            resolve_command,
+        )
+    )
+    verify_command = (
+        'python3 -m pip install --target /tmp/offline-verify '
+        '--no-index --find-links=/lock/wheelhouse --require-hashes '
+        '-r /lock/resolved-requirements.txt'
+    )
+    verify = shell_join(
+        docker_command(
+            config,
+            'run',
+            '--rm',
+            '--name',
+            f'{config.lock_container_name}-verify',
+            '--network=none',
+            f'--memory={config.build_memory_bytes}',
+            f'--memory-swap={config.build_memory_bytes}',
+            '--pids-limit=2048',
+            '--cap-drop=ALL',
+            '--security-opt=no-new-privileges:true',
+            '--label',
+            f'{config.owner_label}={config.owner_value}',
+            '--mount',
+            f'type=bind,src={lock_temp},dst=/lock,readonly',
+            config.base_image_digest,
+            'bash',
+            '-lc',
+            verify_command,
+        )
+    )
+    dockerd = shell_join(
+        [
+            'dockerd',
+            f'--host=unix://{docker_socket}',
+            f'--data-root={docker_data}',
+            f'--exec-root={docker_exec}',
+            f'--pidfile={docker_pid}',
+            '--bridge=none',
+            '--iptables=false',
+            '--ip-forward=false',
+            '--ip-masq=false',
+            '--log-level=error',
+        ]
+    )
+    pull = shell_join(docker_command(config, 'pull', config.base_image_digest))
+    inspect = shell_join(
+        docker_command(
+            config,
+            'image',
+            'inspect',
+            '--format',
+            '{{.Id}}',
+            config.base_image_digest,
+        )
+    )
+    generator = lock_generation_python()
+    return f'''set -o errexit -o nounset -o pipefail
+umask 077
+
+fail() {{ printf 'STOP: %s\\n' "$*" >&2; exit 1; }}
+test "$(hostname)" = {shlex.quote(config.hygon_hostname)}
+test "$(git -C {shlex.quote(source)} rev-parse HEAD)" = {shlex.quote(config.source_commit)}
+test -z "$(git -C {shlex.quote(source)} status --porcelain)"
+test "$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')" -ge {config.minimum_data_available_bytes}
+for path in {shlex.quote(remote_root)} {shlex.quote(run_root)}; do
+  test ! -e "$path" && test ! -L "$path"
+done
+
+install -d -m 0700 {shlex.quote(remote_root)} {shlex.quote(run_root)}
+if [ -e {shlex.quote(cache)} ] || [ -L {shlex.quote(cache)} ]; then
+  test -d {shlex.quote(cache)} && test ! -L {shlex.quote(cache)}
+  test "$(readlink -f {shlex.quote(cache)})" = {shlex.quote(cache)}
+  case "$(stat -c '%a:%u' {shlex.quote(cache)})" in 710:0) ;; *) fail 'cache metadata drifted' ;; esac
+else
+  install -d -m 0710 {shlex.quote(cache)}
+fi
+install -d -m 0700 {shlex.quote(docker_data)} {shlex.quote(docker_exec)} {shlex.quote(lock_temp)}
+install -d -m 0700 {shlex.quote(lock_temp + '/wheelhouse')}
+
+{dockerd} >{shlex.quote(run_root + '/dockerd.log')} 2>&1 &
+launcher_pid=$!
+for _ in $(seq 1 120); do
+  [ -S {shlex.quote(docker_socket)} ] && {shell_join(docker_command(config, 'info'))} >/dev/null 2>&1 && break
+  kill -0 "$launcher_pid" 2>/dev/null || fail 'isolated dockerd exited'
+  sleep 1
+done
+[ -S {shlex.quote(docker_socket)} ] || fail 'isolated Docker socket did not appear'
+
+{pull}
+image_id="$({inspect})"
+test "$image_id" = {shlex.quote(config.base_image_id)} || fail 'base image ID drifted'
+{resolve}
+
+python3 - {shlex.quote(lock_temp)} <<'PY'
+{generator}PY
+
+(cd {shlex.quote(lock_temp)} && sha256sum -c wheelhouse.sha256)
+{verify}
+
+printf '%s\\n' "$image_id" > {shlex.quote(lock_temp + '/base-image-id.txt')}
+printf '%s\\n' {shlex.quote(config.source_commit)} > {shlex.quote(lock_temp + '/source-commit.txt')}
+printf '%s\\n' {shlex.quote(config.triton_commit)} > {shlex.quote(lock_temp + '/triton-commit.txt')}
+sha256sum \
+  {shlex.quote(lock_temp + '/resolution.json')} \
+  {shlex.quote(lock_temp + '/resolved-requirements.txt')} \
+  {shlex.quote(lock_temp + '/wheelhouse.sha256')} \
+  {shlex.quote(lock_temp + '/lock-summary.json')} \
+  > {shlex.quote(lock_temp + '/lock-files.sha256')}
+printf 'complete\\n' > {shlex.quote(lock_temp + '/.complete')}
+chmod -R go-rwx {shlex.quote(lock_temp)}
+mv -- {shlex.quote(lock_temp)} {shlex.quote(lock)}
+
+available="$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')"
+test "$available" -ge {config.minimum_post_lock_available_bytes} || fail 'post-lock space is below build gate'
+printf 'base_image_id=%s\\n' "$image_id"
+printf 'post_lock_available_bytes=%s\\n' "$available"
+printf 'dependency_lock=PASS\\n'
+'''
+
+
+def post_audit_script(config: Config, expect_complete: bool) -> str:
+    """Verify the persistent result and all ephemeral boundaries."""
+    expected = 'present' if expect_complete else 'absent'
+    complete_check = (
+        f'test -f {shlex.quote(str(config.remote_lock / ".complete"))}'
+        if expect_complete
+        else f'test ! -e {shlex.quote(str(config.remote_root))}'
+    )
+    return f'''set -o errexit -o nounset -o pipefail
+test "$(pgrep -af '[d]ockerd.*z100l-source-build|[p]ip.*dependency-lock' | wc -l)" -eq 0
+test ! -e {shlex.quote(str(config.remote_run_root))}
+{complete_check}
+test -d {shlex.quote(str(config.remote_cache))}
+test ! -L {shlex.quote(str(config.remote_cache))}
+test "$(stat -c '%a:%u' {shlex.quote(str(config.remote_cache))})" = '710:0'
+printf 'dependency_lock_state={expected}\n'
+printf 'post_audit=PASS\n'
+'''

@@ -28,7 +28,7 @@ def remote_script(config: Config) -> str:
             f'printf \'source_hash_{index}={digest}\\n\''
         )
     source_hash_script = '\n'.join(source_hashes)
-    reserved = [config.remote_root, config.remote_run_root, config.remote_cache]
+    reserved = [config.remote_root, config.remote_run_root]
     reserved_script = '\n'.join(
         f'''if [ -e {shlex_quote(str(path))} ] || [ -L {shlex_quote(str(path))} ]; then
   printf 'reserved_{index}=exists\\n'
@@ -56,6 +56,15 @@ printf 'triton_commit_http=%s\n' "$(curl --head --location --silent --show-error
 printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-source-build|[s]etup.py build_ext.*gfx906|[t]riton-gfx906-src' | wc -l)"
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
 {reserved_script}
+if [ -e {shlex_quote(str(config.remote_cache))} ] || [ -L {shlex_quote(str(config.remote_cache))} ]; then
+  test -d {shlex_quote(str(config.remote_cache))}
+  test ! -L {shlex_quote(str(config.remote_cache))}
+  test "$(readlink -f {shlex_quote(str(config.remote_cache))})" = {shlex_quote(str(config.remote_cache))}
+  printf 'cache_state=present\n'
+  printf 'cache_metadata=%s\n' "$(stat -c '%a:%u:%h' {shlex_quote(str(config.remote_cache))})"
+else
+  printf 'cache_state=absent\n'
+fi
 for tool in bash curl docker dockerd find git python3 readlink sha256sum stat tar; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf 'tool_%s=present\n' "$tool"
@@ -137,10 +146,19 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
     )
     for fact in ('target_processes', 'target_main_containers'):
         support.require(facts.get(fact) == '0', f'{fact} is not zero')
-    for index in range(3):
+    for index in range(2):
         support.require(
             facts.get(f'reserved_{index}') == 'unused',
             f'reserved path {index} is occupied',
+        )
+    support.require(
+        facts.get('cache_state') in ('absent', 'present'),
+        'cache state is invalid',
+    )
+    if facts.get('cache_state') == 'present':
+        support.require(
+            facts.get('cache_metadata', '').startswith('710:0:'),
+            'persistent cache metadata drifted',
         )
     for tool in (
         'bash',

@@ -80,6 +80,42 @@ def parse_key_values(value: str) -> Dict[str, str]:
     return parsed
 
 
+def validate_authorization(
+    path: Path, expected_head: str, preflight_sha256: str, stage: str
+) -> Dict[str, Any]:
+    """Bind one approval to the exact source and preflight evidence."""
+    private_file(path)
+    value = json.loads(path.read_text(encoding='utf-8'))
+    require(value.get('stage') == stage, 'authorization stage does not match')
+    require(value.get('approved') is True, 'authorization is not approved')
+    require(value.get('expected_head') == expected_head, 'authorization HEAD drifted')
+    require(
+        value.get('preflight_manifest_sha256') == preflight_sha256,
+        'authorization preflight identity drifted',
+    )
+    nonce = value.get('nonce')
+    require(isinstance(nonce, str) and nonce.strip(), 'authorization nonce is missing')
+    return value
+
+
+def verify_manifest(root: Path, expected_sha256: str) -> None:
+    """Verify sealed evidence before allowing a mutating stage."""
+    manifest = root / 'manifest.sha256'
+    require(
+        root.is_dir() and not root.is_symlink(), 'evidence directory is unavailable'
+    )
+    require(sha256_file(manifest) == expected_sha256, 'evidence identity drifted')
+    for line in manifest.read_text(encoding='utf-8').splitlines():
+        digest, name = line.split('  ', 1)
+        require('/' not in name and name != manifest.name, 'manifest entry is invalid')
+        target = root / name
+        require(
+            target.is_file() and not target.is_symlink(),
+            f'evidence file is unavailable: {name}',
+        )
+        require(sha256_file(target) == digest, f'evidence file drifted: {name}')
+
+
 class Evidence:
     """Create and seal one protected evidence directory."""
 
