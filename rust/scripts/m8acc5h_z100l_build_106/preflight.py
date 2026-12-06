@@ -49,7 +49,9 @@ printf 'source_version=%s\n' "$(tr -d '\\r\\n' < {shlex_quote(str(config.source_
 {source_hash_script}
 docker manifest inspect --verbose {shlex_quote(config.base_image_digest)} | python3 -c 'import base64,json,sys; outer=json.load(sys.stdin); descriptor=outer["Descriptor"]; manifest=json.loads(base64.b64decode(outer["Raw"])); print("registry_digest="+descriptor["digest"]); print("registry_architecture="+descriptor["platform"]["architecture"]); print("registry_os="+descriptor["platform"]["os"]); print("registry_config_digest="+manifest["config"]["digest"]); print("registry_layers="+str(len(manifest["layers"]))); print("registry_compressed_bytes="+str(sum(layer["size"] for layer in manifest["layers"])))'
 printf 'torch_wheel_http=%s\n' "$(curl --head --location --silent --show-error --output /dev/null --write-out '%{{http_code}}' {shlex_quote(config.torch_wheel_url)})"
+printf 'torch_wheel_bytes=%s\n' "$(curl --head --location --silent --show-error {shlex_quote(config.torch_wheel_url)} | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {{value=$2}} END {{print value}}')"
 printf 'vendor_triton_wheel_http=%s\n' "$(curl --head --location --silent --show-error --output /dev/null --write-out '%{{http_code}}' {shlex_quote(config.vendor_triton_wheel_url)})"
+printf 'vendor_triton_wheel_bytes=%s\n' "$(curl --head --location --silent --show-error {shlex_quote(config.vendor_triton_wheel_url)} | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {{value=$2}} END {{print value}}')"
 printf 'triton_commit_http=%s\n' "$(curl --head --location --silent --show-error --output /dev/null --write-out '%{{http_code}}' https://github.com/triton-lang/triton/commit/{config.triton_commit})"
 printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-source-build|[s]etup.py build_ext.*gfx906|[t]riton-gfx906-src' | wc -l)"
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
@@ -124,6 +126,15 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
         'triton_commit_http',
     ):
         support.require(facts.get(fact) == '200', f'{fact} is not 200')
+    support.require(
+        facts.get('torch_wheel_bytes') == str(config.torch_wheel_bytes),
+        'Torch wheel size drifted',
+    )
+    support.require(
+        facts.get('vendor_triton_wheel_bytes')
+        == str(config.vendor_triton_wheel_bytes),
+        'vendor Triton wheel size drifted',
+    )
     for fact in ('target_processes', 'target_main_containers'):
         support.require(facts.get(fact) == '0', f'{fact} is not zero')
     for index in range(3):

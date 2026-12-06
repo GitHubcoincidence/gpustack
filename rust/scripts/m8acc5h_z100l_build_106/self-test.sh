@@ -81,6 +81,8 @@ script = preflight.remote_script(Config())
 assert '/opt/hyhal' not in script
 assert 'hy-smi' not in script
 assert 'accelerator_gate=not-required-build-has-zero-device-mappings' in script
+assert 'torch_wheel_bytes=' in script
+assert 'vendor_triton_wheel_bytes=' in script
 result = subprocess.run(
     ['bash', '-n'],
     input=script,
