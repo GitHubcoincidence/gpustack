@@ -2108,6 +2108,25 @@ self-test后，先运行最终HEAD的只读preflight；它只检查registry、�
 源码构建预计需要约150GB临时空间和1.5至3小时，必须在构建前单独验证空间、网络、基础digest和
 构建缓存边界。构建成功不等于推理通过，推理授权也不能反向扩大到主Docker或DCU1。
 
+D378只读构建预检冻结了实际输入：DTK 26.04基础镜像manifest digest为
+`sha256:d1c08bf30382f6d8f49e0ad7130ceb4e3a31484ce4bdd3b1aeb7787b5d2fb14e`，linux/amd64、35层、
+压缩层19,074,775,146字节，config digest为
+`sha256:7c705c792272632949e3073c5b4e49b7575a991c9fe6fef7efe1ae0ffae6c940`；Torch与vendor Triton
+wheel分别为1,215,468,925和120,053,194字节。Triton v3.6.0固定为完整提交
+`7c56a5e40f7fd928dfd5c72902d5def0097db73a`，补丁和源码requirements均已哈希。
+
+当前构建门为`source_build_space_reclamation_authorization_pending`。三个已排除候选缓存的精确路径为：
+
+- `/data/gpustack-rust-worker/image-cache/dtk26.04-vllm0.18.1-e0901159`；
+- `/data/gpustack-rust-worker/image-cache/dtk26.04-vllm0.21.0-z100l-d368`；
+- `/data/gpustack-rust-worker/image-cache/dtk25.04.1-vllm0.8.5-z100l-v085`。
+
+它们合计占用92,400,238,592字节，均为root所有的非symlink目录，无活动dockerd/containerd、无mount。
+删除必须逐目录再次验证规范路径、所有者、链接数、活动进程和mount，删除后再验证三个路径不存在且
+`/data`可用字节不少于220,000,000,000。不得删除同级其他目录、长期证据、模型或主Docker数据。
+完成空间门后再实现并运行零设备映射的独立源码构建器；不得直接运行上游会映射`/dev/kfd`和整个
+`/dev/dri`的`build_triton_gfx906.sh`。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

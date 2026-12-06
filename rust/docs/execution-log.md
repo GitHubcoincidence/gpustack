@@ -9585,3 +9585,13 @@
   独立缓存保留约24,758,590,711字节、mode 0710/root所有。D377排除候选2，当前状态变更为
   `z100l_gfx906_source_build_planning`；下一步先冻结并构建明确面向gfx906的源码Runner，构建完成前不再
   申请DCU窗口，也不把海光标记为`runnable`。
+- D378只读构建预检：海光机上的源码树位于`/data/gpustack-rust-worker/z100-vllm-source`，为干净的
+  detached提交`ea1623ed98d4b08d25b0154c54e5d81e3a126cdc`/tag `0.1.3`，占约201MB；LICENSE和NOTICE
+  SHA-256分别为`c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4`和
+  `11cb646a1a2858890521e22cd9753d237d323bf33cbdc662a69d032f2a2e3a86`。基础镜像不在主Docker，
+  registry manifest可达并冻结为D378 digest；Torch/Triton直链均返回200和固定长度。
+- 空间门：`/data`总计295GB、当前约150GiB可用；根分区仅17GB可用，不能承载Docker临时数据。
+  三条被D367、D375和D377排除的独立缓存分别占34,074,173,440、33,150,103,552和
+  25,175,957,504字节，总计92,400,238,592字节；逐个复核为root所有非symlink目录、活动进程0、
+  mount 0。本轮未删除目录、未拉取基础镜像、未创建容器、未映射或使用DCU。状态为
+  `source_build_space_reclamation_authorization_pending`，需明确授权精确删除三个缓存后才能继续。
