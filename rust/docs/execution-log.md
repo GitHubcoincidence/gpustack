@@ -9613,3 +9613,21 @@
   源码构建进程为0，主Docker中原有历史容器未被删除。post-audit PASS，manifest文件SHA-256为
   `369643e25f9b19b874d172bcfcb6554ac799a6620b6d804ae39cac0d82abf779`。三个缓存只能通过重新下载
   固定digest恢复；当前状态为`source_build_harness_pending`。
+- D380工具实现：新增`m8acc5h_z100l_build_106`配置、证据、构建计划、Dockerfile生成器、只读preflight
+  和四段self-test。配方固定Z100 fork提交`ea1623ed98d4b08d25b0154c54e5d81e3a126cdc`/tag `0.1.3`/
+  版本文件`0.1.0.dev0`，不再沿用调研阶段对vLLM版本的推测；Triton固定提交
+  `7c56a5e40f7fd928dfd5c72902d5def0097db73a`。独立dockerd使用专用data-root且禁用bridge/iptables，
+  Docker build显式12GiB内存、`MAX_JOBS=4`和`PYTORCH_ROCM_ARCH=gfx906`，设备映射列表为空。
+- Linux self-test：106同步提交`1a231fe31e5dbf8c235768bd2fc178a174b6a07a`后，Python/shell语法、冻结
+  身份、零设备配方和生成远端脚本四组均PASS。首次preflight a1同样PASS，manifest为
+  `a54d03f55ecbd62dfd3a6b26a1c0f87233c1ba106b559f27770da7b691fbf9d3`；随后为防止大文件下载中途
+  才发现漂移，增加两个厂商wheel的HTTP Content-Length精确门，因此a1只保留为superseded证据。
+- 最终代码HEAD`de1522e0`的self-test再次PASS。preflight a2为PASS：`/data`可用
+  253,434,241,024字节、可用内存130,640,834,560字节；源码提交、tag、版本和九个关键文件哈希一致；
+  基础镜像manifest/config、35层和19,074,775,146字节一致；Torch/Triton wheel分别返回HTTP 200且
+  Content-Length为1,215,468,925/120,053,194字节；三个预留路径、目标进程和目标容器均为零。a2
+  manifest文件SHA-256为`f5736edb6413b69d451bd55757e5255fb2f006f306d5a1c67553ebc50b91e457`。
+- 当前停止点：只读工具和构建配方已验证，但尚未拉取基础镜像、创建独立dockerd、下载依赖或编译；
+  `requirements/common.txt`包含范围依赖，正式构建前还需生成逐文件哈希固定的wheelhouse和解析报告。
+  状态为`source_build_executor_and_dependency_lock_pending`；本次文档提交改变HEAD后，a2不得直接用于
+  写操作授权。

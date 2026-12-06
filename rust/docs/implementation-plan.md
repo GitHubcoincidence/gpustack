@@ -2131,6 +2131,22 @@ Docker快照哈希前后一致。`/data`可用空间从161,051,119,616字节增�
 运行上游会映射`/dev/kfd`和整个`/dev/dri`的`build_triton_gfx906.sh`。构建工具仍须先通过只读
 preflight，真实拉取约19.07GB压缩基础镜像和1.5至3小时构建作为单独执行步骤记录。
 
+D380已新增`rust/scripts/m8acc5h_z100l_build_106/`只读工具组。固定输入包括Z100 fork提交、DTK基础
+镜像digest/config、Triton提交、九个关键源码文件哈希以及两个厂商wheel的URL和字节数；生成的
+Dockerfile显式使用`PYTORCH_ROCM_ARCH=gfx906`，独立dockerd使用专用data-root/exec-root/Socket，
+构建计划的设备映射为空。构建期不读取`hy-smi`、不要求DCU空闲，也不映射`/dev/kfd`或`/dev/dri`。
+
+最终只读preflight a2绑定代码HEAD`de1522e0`并PASS：`/data`可用253,434,241,024字节、可用内存
+130,640,834,560字节；基础镜像35层/19,074,775,146字节和两个wheel的1,215,468,925/
+120,053,194字节均与冻结值一致；三个预留路径、目标进程和目标主Docker容器均为零。其manifest文件
+SHA-256为`f5736edb6413b69d451bd55757e5255fb2f006f306d5a1c67553ebc50b91e457`。
+
+当前状态为`source_build_executor_and_dependency_lock_pending`。`requirements/common.txt`仍含范围依赖，
+不得让长时间正式构建直接在线解析后就宣称可复现；下一步应先在独立dockerd拉取固定基础digest，
+解析并下载wheelhouse、记录逐文件SHA-256和解析报告，再让正式Docker build离线使用该wheelhouse。
+基础镜像拉取和依赖锁定会写入约88.5GB展开镜像及依赖缓存，必须作为新的独立执行步骤；a2在本次
+治理记录改变HEAD后只保留为工具验证证据，不能直接作为写操作授权依据。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
