@@ -2090,6 +2090,24 @@ self-test后，先运行最终HEAD的只读preflight；它只检查registry、�
 空闲状态，不拉镜像、不启动容器。preflight通过仍停在授权门；只有用户明确批准，才能拉取6.63GB
 压缩镜像并使用DCU0。若候选2失败，再启动已审计的`z100-vllm` gfx906源码构建，不并行扩大变量。
 
+候选2 formal a1在Torch/Triton门返回`unsupported target: 'gfx906'`并按分级协议退出；RMSNorm和模型
+门均未执行。D377把后续路线切换为源码构建，不再继续按镜像名称猜测兼容性。构建分为五个独立门：
+
+1. 冻结`sibadaaa/z100-vllm` `gfx906/main`提交`ea1623ed98d4b08d25b0154c54e5d81e3a126cdc`、
+   Apache-2.0/NOTICE、DTK 26.04基础镜像digest及所有外部wheel SHA-256；复核源码无预置二进制和
+   构建脚本不修改宿主系统。
+2. 在`/data`独立构建目录和独立Docker data-root中，按`PYTORCH_ROCM_ARCH=gfx906`构建匹配Torch、
+   修订Triton 3.6和vLLM 0.11.2扩展。不得使用宿主Python、主Docker未知缓存或未经哈希的依赖。
+3. 产出linux/amd64不可变镜像，记录image ID/RepoDigest或OCI digest、完整包清单、扩展ELF/架构审计、
+   SBOM、源码提交和构建日志；构建期不映射DCU，因此不需要设备维护窗口。
+4. 用新镜像重新执行D368四级门：无卡元数据、DCU0 Torch/Triton、vLLM RMSNorm数值对照和
+   Qwen2.5-0.5B健康/模型发现/三次推理，同时证明DCU1不可见且空闲。
+5. 四级门通过后才把镜像作为显式Runner输入重新进入Managed完整状态链；该门通过后海光才能从
+   `discoverable + schedulable + injection verified`提升为`runnable`。随后才实现D345自动catalog选择。
+
+源码构建预计需要约150GB临时空间和1.5至3小时，必须在构建前单独验证空间、网络、基础digest和
+构建缓存边界。构建成功不等于推理通过，推理授权也不能反向扩大到主Docker或DCU1。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

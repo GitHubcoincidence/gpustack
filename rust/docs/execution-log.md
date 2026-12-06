@@ -9565,3 +9565,23 @@
   层数和压缩大小，不要求候选预先存在于主Docker。模型、单卡设备注入、四级诊断、finally/watchdog/
   post-audit边界保持不变。当前状态为`z100l_v085_tool_verification_pending`；代码提交、106 Linux
   self-test和最终HEAD只读preflight完成前，不得申请或执行真实镜像拉取与DCU诊断。
+- 候选2工具与只读门：提交`a058ba53281523575a4e96c3b1bedcbaacb8aa28`、
+  `53ff9a0bc49e2a64b728e86851d552683be873f8`和`b28daf55cd127c0c34b74e0c1bfb35c61623142d`
+  已推送并同步106；Linux五段self-test最终PASS。preflight a1绑定最终HEAD并PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-v085-preflight-20261206-a1`，manifest
+  文件SHA-256为`9b6168c08fa3b911d3c8c2f0ddd95a94343bf4f9bce9a52d8a36c23fba8245ef`。registry身份、
+  999,602,609字节/10文件模型、约186GB可用空间、两张空闲DCU、主Docker基线和全新目标路径均通过。
+- formal a1：用户明确授权只使用DCU0、DCU1不可见且空闲、独立dockerd和完整回滚。候选按固定digest
+  拉入全新缓存，无卡元数据门通过：Torch `2.4.1+das.opt1.dtk25041`、Triton
+  `3.0.0+das.opt1.dtk25041`、vLLM `0.8.5.post1+das.opt1.dtk25041`，无独立`vllm-hcu`包。单DCU
+  Torch/Triton门在首次编译确定性加法kernel时由`triton/backends/hcu/compiler.py`返回
+  `unsupported target: 'gfx906'`和`PassManager::run failed`，结果为`FAIL/torch_triton`；按冻结门没有
+  进入RMSNorm、权重加载或推理。formal manifest为
+  `d378fba53418d01fe3c626d75c5a7ee8e079511f02c38c50898bcd993a93153e`。
+- 恢复与裁决：watchdog cleanup PASS，manifest为
+  `bcabe6445d74ff7d5e4c4c0463f42ebafdc9e9dbd894663b9524d946e42ccfa5`；独立post-audit PASS，
+  manifest为`53296150ea7a725a9b35eb8f1cef6236af48bc97b1e42614068396aca8b9b490`。主Docker清单逐字等于
+  preflight，两张DCU回到0%显存/0%利用率，端口23250、进程和临时目录归零，一次性授权已退役。
+  独立缓存保留约24,758,590,711字节、mode 0710/root所有。D377排除候选2，当前状态变更为
+  `z100l_gfx906_source_build_planning`；下一步先冻结并构建明确面向gfx906的源码Runner，构建完成前不再
+  申请DCU窗口，也不把海光标记为`runnable`。
