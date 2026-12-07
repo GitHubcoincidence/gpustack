@@ -385,6 +385,17 @@ def dependency_lock_script(config: Config) -> str:
             config.base_image_digest,
         )
     )
+    lock_manifest = shell_join(
+        [
+            'sha256sum',
+            'resolution.json',
+            'resolver-build.txt',
+            'resolved-requirements.txt',
+            'vendor-overrides.txt',
+            'wheelhouse.sha256',
+            'lock-summary.json',
+        ]
+    )
     generator = lock_generation_python()
     return f'''set -o errexit -o nounset -o pipefail
 umask 077
@@ -434,14 +445,7 @@ python3 - {shlex.quote(lock_temp)} {shlex.quote(torch_override_name)} {shlex.quo
 printf '%s\\n' "$image_id" > {shlex.quote(lock_temp + '/base-image-id.txt')}
 printf '%s\\n' {shlex.quote(config.source_commit)} > {shlex.quote(lock_temp + '/source-commit.txt')}
 printf '%s\\n' {shlex.quote(config.triton_commit)} > {shlex.quote(lock_temp + '/triton-commit.txt')}
-(cd {shlex.quote(lock_temp)} && sha256sum \
-  resolution.json \
-  resolver-build.txt \
-  resolved-requirements.txt \
-  vendor-overrides.txt \
-  wheelhouse.sha256 \
-  lock-summary.json \
-  > lock-files.sha256)
+(cd {shlex.quote(lock_temp)} && {lock_manifest} > lock-files.sha256)
 printf 'complete\\n' > {shlex.quote(lock_temp + '/.complete')}
 chmod -R go-rwx {shlex.quote(lock_temp)}
 mv -- {shlex.quote(lock_temp)} {shlex.quote(lock)}
