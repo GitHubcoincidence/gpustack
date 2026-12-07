@@ -37,6 +37,11 @@ else
 fi'''
         for index, path in enumerate(reserved)
     )
+    curl_head = (
+        'curl --head --location --silent --show-error '
+        '--connect-timeout 30 --max-time 180 --retry 2 '
+        '--retry-all-errors --retry-delay 5'
+    )
     return f'''set -o errexit -o nounset -o pipefail
 printf 'hostname=%s\n' "$(hostname)"
 printf 'architecture=%s\n' "$(uname -m)"
@@ -47,12 +52,12 @@ printf 'source_tag=%s\n' "$(git -C {shlex_quote(str(config.source_root))} descri
 printf 'source_dirty_files=%s\n' "$(git -C {shlex_quote(str(config.source_root))} status --porcelain | wc -l)"
 printf 'source_version=%s\n' "$(tr -d '\\r\\n' < {shlex_quote(str(config.source_root / 'vllm/VERSION'))})"
 {source_hash_script}
-docker manifest inspect --verbose {shlex_quote(config.base_image_digest)} | python3 -c 'import base64,json,sys; outer=json.load(sys.stdin); descriptor=outer["Descriptor"]; manifest=json.loads(base64.b64decode(outer["Raw"])); print("registry_digest="+descriptor["digest"]); print("registry_architecture="+descriptor["platform"]["architecture"]); print("registry_os="+descriptor["platform"]["os"]); print("registry_config_digest="+manifest["config"]["digest"]); print("registry_layers="+str(len(manifest["layers"]))); print("registry_compressed_bytes="+str(sum(layer["size"] for layer in manifest["layers"])))'
-printf 'torch_wheel_http=%s\n' "$(curl --head --location --silent --show-error --output /dev/null --write-out '%{{http_code}}' {shlex_quote(config.torch_wheel_url)})"
-printf 'torch_wheel_bytes=%s\n' "$(curl --head --location --silent --show-error {shlex_quote(config.torch_wheel_url)} | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {{value=$2}} END {{print value}}')"
-printf 'vendor_triton_wheel_http=%s\n' "$(curl --head --location --silent --show-error --output /dev/null --write-out '%{{http_code}}' {shlex_quote(config.vendor_triton_wheel_url)})"
-printf 'vendor_triton_wheel_bytes=%s\n' "$(curl --head --location --silent --show-error {shlex_quote(config.vendor_triton_wheel_url)} | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {{value=$2}} END {{print value}}')"
-printf 'triton_commit_http=%s\n' "$(curl --head --location --silent --show-error --output /dev/null --write-out '%{{http_code}}' https://github.com/triton-lang/triton/commit/{config.triton_commit})"
+timeout 300 docker manifest inspect --verbose {shlex_quote(config.base_image_digest)} | python3 -c 'import base64,json,sys; outer=json.load(sys.stdin); descriptor=outer["Descriptor"]; manifest=json.loads(base64.b64decode(outer["Raw"])); print("registry_digest="+descriptor["digest"]); print("registry_architecture="+descriptor["platform"]["architecture"]); print("registry_os="+descriptor["platform"]["os"]); print("registry_config_digest="+manifest["config"]["digest"]); print("registry_layers="+str(len(manifest["layers"]))); print("registry_compressed_bytes="+str(sum(layer["size"] for layer in manifest["layers"])))'
+printf 'torch_wheel_http=%s\n' "$({curl_head} --output /dev/null --write-out '%{{http_code}}' {shlex_quote(config.torch_wheel_url)})"
+printf 'torch_wheel_bytes=%s\n' "$({curl_head} {shlex_quote(config.torch_wheel_url)} | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {{value=$2}} END {{print value}}')"
+printf 'vendor_triton_wheel_http=%s\n' "$({curl_head} --output /dev/null --write-out '%{{http_code}}' {shlex_quote(config.vendor_triton_wheel_url)})"
+printf 'vendor_triton_wheel_bytes=%s\n' "$({curl_head} {shlex_quote(config.vendor_triton_wheel_url)} | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {{value=$2}} END {{print value}}')"
+printf 'triton_commit_http=%s\n' "$({curl_head} --output /dev/null --write-out '%{{http_code}}' https://github.com/triton-lang/triton/commit/{config.triton_commit})"
 printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-source-build|[s]etup.py build_ext.*gfx906|[t]riton-gfx906-src' | wc -l)"
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
 {reserved_script}
@@ -65,7 +70,7 @@ if [ -e {shlex_quote(str(config.remote_cache))} ] || [ -L {shlex_quote(str(confi
 else
   printf 'cache_state=absent\n'
 fi
-for tool in bash curl docker dockerd find git python3 readlink sha256sum stat tar; do
+for tool in bash curl docker dockerd find git python3 readlink sha256sum stat tar timeout; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf 'tool_%s=present\n' "$tool"
   else
@@ -177,6 +182,7 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
         'sha256sum',
         'stat',
         'tar',
+        'timeout',
     ):
         support.require(facts.get(f'tool_{tool}') == 'present', f'{tool} is missing')
     support.require(
@@ -234,7 +240,7 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
         support.private_file(config.ssh_key_file)
 
         failed_step = 'remote_host'
-        remote = support.remote(config, remote_script(config), timeout=300)
+        remote = support.remote(config, remote_script(config), timeout=900)
         evidence.text('remote-inventory.stdout', remote.stdout)
         evidence.text('remote-inventory.stderr', remote.stderr)
         support.require(remote.returncode == 0, 'remote inventory failed')

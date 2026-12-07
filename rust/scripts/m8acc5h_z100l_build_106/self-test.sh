@@ -150,6 +150,8 @@ assert 'hy-smi' not in script
 assert 'accelerator_gate=not-required-build-has-zero-device-mappings' in script
 assert 'torch_wheel_bytes=' in script
 assert 'vendor_triton_wheel_bytes=' in script
+assert 'timeout 300 docker manifest inspect' in script
+assert '--connect-timeout 30 --max-time 180 --retry 2' in script
 result = subprocess.run(
     ['bash', '-n'],
     input=script,

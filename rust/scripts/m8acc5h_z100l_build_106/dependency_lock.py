@@ -113,7 +113,7 @@ def run_lock(
 
         state['failed_step'] = 'pre_mutation_gate'
         facts_result = evidence_remote(
-            config, evidence, 'pre-mutation-facts', preflight.remote_script(config), 300
+            config, evidence, 'pre-mutation-facts', preflight.remote_script(config), 900
         )
         support.require(facts_result.returncode == 0, 'pre-mutation inventory failed')
         facts = support.parse_key_values(facts_result.stdout)
