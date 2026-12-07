@@ -9631,3 +9631,35 @@
   `requirements/common.txt`包含范围依赖，正式构建前还需生成逐文件哈希固定的wheelhouse和解析报告。
   状态为`source_build_executor_and_dependency_lock_pending`；本次文档提交改变HEAD后，a2不得直接用于
   写操作授权。
+
+### 2026-12-07：D381 gfx906依赖锁执行器与最终只读门
+
+- 实现：提交`43efea9c263216c272b314108cddb30f143f9cb6`新增`dependency_lock.py`、
+  `runtime_tool.py`、`dependency-lock.sh`和`watchdog.sh`。执行器在独立dockerd中按D380固定digest
+  拉取基础镜像，联网生成pip解析报告和仅二进制wheelhouse，再生成带逐文件SHA-256的
+  `resolved-requirements.txt`并在无网络容器中执行`--require-hashes`安装复核；设备映射始终为空。
+- 恢复加固：提交`e47eded91e69d77ea139499c4ec3e731ec8c4a9e`区分缓存不存在与安全复用时的
+  空间门，处理陈旧Socket、流式哈希和镜像entrypoint，并确保失败时删除不完整依赖锁、保留身份完整
+  的基础镜像缓存。五段Linux self-test全部PASS；cleanup dry-run证据位于
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-source-build-cleanup-dry-20261206-a1`，
+  manifest文件SHA-256为`38740953ba99510ac042b43d977f6691e6f718675786dcd3b777c5be9c6ac383e`。
+- 网络边界：代码HEAD`43efea9c`上的只读preflight a3为PASS，manifest文件SHA-256为
+  `af80a06f791f82ab16c9a2379c1aa8dc1e7a32fe9502504f4542009e9c0929f7`。后续a4因106到海光的SSH
+  探测超过300秒而STOP，未生成远端inventory且没有远端写入；其manifest文件SHA-256为
+  `7cc3d5876e9c4a423777115e4f8d9a6af543d6767a56425dbfd593fbca8764bd`。提交
+  `11c5efc2d43a05d04903450f5c37281640bedd44`把curl、registry和整体SSH探测限制为有界超时，未降低
+  digest或Content-Length门。
+- 最终只读复核：a5因离线bundle只快进本地分支、106的`origin/codex/rust-worker`仍指向旧提交而在
+  source门STOP；未进入远端inventory或任何写入，manifest文件SHA-256为
+  `b70615e7d4ac8fd880ac36b53c5b1b3925366a4494857480d15b5abbc8b3c92b`。用`git ls-remote`确认GitHub
+  分支与本地HEAD均为`11c5efc2`后条件更新远端跟踪引用，a6随后PASS。
+- a6证据：路径为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-source-build-preflight-20261207-a6`，
+  manifest文件SHA-256为`617a3fb701b0595e83c59c79e1b70c277fd33534d96c3eb9d68a4cb0809ba4f7`。
+  `/data`可用253,434,241,024字节、内存可用130,496,499,712字节、缓存状态`absent`、目标进程和主
+  Docker目标容器均为0；基础镜像仍为35层/19,074,775,146字节，两个wheel仍为
+  1,215,468,925/120,053,194字节，构建计划设备映射为空。证据清单逐项校验PASS。
+- 当前停止点：没有拉取基础镜像、没有创建独立dockerd、没有下载依赖、没有运行源码编译或使用DCU。
+  状态为`dependency_lock_final_head_preflight_pending`。本次文档提交改变HEAD后，需同步106并在最终HEAD
+  重跑self-test和全新只读preflight；其PASS后才能请求用户对
+  `M8-ACC.5H-Z100L-gfx906-dependency-lock`的独立写操作授权。

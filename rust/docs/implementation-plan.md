@@ -2147,6 +2147,23 @@ SHA-256为`f5736edb6413b69d451bd55757e5255fb2f006f306d5a1c67553ebc50b91e457`。
 基础镜像拉取和依赖锁定会写入约88.5GB展开镜像及依赖缓存，必须作为新的独立执行步骤；a2在本次
 治理记录改变HEAD后只保留为工具验证证据，不能直接作为写操作授权依据。
 
+D381已实现依赖锁执行器。联网阶段只在独立dockerd的固定基础镜像中运行解析器，输出pip解析报告并
+下载仅含二进制wheel的wheelhouse；工具随后按实际文件生成带SHA-256的
+`resolved-requirements.txt`，再用`--network=none`和`--require-hashes`验证完整离线安装。后续长编译
+只能消费这份依赖锁，不能重新在线解析。执行器和watchdog均不映射DCU，主Docker仅做前后只读快照；
+cleanup只保留身份完整的独立基础镜像缓存，依赖锁未完成时删除不完整输出。
+
+提交`43efea9c`实现执行器，`e47eded9`补强缓存复用、陈旧Socket和异常恢复，`11c5efc2`为registry与
+wheel探测增加有界超时。Linux五段self-test与cleanup dry-run均PASS。最终只读preflight a6绑定
+HEAD`11c5efc2`并PASS：`/data`可用253,434,241,024字节、可用内存130,496,499,712字节；源码、
+固定基础镜像、两个厂商wheel、预留路径和零设备门均一致，manifest文件SHA-256为
+`617a3fb701b0595e83c59c79e1b70c277fd33534d96c3eb9d68a4cb0809ba4f7`。
+
+当前状态为`dependency_lock_final_head_preflight_pending`。本次治理提交改变HEAD后，必须同步106、重跑
+self-test，并在新HEAD上执行全新的只读preflight；只有该门PASS且用户明确授权固定stage
+`M8-ACC.5H-Z100L-gfx906-dependency-lock`，才能启动基础镜像拉取和依赖锁窗口。该授权不包含源码
+长编译、DCU诊断或Managed部署；依赖锁成功后仍须单独实现并审核离线源码构建正式执行器。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
