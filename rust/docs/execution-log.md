@@ -9663,3 +9663,27 @@
   状态为`dependency_lock_final_head_preflight_pending`。本次文档提交改变HEAD后，需同步106并在最终HEAD
   重跑self-test和全新只读preflight；其PASS后才能请求用户对
   `M8-ACC.5H-Z100L-gfx906-dependency-lock`的独立写操作授权。
+
+### 2026-12-07：D382 dependency-lock attempt 1快照假漂移与恢复
+
+- 授权与入口：用户批准只执行依赖锁窗口，不包含DCU映射、主Docker写入或源码编译。一次性授权绑定
+  HEAD`2b5771bd205f0c929cc676de5cfa3cc5e1b02e64`和preflight a7 manifest文件SHA-256
+  `e32afdbf7427ed20e7c24ae1ab188c4aa2ebb9b3f7dee6b38cfe2a274e150069`，文件为0600、单链接。
+  supervisor在主执行器结束后无条件运行独立watchdog cleanup。
+- 停止结果：attempt 1在`pre_mutation_gate`比较主Docker原始JSON时返回
+  `GateError: main Docker identity drifted`；`window_entered=false`，授权仍未消费。因为finally中的第二次
+  原始比较也受同一问题影响，最终`failed_step`显示为`main_docker_post_audit`。formal证据位于
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-dependency-lock-20261207-a1`，manifest
+  文件SHA-256为`e32a3f7d64c53d3e6af1cf6ef51124562767c3c1aa3385d77ae96f46799c4583`。
+- 原因裁决：差异只来自同一容器的`Mounts`、`Labels`等逗号集合输出顺序；按D357既有语义规范化函数
+  重算后，`canonical_preflight_equals_pre_mutation=true`且
+  `canonical_pre_mutation_equals_post=true`，规范快照均为24,268字节。容器ID和镜像ID集合没有变化，
+  因此这是工具假失败而非主Docker真实漂移。
+- 恢复：formal post-audit确认`dependency_cache_state=absent`、`dependency_lock_state=absent`并PASS；
+  独立watchdog cleanup同样PASS，manifest文件SHA-256为
+  `3874095394479e3c05637531325c4b86d88189b53806c986f8ea82996dac383e`。没有拉取镜像、创建独立
+  dockerd、下载依赖或使用DCU。未消费授权移动到运行记录并退役，不能用于修复后的HEAD。
+- 修复：快照现在按ID和JSON键排序，并规范化`Labels`、`Mounts`、`Networks`和`Ports`集合；回归测试
+  固定不同字段顺序和集合顺序必须得到相同规范快照。真实记录增删或字段值变化仍会拒绝。
+- 当前停止点：`dependency_lock_final_head_preflight_pending`。提交并同步D382修复后，需重跑五段
+  self-test、最终HEAD只读preflight并创建新的绑定授权，才能重新进入依赖锁写入窗口。

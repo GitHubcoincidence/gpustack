@@ -2164,6 +2164,13 @@ self-test，并在新HEAD上执行全新的只读preflight；只有该门PASS且
 `M8-ACC.5H-Z100L-gfx906-dependency-lock`，才能启动基础镜像拉取和依赖锁窗口。该授权不包含源码
 长编译、DCU诊断或Managed部署；依赖锁成功后仍须单独实现并审核离线源码构建正式执行器。
 
+D382修正主Docker快照的表示层假漂移。formal attempt 1在窗口前门比较原始Docker JSON时，因同一
+容器的`Mounts`和`Labels`顺序变化而STOP；`window_entered=false`，授权未消费，远端构建根、缓存和
+依赖锁均不存在。使用D357已接受的规范化规则重算后，a7、窗口前和窗口后三份快照完全相等。修复把
+记录和字段按稳定身份排序，并规范化`Labels`、`Mounts`、`Networks`和`Ports`集合；容器/镜像增删和
+字段值变化仍会失败关闭。旧授权已退役，当前仍为`dependency_lock_final_head_preflight_pending`；
+必须以包含D382的最终HEAD重新自测、preflight和授权，不得直接重用attempt 1。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

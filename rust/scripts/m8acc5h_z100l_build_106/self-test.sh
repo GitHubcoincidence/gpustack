@@ -133,6 +133,20 @@ with tempfile.TemporaryDirectory() as directory:
     support.validate_authorization(
         authorization, '1' * 40, '2' * 64, config.authorization_stage
     )
+
+snapshot_a = '''[containers]
+{"ID":"container-a","Mounts":"/data,/opt","Labels":"z=1,a=2"}
+[images]
+{"ID":"sha256:image-a","Repository":"example.invalid/runner"}
+'''
+snapshot_b = '''[containers]
+{"Labels":"a=2,z=1","Mounts":"/opt,/data","ID":"container-a"}
+[images]
+{"Repository":"example.invalid/runner","ID":"sha256:image-a"}
+'''
+assert support.canonicalize_docker_snapshot(
+    snapshot_a
+) == support.canonicalize_docker_snapshot(snapshot_b)
 PY
 
 printf '[5/5] generated remote inventory syntax\n'

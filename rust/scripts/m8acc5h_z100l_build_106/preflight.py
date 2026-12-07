@@ -259,9 +259,12 @@ docker image ls --no-trunc --digests --format '{{json .}}' | sort
 ''',
             timeout=120,
         )
-        evidence.text('main-docker-baseline.stdout', baseline.stdout)
         evidence.text('main-docker-baseline.stderr', baseline.stderr)
         support.require(baseline.returncode == 0, 'main Docker snapshot failed')
+        evidence.text(
+            'main-docker-baseline.stdout',
+            support.canonicalize_docker_snapshot(baseline.stdout),
+        )
 
         status = 'PASS'
         failed_step = 'none'

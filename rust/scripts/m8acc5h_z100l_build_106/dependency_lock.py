@@ -22,7 +22,7 @@ def git_text(config: Config, *arguments: str) -> str:
 
 def main_docker_snapshot(config: Config) -> subprocess.CompletedProcess[str]:
     """Capture the main Docker identity without changing it."""
-    return support.remote(
+    result = support.remote(
         config,
         '''set -o errexit -o nounset -o pipefail
 printf '[containers]\n'
@@ -32,6 +32,9 @@ docker image ls --no-trunc --digests --format '{{json .}}' | sort
 ''',
         timeout=120,
     )
+    if result.returncode == 0:
+        result.stdout = support.canonicalize_docker_snapshot(result.stdout)
+    return result
 
 
 def evidence_remote(
@@ -118,17 +121,11 @@ def run_lock(
         support.require(facts_result.returncode == 0, 'pre-mutation inventory failed')
         facts = support.parse_key_values(facts_result.stdout)
         preflight.validate_remote_facts(config, facts)
-        baseline_result = evidence_remote(
-            config,
-            evidence,
-            'pre-mutation-main-docker',
-            '''set -o errexit -o nounset -o pipefail
-printf '[containers]\n'
-docker ps -a --no-trunc --format '{{json .}}' | sort
-printf '[images]\n'
-docker image ls --no-trunc --digests --format '{{json .}}' | sort
-''',
-            120,
+        baseline_result = main_docker_snapshot(config)
+        evidence.text('pre-mutation-main-docker.stdout', baseline_result.stdout)
+        evidence.text('pre-mutation-main-docker.stderr', baseline_result.stderr)
+        evidence.text(
+            'pre-mutation-main-docker.exit', f'{baseline_result.returncode}\n'
         )
         support.require(baseline_result.returncode == 0, 'main Docker snapshot failed')
         baseline = baseline_result.stdout

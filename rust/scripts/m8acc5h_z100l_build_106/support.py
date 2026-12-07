@@ -80,6 +80,72 @@ def parse_key_values(value: str) -> Dict[str, str]:
     return parsed
 
 
+def canonicalize_docker_snapshot(value: str) -> str:
+    """Normalize unordered Docker CLI fields before comparing daemon inventory."""
+    sections: Dict[str, Dict[str, Dict[str, Any]]] = {
+        'containers': {},
+        'images': {},
+    }
+    current: Optional[str] = None
+    seen_sections = set()
+    for line in value.splitlines():
+        if line == '[containers]':
+            require(
+                'containers' not in seen_sections,
+                'Docker snapshot section repeats',
+            )
+            current = 'containers'
+            seen_sections.add(current)
+            continue
+        if line == '[images]':
+            require('images' not in seen_sections, 'Docker snapshot section repeats')
+            current = 'images'
+            seen_sections.add(current)
+            continue
+        require(current is not None and line, 'Docker snapshot structure is invalid')
+        item = json.loads(line)
+        require(isinstance(item, dict), 'Docker snapshot entry is not an object')
+        identity = item.get('ID')
+        require(
+            isinstance(identity, str) and identity,
+            'Docker snapshot entry identity is missing',
+        )
+        require(
+            identity not in sections[current],
+            'Docker snapshot identity is repeated',
+        )
+        for field in ('Labels', 'Mounts', 'Networks', 'Ports'):
+            field_value = item.get(field)
+            if isinstance(field_value, str):
+                item[field] = ','.join(
+                    sorted(
+                        part.strip()
+                        for part in field_value.split(',')
+                        if part.strip()
+                    )
+                )
+        sections[current][identity] = item
+
+    require(
+        seen_sections == set(sections),
+        'Docker snapshot does not contain both sections',
+    )
+
+    lines: List[str] = []
+    for section in ('containers', 'images'):
+        lines.append(f'[{section}]')
+        for identity in sorted(sections[section]):
+            lines.append(
+                json.dumps(
+                    sections[section][identity],
+                    ensure_ascii=False,
+                    separators=(',', ':'),
+                    sort_keys=True,
+                )
+            )
+    return '\n'.join(lines) + '\n'
+
+
 def validate_authorization(
     path: Path, expected_head: str, preflight_sha256: str, stage: str
 ) -> Dict[str, Any]:
