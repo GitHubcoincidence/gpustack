@@ -9687,3 +9687,33 @@
   固定不同字段顺序和集合顺序必须得到相同规范快照。真实记录增删或字段值变化仍会拒绝。
 - 当前停止点：`dependency_lock_final_head_preflight_pending`。提交并同步D382修复后，需重跑五段
   self-test、最终HEAD只读preflight并创建新的绑定授权，才能重新进入依赖锁写入窗口。
+
+### 2026-12-08：D383 dependency-lock attempt 2与厂商Triton拆分
+
+- 最终门：D382提交`45f9d55441242e01b05b0be97eb9ce4d624aa12e`同步106后，Linux五段self-test
+  PASS；只读preflight a8位于
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-source-build-preflight-20261207-a8`，
+  manifest文件SHA-256为`ef2508e9465e64eea1bf4dba63184f730ef5b8926dd46175e1b0cd0deabcb819`。
+  主Docker规范快照即时复核相等，授权仍只允许零设备依赖锁窗口。
+- formal attempt 2：证据位于
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-dependency-lock-20261207-a2`，manifest
+  文件SHA-256为`bb7e652ca49969c61723059116125294b5ac8c4eeb00562a5d2c1ec468a7da5b`。独立dockerd按固定
+  digest拉取35层基础镜像并验证image ID，缓存保留在
+  `/data/gpustack-rust-worker/image-cache/dtk26.04-z100l-source-build`。pip随后报告Torch
+  `2.11.0+das.opt1.dtk2604.2608241728.gfb4aa7`与厂商Triton声明的`torch==2.10.0`冲突，
+  `dependency-lock.exit=1`；未生成`.complete`、未启动源码编译、未映射DCU。
+- 恢复问题：formal cleanup和独立watchdog都因生成脚本中的NUL转义错误拒绝匹配自身dockerd完整argv；
+  watchdog manifest文件SHA-256为`6733ec5f1136b9a717484e6ccf76bafb9ed46e3e9674eea95b1da86efa461bf2`。
+  安全门没有终止错误进程。人工恢复先用`/proc/<pid>/exe`和NUL分隔argv验证唯一独立dockerd，再停止
+  该PID；随后确认run root下唯一mount为`docker-exec/netns/default`，精确卸载后删除run root与不完整
+  构建root。最终没有相关进程、Socket、临时目录或mount；基础镜像缓存保留，`/data`可用
+  183,965,609,984字节，主Docker和两张DCU均未修改。
+- 原因裁决：固定源码的归档构建结果明确用`pip install --no-deps`组合同一Torch 2.11与厂商Triton
+  wheel，说明厂商发布物的依赖元数据与其实际验证安装方式不一致。修订后的联网解析过滤直接Triton
+  行，普通依赖继续生成带哈希锁；厂商Triton单独下载原始wheel、读取其METADATA并生成
+  `vendor-overrides.txt`，离线阶段用`--no-deps --require-hashes`安装。解析器若间接选择Triton仍拒绝。
+- cleanup修复：生成脚本不再包含实际NUL；只对精确run root下`docker-exec/netns/*`执行umount，其他
+  mount失败关闭；删除前后均扫描run root和构建root的全部子mount。self-test新增真实假wheel和pip报告
+  的锁文件生成回归，以及生成Bash语法、NUL缺失、netns白名单和未知mount拒绝断言。
+- 当前停止点：`dependency_lock_final_head_preflight_pending`。需提交并同步D383，运行Linux self-test、
+  cleanup恢复证据和最终HEAD只读preflight；门通过后可复用已拉取缓存重跑依赖锁，不得开始源码编译。

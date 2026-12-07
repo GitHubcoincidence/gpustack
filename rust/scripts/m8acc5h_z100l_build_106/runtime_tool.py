@@ -22,17 +22,21 @@ def docker_command(config: Config, *arguments: str) -> List[str]:
 
 def lock_generation_python() -> str:
     """Return the remote lock generator that cross-checks pip and wheelhouse hashes."""
-    return r'''import hashlib
+    return r'''import email
+import hashlib
 import json
 import re
 import sys
+import zipfile
 from pathlib import Path
 
 root = Path(sys.argv[1])
+vendor_override_name = sys.argv[2]
 report = json.loads((root / 'resolution.json').read_text(encoding='utf-8'))
 wheelhouse = root / 'wheelhouse'
 
 files = {}
+digests_by_name = {}
 for path in sorted(wheelhouse.iterdir(), key=lambda item: item.name):
     if not path.is_file() or path.is_symlink():
         raise SystemExit(f'invalid wheelhouse entry: {path.name}')
@@ -43,7 +47,10 @@ for path in sorted(wheelhouse.iterdir(), key=lambda item: item.name):
     digest = hasher.hexdigest()
     if digest in files:
         raise SystemExit(f'duplicate wheelhouse digest: {digest}')
+    if path.name in digests_by_name:
+        raise SystemExit(f'duplicate wheelhouse filename: {path.name}')
     files[digest] = path.name
+    digests_by_name[path.name] = digest
 
 packages = {}
 for item in report.get('install', []):
@@ -62,11 +69,29 @@ for item in report.get('install', []):
         raise SystemExit(f'resolved archive missing from wheelhouse: {name}')
     packages[name] = (version, digest)
 
+if 'triton' in packages:
+    raise SystemExit('resolver selected Triton instead of the frozen vendor override')
+vendor_override_digest = digests_by_name.get(vendor_override_name)
+if not vendor_override_digest:
+    raise SystemExit('frozen vendor Triton wheel is missing from wheelhouse')
 resolved_hashes = {digest for _, digest in packages.values()}
-if resolved_hashes != set(files):
-    extra = sorted(set(files) - resolved_hashes)
-    missing = sorted(resolved_hashes - set(files))
+expected_resolved_hashes = set(files) - {vendor_override_digest}
+if resolved_hashes != expected_resolved_hashes:
+    extra = sorted(resolved_hashes - expected_resolved_hashes)
+    missing = sorted(expected_resolved_hashes - resolved_hashes)
     raise SystemExit(f'wheelhouse/report mismatch extra={extra} missing={missing}')
+
+with zipfile.ZipFile(wheelhouse / vendor_override_name) as archive:
+    metadata_names = [
+        name for name in archive.namelist() if name.endswith('.dist-info/METADATA')
+    ]
+    if len(metadata_names) != 1:
+        raise SystemExit('vendor Triton wheel metadata is ambiguous')
+    metadata = email.message_from_bytes(archive.read(metadata_names[0]))
+vendor_name = re.sub(r'[-_.]+', '-', metadata.get('Name', '')).lower()
+vendor_version = metadata.get('Version', '')
+if vendor_name != 'triton' or not vendor_version:
+    raise SystemExit('vendor override is not a versioned Triton wheel')
 
 lines = [
     f'{name}=={version} --hash=sha256:{digest}'
@@ -74,6 +99,10 @@ lines = [
 ]
 (root / 'resolved-requirements.txt').write_text(
     '\n'.join(lines) + '\n', encoding='utf-8'
+)
+(root / 'vendor-overrides.txt').write_text(
+    f'triton=={vendor_version} --hash=sha256:{vendor_override_digest}\n',
+    encoding='utf-8',
 )
 (root / 'wheelhouse.sha256').write_text(
     ''.join(f'{digest}  wheelhouse/{files[digest]}\n' for digest in sorted(files)),
@@ -91,6 +120,14 @@ lines = [
                     'version': version,
                 }
                 for name, (version, digest) in sorted(packages.items())
+            },
+            'vendor_overrides': {
+                'triton': {
+                    'archive': vendor_override_name,
+                    'install_mode': 'no-deps',
+                    'sha256': vendor_override_digest,
+                    'version': vendor_version,
+                }
             },
         },
         indent=2,
@@ -147,7 +184,7 @@ if [ -f {pidfile} ]; then
   case "$pid" in (*[!0-9]*|'') printf 'STOP: invalid dockerd PID\\n' >&2; exit 1;; esac
   if kill -0 "$pid" 2>/dev/null; then
     test "$(readlink -f "/proc/$pid/exe")" = "$(readlink -f "$(command -v dockerd)")"
-    argv="$(tr '\0' '\n' < "/proc/$pid/cmdline")"
+    argv="$(tr '\\0' '\\n' < "/proc/$pid/cmdline")"
 {expected_checks}
     kill -TERM "$pid"
     for _ in $(seq 1 60); do
@@ -160,6 +197,17 @@ fi
 
 test "$(pgrep -af '[d]ockerd.*z100l-source-build' | wc -l)" -eq 0
 
+owned_mounts="$(findmnt -rn -o TARGET | awk -v root={run_root} '$0 == root || index($0, root "/") == 1')"
+if [ -n "$owned_mounts" ]; then
+  while IFS= read -r target; do
+    case "$target" in
+      {run_root}/docker-exec/netns/*) umount "$target" ;;
+      *) printf 'STOP: unexpected owned mount: %s\n' "$target" >&2; exit 1 ;;
+    esac
+  done < <(printf '%s\n' "$owned_mounts" | sort -r)
+fi
+test "$(findmnt -rn -o TARGET | awk -v root={run_root} '$0 == root || index($0, root "/") == 1' | wc -l)" -eq 0
+
 for path in {run_root} {lock_temp}; do
   if [ -e "$path" ] || [ -L "$path" ]; then
     test -d "$path" && test ! -L "$path"
@@ -167,7 +215,7 @@ for path in {run_root} {lock_temp}; do
       {run_root}|{lock_temp}) ;;
       *) printf 'STOP: cleanup path escaped: %s\\n' "$path" >&2; exit 1 ;;
     esac
-    test "$({{ findmnt -rn -R -o TARGET "$path" || true; }} | wc -l)" -eq 0
+    test "$(findmnt -rn -o TARGET | awk -v root="$path" '$0 == root || index($0, root "/") == 1' | wc -l)" -eq 0
     rm -rf --one-file-system -- "$path"
   fi
 done
@@ -175,7 +223,7 @@ done
 if [ -d {remote_root} ] && [ ! -e {lock}/.complete ]; then
   test ! -L {remote_root}
   test "$(readlink -f {remote_root})" = {remote_root}
-  test "$({{ findmnt -rn -R -o TARGET {remote_root} || true; }} | wc -l)" -eq 0
+  test "$(findmnt -rn -o TARGET | awk -v root={remote_root} '$0 == root || index($0, root "/") == 1' | wc -l)" -eq 0
   rm -rf --one-file-system -- {remote_root}
 fi
 printf 'dependency_lock_cleanup=PASS\n'
@@ -194,13 +242,20 @@ def dependency_lock_script(config: Config) -> str:
     docker_socket = str(config.remote_docker_socket)
     docker_pid = str(config.remote_docker_pid)
     remote_root = str(config.remote_root)
+    vendor_override_name = config.vendor_triton_wheel_url.rsplit('/', 1)[1]
     resolve_command = (
         '. /opt/dtk/env.sh >/dev/null 2>&1 && '
+        "awk '!/^-r[[:space:]]+common\\.txt$/ && "
+        "!/^triton[[:space:]]+@/' "
+        '/source/requirements/dcu-build.txt > /lock/resolver-build.txt && '
         'python3 -m pip install --dry-run --ignore-installed '
         '--only-binary=:all: --report /lock/resolution.json '
-        '-r /source/requirements/dcu-build.txt && '
+        '-r /source/requirements/common.txt -r /lock/resolver-build.txt && '
         'python3 -m pip download --only-binary=:all: '
-        '--dest /lock/wheelhouse -r /source/requirements/dcu-build.txt'
+        '--dest /lock/wheelhouse -r /source/requirements/common.txt '
+        '-r /lock/resolver-build.txt && '
+        'python3 -m pip download --only-binary=:all: --no-deps '
+        f'--dest /lock/wheelhouse {config.vendor_triton_wheel_url}'
     )
     resolve = shell_join(
         docker_command(
@@ -231,7 +286,10 @@ def dependency_lock_script(config: Config) -> str:
     verify_command = (
         'python3 -m pip install --target /tmp/offline-verify '
         '--no-index --find-links=/lock/wheelhouse --require-hashes '
-        '-r /lock/resolved-requirements.txt'
+        '-r /lock/resolved-requirements.txt && '
+        'python3 -m pip install --target /tmp/offline-verify '
+        '--no-index --find-links=/lock/wheelhouse --no-deps --require-hashes '
+        '-r /lock/vendor-overrides.txt'
     )
     verify = shell_join(
         docker_command(
@@ -322,7 +380,7 @@ image_id="$({inspect})"
 test "$image_id" = {shlex.quote(config.base_image_id)} || fail 'base image ID drifted'
 {resolve}
 
-python3 - {shlex.quote(lock_temp)} <<'PY'
+python3 - {shlex.quote(lock_temp)} {shlex.quote(vendor_override_name)} <<'PY'
 {generator}PY
 
 (cd {shlex.quote(lock_temp)} && sha256sum -c wheelhouse.sha256)
@@ -333,7 +391,9 @@ printf '%s\\n' {shlex.quote(config.source_commit)} > {shlex.quote(lock_temp + '/
 printf '%s\\n' {shlex.quote(config.triton_commit)} > {shlex.quote(lock_temp + '/triton-commit.txt')}
 sha256sum \
   {shlex.quote(lock_temp + '/resolution.json')} \
+  {shlex.quote(lock_temp + '/resolver-build.txt')} \
   {shlex.quote(lock_temp + '/resolved-requirements.txt')} \
+  {shlex.quote(lock_temp + '/vendor-overrides.txt')} \
   {shlex.quote(lock_temp + '/wheelhouse.sha256')} \
   {shlex.quote(lock_temp + '/lock-summary.json')} \
   > {shlex.quote(lock_temp + '/lock-files.sha256')}
@@ -360,6 +420,8 @@ def post_audit_script(config: Config, expect_complete: bool) -> str:
     return f'''set -o errexit -o nounset -o pipefail
 test "$(pgrep -af '[d]ockerd.*z100l-source-build|[p]ip.*dependency-lock' | wc -l)" -eq 0
 test ! -e {shlex.quote(str(config.remote_run_root))}
+test "$(findmnt -rn -o TARGET | awk -v root={shlex.quote(str(config.remote_run_root))} '$0 == root || index($0, root "/") == 1' | wc -l)" -eq 0
+test "$(findmnt -rn -o TARGET | awk -v root={shlex.quote(str(config.remote_root))} '$0 == root || index($0, root "/") == 1' | wc -l)" -eq 0
 {complete_check}
 if [ -e {shlex.quote(str(config.remote_cache))} ] || [ -L {shlex.quote(str(config.remote_cache))} ]; then
   test -d {shlex.quote(str(config.remote_cache))}

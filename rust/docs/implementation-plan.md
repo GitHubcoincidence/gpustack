@@ -2171,6 +2171,28 @@ D382修正主Docker快照的表示层假漂移。formal attempt 1在窗口前门
 字段值变化仍会失败关闭。旧授权已退役，当前仍为`dependency_lock_final_head_preflight_pending`；
 必须以包含D382的最终HEAD重新自测、preflight和授权，不得直接重用attempt 1。
 
+D383记录dependency-lock formal attempt 2。HEAD`45f9d55441242e01b05b0be97eb9ce4d624aa12e`的Linux
+self-test和最终只读preflight a8均PASS，a8 manifest文件SHA-256为
+`ef2508e9465e64eea1bf4dba63184f730ef5b8926dd46175e1b0cd0deabcb819`。窗口进入后，独立daemon按固定
+digest完成基础镜像拉取并保留身份完整的缓存；依赖解析在Torch 2.11和厂商Triton元数据要求的
+`torch==2.10.0`之间返回`ResolutionImpossible`，没有生成完整依赖锁，也没有启动源码编译或映射DCU。
+
+上游归档构建结果使用`pip install --no-deps`安装同一厂商Triton wheel，因此修订后的依赖锁把它作为
+显式覆盖层：普通依赖继续由pip解析、逐文件哈希并离线复核；厂商Triton单独以
+`vendor-overrides.txt`记录原始wheel、METADATA版本、SHA-256和`install_mode=no-deps`，随后在无网络
+容器中用`--no-deps --require-hashes`复核。普通解析器若选择任何Triton或wheelhouse与报告不一致仍会
+失败关闭，不修改厂商wheel元数据。
+
+attempt 2同时暴露cleanup生成脚本把`tr`参数转义成实际NUL，以及正常停止独立dockerd后遗留自身
+`docker-exec/netns/default` mount。执行器现在生成正确的反斜杠序列，只允许卸载精确run root下的
+`docker-exec/netns/*`，遇到任何其他mount立即停止；post-audit同时检查run root和构建root下零mount。
+人工恢复已按精确PID、可执行文件、完整argv和唯一mount验证后完成，保留基础镜像缓存，`/data`剩余
+183,965,609,984字节，主Docker和DCU未变。
+
+当前状态仍为`dependency_lock_final_head_preflight_pending`。必须提交并同步D383修复，在106运行Linux
+self-test和独立cleanup恢复验证，再以最终HEAD完成全新只读preflight。仅当该门PASS后，才可在既有
+依赖锁授权边界内复用基础镜像缓存重跑formal；仍不得启动源码编译、映射DCU或写入主Docker。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

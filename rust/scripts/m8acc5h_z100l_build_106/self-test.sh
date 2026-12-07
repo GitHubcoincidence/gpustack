@@ -71,11 +71,13 @@ PY
 
 printf '[4/5] dependency-lock and cleanup contracts\n'
 python3 - "$SCRIPT_DIR" <<'PY'
+import hashlib
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
@@ -105,9 +107,15 @@ assert '--network=none' in lock_script
 assert '--entrypoint=/bin/bash' in lock_script
 assert '--security-opt=label=disable' in lock_script
 assert '--require-hashes' in lock_script
+assert 'vendor-overrides.txt' in lock_script
+assert '--no-deps --require-hashes' in lock_script
+assert "!/^triton[[:space:]]+@/" in lock_script
 assert config.base_image_digest in lock_script
 assert f'--data-root={config.remote_docker_data}' in lock_script
 assert 'rm -rf --one-file-system' in cleanup_script
+assert '\0' not in cleanup_script
+assert 'docker-exec/netns/*) umount' in cleanup_script
+assert 'unexpected owned mount' in cleanup_script
 assert str(config.remote_cache) not in cleanup_script.split(
     'rm -rf --one-file-system'
 )[-1]
@@ -132,6 +140,58 @@ with tempfile.TemporaryDirectory() as directory:
     authorization.chmod(0o600)
     support.validate_authorization(
         authorization, '1' * 40, '2' * 64, config.authorization_stage
+    )
+
+    lock_root = root / 'lock'
+    wheelhouse = lock_root / 'wheelhouse'
+    wheelhouse.mkdir(parents=True)
+    resolved_wheel = wheelhouse / 'example-1.0-py3-none-any.whl'
+    resolved_wheel.write_bytes(b'resolved-wheel')
+    resolved_digest = hashlib.sha256(resolved_wheel.read_bytes()).hexdigest()
+    vendor_name = (
+        'triton-3.6.0+das185.dtk2604.torch2100-'
+        'cp310-cp310-manylinux_2_28_x86_64.whl'
+    )
+    vendor_wheel = wheelhouse / vendor_name
+    with zipfile.ZipFile(vendor_wheel, 'w') as archive:
+        archive.writestr(
+            'triton-3.6.0.dist-info/METADATA',
+            'Metadata-Version: 2.1\nName: triton\n'
+            'Version: 3.6.0+das185.dtk2604.torch2100\n',
+        )
+    vendor_digest = hashlib.sha256(vendor_wheel.read_bytes()).hexdigest()
+    (lock_root / 'resolution.json').write_text(
+        json.dumps(
+            {
+                'install': [
+                    {
+                        'metadata': {'name': 'example', 'version': '1.0'},
+                        'download_info': {
+                            'archive_info': {'hashes': {'sha256': resolved_digest}}
+                        },
+                    }
+                ]
+            }
+        ),
+        encoding='utf-8',
+    )
+    generator = subprocess.run(
+        ['python3', '-', str(lock_root), vendor_name],
+        input=runtime_tool.lock_generation_python(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    assert generator.returncode == 0, generator.stderr
+    assert (lock_root / 'resolved-requirements.txt').read_text(
+        encoding='utf-8'
+    ) == f'example==1.0 --hash=sha256:{resolved_digest}\n'
+    assert (lock_root / 'vendor-overrides.txt').read_text(
+        encoding='utf-8'
+    ) == (
+        'triton==3.6.0+das185.dtk2604.torch2100 '
+        f'--hash=sha256:{vendor_digest}\n'
     )
 
 snapshot_a = '''[containers]
