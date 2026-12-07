@@ -9772,3 +9772,34 @@
   `lock-files.sha256`与`wheelhouse.sha256`。self-test新增生成脚本相对清单和最终两级复核断言。
 - 当前停止点：`dependency_lock_invalid_artifact_retirement_pending`。当前锁必须在精确身份、错误形态、
   零进程和零mount验证后退役，保留基础镜像缓存；随后才可重跑最终HEAD preflight和formal。
+
+### 2026-12-08：D386 dependency-lock formal attempt 5完成
+
+- 无效产物退役：最终工具提交前，attempt 4构建root经验证为规范路径、root所有、mode 0700、
+  1,570,069,261字节，完成标记存在，`lock-files.sha256`六行全部指向`.dependency-lock.tmp`，相关进程和
+  mount均为0；基础镜像缓存为root所有mode 0710。只删除精确构建root，缓存保留，主Docker规范快照
+  前后一致。证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-invalid-lock-retirement-20261208-a1`，
+  manifest文件SHA-256为`4887ad595f5f13ef275e25f9ef2bcd811e86cb75853f2d6522f6083757fbc004`。
+- 最终工具门：相对清单与最终两级复核实现提交为`e685c4a0`，稳定格式断言提交为`f384a6fd`；106因
+  GitHub TLS失败使用两个增量bundle快进，远端跟踪引用同步后工作树干净。最终HEAD
+  `f384a6fdfa4b9ddbbe73bbeab104e05a669b4df0`的Linux五段self-test PASS。preflight a11路径为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-source-build-preflight-20261208-a11`，
+  manifest文件SHA-256为`1cdf975342b854789b57a57446ecc8658d278543da7b8a2a3976581de4235214`，PASS。
+- formal attempt 5：证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-dependency-lock-20261208-a5`，manifest
+  文件SHA-256为`94d5310dcb556bb63fc3022107d88131333e48e2d0cbfcad10f92dfd3d53bf1d`；结果
+  `PASS/failed_step=none/window_entered=true`。`dependency-lock.exit`、`cleanup.exit`、`post-audit.exit`和
+  `post-main-docker.exit`均为0；独立watchdog同样PASS，manifest文件SHA-256为
+  `3874095394479e3c05637531325c4b86d88189b53806c986f8ea82996dac383e`。
+- 锁内容：最终wheel 152个、普通包150个。固定Torch SHA-256为
+  `35d9657b50dcd742e38de23c8eb7db901460200bef02873ae04bbf4ba7d3d007`；厂商Triton SHA-256为
+  `d48a23a7b9e981b983ab3b9b3d0b62ed881ee86a36fac00cf6ed7507f312db83`；公共Triton 3.8 SHA-256
+  `6d914c52f89dc942b1819db959e7c07a5999f678ec760f677625c706b7e0d743`只保留在丢弃记录，最终归档
+  不存在。普通锁和双覆盖锁在`--network=none`容器内以`--no-deps --require-hashes`安装PASS。
+- 最终artifact验收：最终目录内`lock-files.sha256` 6项、`wheelhouse.sha256` 152项独立复核全部PASS，
+  绝对路径数量0；目录root所有、mode 0700、1,570,068,859字节，`/data`可用182,395,170,816字节。
+  `.complete`存在，临时run root不存在；主Docker规范快照相同，一次性授权不存在，随后独立复查相关
+  进程为0。
+- 当前停止点：`source_build_executor_pending`。依赖锁阶段完成，但尚未运行源码编译、生成最终Runner
+  镜像、做ELF/gfx906审计或使用DCU。下一步先离线实现和审核源码构建执行器，再走新preflight与授权。

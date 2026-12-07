@@ -2228,6 +2228,26 @@ wheel，生成150个普通包与固定Torch/Triton双覆盖锁；公共Triton 3.
 self-test和最终HEAD preflight，再在相同零设备授权边界内生成可在最终目录自校验的依赖锁。源码编译
 仍未开始，也不由本步骤授权。
 
+D386完成依赖锁。不可自校验的attempt 4产物已在证据目录
+`z100l-invalid-lock-retirement-20261208-a1`中按精确身份退役，manifest文件SHA-256为
+`4887ad595f5f13ef275e25f9ef2bcd811e86cb75853f2d6522f6083757fbc004`；主Docker规范快照前后一致，
+基础镜像缓存保留。最终工具HEAD`f384a6fdfa4b9ddbbe73bbeab104e05a669b4df0`的Linux五段self-test PASS，
+preflight a11 PASS，manifest文件SHA-256为
+`1cdf975342b854789b57a57446ecc8658d278543da7b8a2a3976581de4235214`。
+
+formal attempt 5生成最终依赖锁：152个wheel、150个普通包、固定Torch
+`2.11.0+das.opt1.dtk2604.2608241728.gfb4aa7`与厂商Triton
+`3.6.0+das185.dtk2604.torch2100.2608131719.gb796b1`双覆盖；公共Triton 3.8归档不在最终wheelhouse，
+但版本、归档和SHA-256保留在summary。无网络普通锁和覆盖锁安装均PASS。最终目录内相对
+`lock-files.sha256` 6项和`wheelhouse.sha256` 152项再次校验PASS，绝对路径为0。artifact为root所有、
+mode 0700、1,570,068,859字节，`/data`可用182,395,170,816字节；临时run root、相关进程和授权文件
+均不存在，主Docker规范快照前后一致。
+
+当前状态为`source_build_executor_pending`。下一步先实现只消费该wheelhouse的离线源码构建执行器：
+构建前重验两级清单、固定源码/Triton提交与基础镜像ID；构建网络必须关闭，设备映射必须为空，输出
+不可变镜像、包清单、扩展ELF/gfx906审计、SBOM、许可和完整日志。执行器与只读preflight通过后，
+长时间CPU构建仍需独立授权；依赖锁授权不包含构建，更不包含后续DCU诊断。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
