@@ -9745,3 +9745,30 @@
   验证最终锁、公共Triton删除和审计摘要。
 - 当前停止点：`dependency_lock_final_head_preflight_pending`。提交并同步D384后重跑Linux self-test和
   最终HEAD preflight；通过后才重跑formal，仍不授权源码编译或任何DCU映射。
+
+### 2026-12-08：D385 dependency-lock attempt 4与内部清单修复
+
+- 最终门：D384提交`997b943983b52c7c4f05a8634bbd07a04a9a1187`同步106后，Linux五段self-test
+  PASS；preflight a10位于
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-source-build-preflight-20261208-a10`，
+  manifest文件SHA-256为`eaed38f2711dec55a388a2187271606963bdc28f82efce57915baf126ea5be76`，
+  状态PASS。attempt 4继续复用基础镜像缓存，不映射DCU、不访问主Docker写接口、不编译源码。
+- 解析与锁结果：普通wheelhouse下载完成后，生成器验证固定Torch SHA-256为
+  `35d9657b50dcd742e38de23c8eb7db901460200bef02873ae04bbf4ba7d3d007`，删除公共
+  `triton==3.8.0`归档并在summary记录其SHA-256
+  `6d914c52f89dc942b1819db959e7c07a5999f678ec760f677625c706b7e0d743`；厂商Triton SHA-256为
+  `d48a23a7b9e981b983ab3b9b3d0b62ed881ee86a36fac00cf6ed7507f312db83`。最终wheel为152个，普通
+  包150个；两份锁均在无网络容器中以`--no-deps --require-hashes`安装PASS。
+- formal结果：`dependency-lock.exit=0`、`cleanup.exit=0`、`post-audit.exit=0`、
+  `post-main-docker.exit=0`，主Docker规范快照前后一致，一次性授权不存在。formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-dependency-lock-20261208-a4`，manifest
+  文件SHA-256为`fef94fa3c3e292daae08bf06e0b237a97d8a319931c1f0652a49701aafdfb756`；独立watchdog
+  也PASS，manifest文件SHA-256为`3874095394479e3c05637531325c4b86d88189b53806c986f8ea82996dac383e`。
+- artifact复核：最终目录为root所有、mode 0700、1,570,069,261字节，`.complete`存在，`/data`可用
+  182,395,170,816字节，公共Triton归档不存在，临时run root不存在。但`lock-files.sha256`的六条记录
+  使用移动前`.dependency-lock.tmp`绝对路径；在最终目录执行`sha256sum -c`全部因路径不存在而失败。
+  旧post-audit只检查完成标记，未重验内部清单，因此其PASS不足以接受artifact。
+- 修复：`lock-files.sha256`改为在临时锁目录内生成相对路径；成功post-audit必须在最终目录重新校验
+  `lock-files.sha256`与`wheelhouse.sha256`。self-test新增生成脚本相对清单和最终两级复核断言。
+- 当前停止点：`dependency_lock_invalid_artifact_retirement_pending`。当前锁必须在精确身份、错误形态、
+  零进程和零mount验证后退役，保留基础镜像缓存；随后才可重跑最终HEAD preflight和formal。

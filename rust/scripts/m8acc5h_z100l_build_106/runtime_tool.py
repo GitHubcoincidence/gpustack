@@ -434,14 +434,14 @@ python3 - {shlex.quote(lock_temp)} {shlex.quote(torch_override_name)} {shlex.quo
 printf '%s\\n' "$image_id" > {shlex.quote(lock_temp + '/base-image-id.txt')}
 printf '%s\\n' {shlex.quote(config.source_commit)} > {shlex.quote(lock_temp + '/source-commit.txt')}
 printf '%s\\n' {shlex.quote(config.triton_commit)} > {shlex.quote(lock_temp + '/triton-commit.txt')}
-sha256sum \
-  {shlex.quote(lock_temp + '/resolution.json')} \
-  {shlex.quote(lock_temp + '/resolver-build.txt')} \
-  {shlex.quote(lock_temp + '/resolved-requirements.txt')} \
-  {shlex.quote(lock_temp + '/vendor-overrides.txt')} \
-  {shlex.quote(lock_temp + '/wheelhouse.sha256')} \
-  {shlex.quote(lock_temp + '/lock-summary.json')} \
-  > {shlex.quote(lock_temp + '/lock-files.sha256')}
+(cd {shlex.quote(lock_temp)} && sha256sum \
+  resolution.json \
+  resolver-build.txt \
+  resolved-requirements.txt \
+  vendor-overrides.txt \
+  wheelhouse.sha256 \
+  lock-summary.json \
+  > lock-files.sha256)
 printf 'complete\\n' > {shlex.quote(lock_temp + '/.complete')}
 chmod -R go-rwx {shlex.quote(lock_temp)}
 mv -- {shlex.quote(lock_temp)} {shlex.quote(lock)}
@@ -457,8 +457,11 @@ printf 'dependency_lock=PASS\\n'
 def post_audit_script(config: Config, expect_complete: bool) -> str:
     """Verify the persistent result and all ephemeral boundaries."""
     expected = 'present' if expect_complete else 'absent'
+    lock = shlex.quote(str(config.remote_lock))
     complete_check = (
-        f'test -f {shlex.quote(str(config.remote_lock / ".complete"))}'
+        f'''test -f {shlex.quote(str(config.remote_lock / ".complete"))}
+(cd {lock} && sha256sum -c lock-files.sha256)
+(cd {lock} && sha256sum -c wheelhouse.sha256)'''
         if expect_complete
         else f'test ! -e {shlex.quote(str(config.remote_root))}'
     )

@@ -2211,6 +2211,23 @@ torchvision或其他包重新求解。lock summary必须保留被丢弃公共Tri
 Linux self-test与最终HEAD只读preflight；通过后可在相同零设备授权边界内执行下一次formal，源码
 编译继续排除在外。
 
+D385记录formal attempt 4的artifact复核。D384提交`997b943983b52c7c4f05a8634bbd07a04a9a1187`在106
+完成Linux五段self-test，最终只读preflight a10 PASS，manifest文件SHA-256为
+`eaed38f2711dec55a388a2187271606963bdc28f82efce57915baf126ea5be76`。formal成功下载152个最终
+wheel，生成150个普通包与固定Torch/Triton双覆盖锁；公共Triton 3.8归档已删除，无网络安装复核PASS，
+主Docker规范快照前后一致，一次性授权已消费，cleanup、post-audit和watchdog均返回0/PASS。
+
+但最终artifact复核发现`lock-files.sha256`含移动前`.dependency-lock.tmp`绝对路径；最终目录内执行
+`sha256sum -c lock-files.sha256`会找不到六个文件。attempt 4因此只接受为依赖解析与离线安装成功证据，
+不得作为后续构建输入。修订后在临时目录内生成相对清单，并把最终目录的两级清单复核加入post-audit。
+当前不可自校验锁为root所有mode 0700、1,570,069,261字节，完成标记存在，`/data`可用
+182,395,170,816字节；退役时必须精确验证这些身份、零进程、零mount和错误清单形态，只删除构建root，
+不得删除基础镜像缓存。
+
+当前状态为`dependency_lock_invalid_artifact_retirement_pending`。退役完成后提交并同步D385，重跑Linux
+self-test和最终HEAD preflight，再在相同零设备授权边界内生成可在最终目录自校验的依赖锁。源码编译
+仍未开始，也不由本步骤授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

@@ -110,6 +110,9 @@ assert '--require-hashes' in lock_script
 assert 'vendor-overrides.txt' in lock_script
 assert '--no-deps --require-hashes' in lock_script
 assert "!/^triton[[:space:]]+@/" in lock_script
+assert 'sha256sum \\\n  resolution.json \\' in lock_script
+assert 'sha256sum -c lock-files.sha256' in post_script
+assert 'sha256sum -c wheelhouse.sha256' in post_script
 assert config.base_image_digest in lock_script
 assert f'--data-root={config.remote_docker_data}' in lock_script
 assert 'rm -rf --one-file-system' in cleanup_script
