@@ -148,6 +148,25 @@ with tempfile.TemporaryDirectory() as directory:
     resolved_wheel = wheelhouse / 'example-1.0-py3-none-any.whl'
     resolved_wheel.write_bytes(b'resolved-wheel')
     resolved_digest = hashlib.sha256(resolved_wheel.read_bytes()).hexdigest()
+    torch_name = (
+        'torch-2.11.0+das.opt1.dtk2604-cp310-cp310-'
+        'manylinux_2_28_x86_64.whl'
+    )
+    torch_wheel = wheelhouse / torch_name
+    with zipfile.ZipFile(torch_wheel, 'w') as archive:
+        archive.writestr(
+            'torch-2.11.0.dist-info/METADATA',
+            'Metadata-Version: 2.1\nName: torch\nVersion: 2.11.0+das.opt1.dtk2604\n',
+        )
+    torch_digest = hashlib.sha256(torch_wheel.read_bytes()).hexdigest()
+    resolved_triton_name = (
+        'triton-3.8.0-cp310-cp310-manylinux_2_28_x86_64.whl'
+    )
+    resolved_triton_wheel = wheelhouse / resolved_triton_name
+    resolved_triton_wheel.write_bytes(b'resolver-selected-triton')
+    resolved_triton_digest = hashlib.sha256(
+        resolved_triton_wheel.read_bytes()
+    ).hexdigest()
     vendor_name = (
         'triton-3.6.0+das185.dtk2604.torch2100-'
         'cp310-cp310-manylinux_2_28_x86_64.whl'
@@ -169,14 +188,31 @@ with tempfile.TemporaryDirectory() as directory:
                         'download_info': {
                             'archive_info': {'hashes': {'sha256': resolved_digest}}
                         },
-                    }
+                    },
+                    {
+                        'metadata': {
+                            'name': 'torch',
+                            'version': '2.11.0+das.opt1.dtk2604',
+                        },
+                        'download_info': {
+                            'archive_info': {'hashes': {'sha256': torch_digest}}
+                        },
+                    },
+                    {
+                        'metadata': {'name': 'triton', 'version': '3.8.0'},
+                        'download_info': {
+                            'archive_info': {
+                                'hashes': {'sha256': resolved_triton_digest}
+                            }
+                        },
+                    },
                 ]
             }
         ),
         encoding='utf-8',
     )
     generator = subprocess.run(
-        ['python3', '-', str(lock_root), vendor_name],
+        ['python3', '-', str(lock_root), torch_name, vendor_name],
         input=runtime_tool.lock_generation_python(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -190,9 +226,18 @@ with tempfile.TemporaryDirectory() as directory:
     assert (lock_root / 'vendor-overrides.txt').read_text(
         encoding='utf-8'
     ) == (
+        'torch==2.11.0+das.opt1.dtk2604 '
+        f'--hash=sha256:{torch_digest}\n'
         'triton==3.6.0+das185.dtk2604.torch2100 '
         f'--hash=sha256:{vendor_digest}\n'
     )
+    assert not resolved_triton_wheel.exists()
+    summary = json.loads((lock_root / 'lock-summary.json').read_text())
+    assert summary['discarded_resolver_packages']['triton'] == {
+        'archive': resolved_triton_name,
+        'sha256': resolved_triton_digest,
+        'version': '3.8.0',
+    }
 
 snapshot_a = '''[containers]
 {"ID":"container-a","Mounts":"/data,/opt","Labels":"z=1,a=2"}

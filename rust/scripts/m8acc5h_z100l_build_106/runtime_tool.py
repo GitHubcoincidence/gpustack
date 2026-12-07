@@ -31,9 +31,25 @@ import zipfile
 from pathlib import Path
 
 root = Path(sys.argv[1])
-vendor_override_name = sys.argv[2]
+torch_override_name = sys.argv[2]
+triton_override_name = sys.argv[3]
 report = json.loads((root / 'resolution.json').read_text(encoding='utf-8'))
 wheelhouse = root / 'wheelhouse'
+
+
+def wheel_metadata(archive_name, expected_name):
+    with zipfile.ZipFile(wheelhouse / archive_name) as archive:
+        metadata_names = [
+            name for name in archive.namelist() if name.endswith('.dist-info/METADATA')
+        ]
+        if len(metadata_names) != 1:
+            raise SystemExit(f'{expected_name} wheel metadata is ambiguous')
+        metadata = email.message_from_bytes(archive.read(metadata_names[0]))
+    name = re.sub(r'[-_.]+', '-', metadata.get('Name', '')).lower()
+    version = metadata.get('Version', '')
+    if name != expected_name or not version:
+        raise SystemExit(f'override is not a versioned {expected_name} wheel')
+    return version
 
 files = {}
 digests_by_name = {}
@@ -69,39 +85,54 @@ for item in report.get('install', []):
         raise SystemExit(f'resolved archive missing from wheelhouse: {name}')
     packages[name] = (version, digest)
 
-if 'triton' in packages:
-    raise SystemExit('resolver selected Triton instead of the frozen vendor override')
-vendor_override_digest = digests_by_name.get(vendor_override_name)
-if not vendor_override_digest:
+torch_override_digest = digests_by_name.get(torch_override_name)
+triton_override_digest = digests_by_name.get(triton_override_name)
+if not torch_override_digest:
+    raise SystemExit('frozen vendor Torch wheel is missing from wheelhouse')
+if not triton_override_digest:
     raise SystemExit('frozen vendor Triton wheel is missing from wheelhouse')
-resolved_hashes = {digest for _, digest in packages.values()}
-expected_resolved_hashes = set(files) - {vendor_override_digest}
-if resolved_hashes != expected_resolved_hashes:
-    extra = sorted(resolved_hashes - expected_resolved_hashes)
-    missing = sorted(expected_resolved_hashes - resolved_hashes)
+report_hashes = {digest for _, digest in packages.values()}
+expected_report_hashes = set(files) - {triton_override_digest}
+if report_hashes != expected_report_hashes:
+    extra = sorted(report_hashes - expected_report_hashes)
+    missing = sorted(expected_report_hashes - report_hashes)
     raise SystemExit(f'wheelhouse/report mismatch extra={extra} missing={missing}')
 
-with zipfile.ZipFile(wheelhouse / vendor_override_name) as archive:
-    metadata_names = [
-        name for name in archive.namelist() if name.endswith('.dist-info/METADATA')
-    ]
-    if len(metadata_names) != 1:
-        raise SystemExit('vendor Triton wheel metadata is ambiguous')
-    metadata = email.message_from_bytes(archive.read(metadata_names[0]))
-vendor_name = re.sub(r'[-_.]+', '-', metadata.get('Name', '')).lower()
-vendor_version = metadata.get('Version', '')
-if vendor_name != 'triton' or not vendor_version:
-    raise SystemExit('vendor override is not a versioned Triton wheel')
+if 'torch' not in packages or 'triton' not in packages:
+    raise SystemExit('resolver did not expose the Torch and Triton override boundary')
+torch_version, resolved_torch_digest = packages['torch']
+resolved_triton_version, resolved_triton_digest = packages['triton']
+if resolved_torch_digest != torch_override_digest:
+    raise SystemExit('resolver did not select the frozen vendor Torch wheel')
+if resolved_triton_digest == triton_override_digest:
+    raise SystemExit('resolver unexpectedly selected the vendor Triton override')
+torch_metadata_version = wheel_metadata(torch_override_name, 'torch')
+triton_override_version = wheel_metadata(triton_override_name, 'triton')
+if torch_metadata_version != torch_version:
+    raise SystemExit('Torch report and wheel metadata versions differ')
+
+discarded_triton_archive = files.pop(resolved_triton_digest)
+del digests_by_name[discarded_triton_archive]
+(wheelhouse / discarded_triton_archive).unlink()
+normal_packages = {
+    name: value for name, value in packages.items() if name not in {'torch', 'triton'}
+}
 
 lines = [
     f'{name}=={version} --hash=sha256:{digest}'
-    for name, (version, digest) in sorted(packages.items())
+    for name, (version, digest) in sorted(normal_packages.items())
 ]
 (root / 'resolved-requirements.txt').write_text(
     '\n'.join(lines) + '\n', encoding='utf-8'
 )
 (root / 'vendor-overrides.txt').write_text(
-    f'triton=={vendor_version} --hash=sha256:{vendor_override_digest}\n',
+    '\n'.join(
+        [
+            f'torch=={torch_metadata_version} --hash=sha256:{torch_override_digest}',
+            f'triton=={triton_override_version} --hash=sha256:{triton_override_digest}',
+        ]
+    )
+    + '\n',
     encoding='utf-8',
 )
 (root / 'wheelhouse.sha256').write_text(
@@ -112,21 +143,34 @@ lines = [
     json.dumps(
         {
             'archive_count': len(files),
-            'package_count': len(packages),
+            'discarded_resolver_packages': {
+                'triton': {
+                    'archive': discarded_triton_archive,
+                    'sha256': resolved_triton_digest,
+                    'version': resolved_triton_version,
+                }
+            },
+            'package_count': len(normal_packages),
             'packages': {
                 name: {
                     'archive': files[digest],
                     'sha256': digest,
                     'version': version,
                 }
-                for name, (version, digest) in sorted(packages.items())
+                for name, (version, digest) in sorted(normal_packages.items())
             },
             'vendor_overrides': {
-                'triton': {
-                    'archive': vendor_override_name,
+                'torch': {
+                    'archive': torch_override_name,
                     'install_mode': 'no-deps',
-                    'sha256': vendor_override_digest,
-                    'version': vendor_version,
+                    'sha256': torch_override_digest,
+                    'version': torch_metadata_version,
+                },
+                'triton': {
+                    'archive': triton_override_name,
+                    'install_mode': 'no-deps',
+                    'sha256': triton_override_digest,
+                    'version': triton_override_version,
                 }
             },
         },
@@ -242,7 +286,8 @@ def dependency_lock_script(config: Config) -> str:
     docker_socket = str(config.remote_docker_socket)
     docker_pid = str(config.remote_docker_pid)
     remote_root = str(config.remote_root)
-    vendor_override_name = config.vendor_triton_wheel_url.rsplit('/', 1)[1]
+    torch_override_name = config.torch_wheel_url.rsplit('/', 1)[1]
+    triton_override_name = config.vendor_triton_wheel_url.rsplit('/', 1)[1]
     resolve_command = (
         '. /opt/dtk/env.sh >/dev/null 2>&1 && '
         "awk '!/^-r[[:space:]]+common\\.txt$/ && "
@@ -285,7 +330,7 @@ def dependency_lock_script(config: Config) -> str:
     )
     verify_command = (
         'python3 -m pip install --target /tmp/offline-verify '
-        '--no-index --find-links=/lock/wheelhouse --require-hashes '
+        '--no-index --find-links=/lock/wheelhouse --no-deps --require-hashes '
         '-r /lock/resolved-requirements.txt && '
         'python3 -m pip install --target /tmp/offline-verify '
         '--no-index --find-links=/lock/wheelhouse --no-deps --require-hashes '
@@ -380,7 +425,7 @@ image_id="$({inspect})"
 test "$image_id" = {shlex.quote(config.base_image_id)} || fail 'base image ID drifted'
 {resolve}
 
-python3 - {shlex.quote(lock_temp)} {shlex.quote(vendor_override_name)} <<'PY'
+python3 - {shlex.quote(lock_temp)} {shlex.quote(torch_override_name)} {shlex.quote(triton_override_name)} <<'PY'
 {generator}PY
 
 (cd {shlex.quote(lock_temp)} && sha256sum -c wheelhouse.sha256)

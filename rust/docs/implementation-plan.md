@@ -2193,6 +2193,24 @@ attempt 2同时暴露cleanup生成脚本把`tr`参数转义成实际NUL，以及
 self-test和独立cleanup恢复验证，再以最终HEAD完成全新只读preflight。仅当该门PASS后，才可在既有
 依赖锁授权边界内复用基础镜像缓存重跑formal；仍不得启动源码编译、映射DCU或写入主Docker。
 
+D384来自formal attempt 3的解析事实。D383提交`df5cc6305cff2d89a3515d2bbe5cd5b1cd3a926e`在106的
+Linux五段self-test和cleanup-only恢复证明均PASS；最终只读preflight a9也PASS，manifest文件
+SHA-256为`82719954f5a152b901090609d059ff2531f7dc60dfc9d5b191b4895ca3e851e5`。attempt 3复用基础
+镜像缓存，普通解析器去掉显式厂商Triton后不再发生2.10/2.11冲突，但固定Torch 2.11自身解析出公共
+`triton==3.8.0`，并且`timm/torchvision`等传递依赖会再次引用Torch。继续下载不能通过D383的拒绝门，
+因此在校验精确隔离daemon、容器名和owner label后主动停止唯一锁容器；formal cleanup、post-audit和
+独立watchdog全部PASS，依赖锁仍不存在。
+
+最终锁策略必须保留完整解析报告：解析器继续看到固定Torch，下载其完整闭包；生成器要求报告中Torch
+哈希与固定wheel一致，记录并删除解析出的公共Triton归档，然后把固定Torch和厂商Triton同时写入
+`vendor-overrides.txt`。其余依赖形成完全展开的`resolved-requirements.txt`。两份锁均通过
+`--no-deps --require-hashes`离线安装，因为所有传递依赖已在报告中展开，不能让pip沿Torch、
+torchvision或其他包重新求解。lock summary必须保留被丢弃公共Triton的归档、版本和SHA-256审计记录。
+
+当前状态再次回到`dependency_lock_final_head_preflight_pending`。D384实现和回归测试提交后仍需重跑
+Linux self-test与最终HEAD只读preflight；通过后可在相同零设备授权边界内执行下一次formal，源码
+编译继续排除在外。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

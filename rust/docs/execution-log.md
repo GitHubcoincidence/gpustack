@@ -9717,3 +9717,31 @@
   的锁文件生成回归，以及生成Bash语法、NUL缺失、netns白名单和未知mount拒绝断言。
 - 当前停止点：`dependency_lock_final_head_preflight_pending`。需提交并同步D383，运行Linux self-test、
   cleanup恢复证据和最终HEAD只读preflight；门通过后可复用已拉取缓存重跑依赖锁，不得开始源码编译。
+
+### 2026-12-08：D384 dependency-lock attempt 3与双覆盖锁
+
+- 修复验证：D383提交`df5cc6305cff2d89a3515d2bbe5cd5b1cd3a926e`同步106后，Linux五段self-test
+  PASS。cleanup-only恢复证明位于
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-dependency-lock-recovery-20261208-a1`，
+  `cleanup.exit=0`、输出`dependency_lock_cleanup=PASS`，manifest文件SHA-256为
+  `3874095394479e3c05637531325c4b86d88189b53806c986f8ea82996dac383e`；缓存未删除。
+- 最终只读门：preflight a9路径为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-source-build-preflight-20261208-a9`，
+  manifest文件SHA-256为`82719954f5a152b901090609d059ff2531f7dc60dfc9d5b191b4895ca3e851e5`，
+  状态PASS。一次性授权逐值绑定该HEAD与manifest，仍只允许零设备依赖锁窗口。
+- attempt 3解析结果：复用固定基础镜像缓存，pip dry-run成功越过attempt 2的厂商Triton元数据冲突，
+  但完整报告明确列出固定Torch 2.11与其传递依赖公共`triton==3.8.0`；`timm`又通过`torchvision`
+  保留对Torch的传递依赖。这证明只过滤显式Triton行不足以生成可离线复核的普通锁。
+- 有界停止：D383生成器会拒绝任何解析器Triton，继续下载注定失败。操作先在独立Socket上验证容器名
+  `gpustack-z100l-source-lock`及owner label，再只停止该隔离容器；主Docker容器不在目标范围。
+  formal结果为`FAIL/dependency_lock`、`dependency-lock.exit=137`，manifest文件SHA-256为
+  `b88912f61862d6cdf5519984adc8228576abda2d09d0c00d7bbfee8c2eecd16a`。formal cleanup与
+  post-audit均为0/PASS，确认缓存存在、依赖锁不存在；独立watchdog也PASS，manifest文件SHA-256为
+  `3874095394479e3c05637531325c4b86d88189b53806c986f8ea82996dac383e`。
+- D384实现：解析报告仍包含Torch及其公共Triton闭包；生成器验证固定Torch报告哈希，删除公共Triton
+  wheel，把固定Torch和厂商Triton共同写入`vendor-overrides.txt`，其余完整闭包写入
+  `resolved-requirements.txt`。两份锁均使用`--no-deps --require-hashes`离线安装；summary记录被丢弃
+  Triton的原始归档、版本和哈希。回归测试构造普通包、固定Torch、公共Triton和厂商Triton四份归档，
+  验证最终锁、公共Triton删除和审计摘要。
+- 当前停止点：`dependency_lock_final_head_preflight_pending`。提交并同步D384后重跑Linux self-test和
+  最终HEAD preflight；通过后才重跑formal，仍不授权源码编译或任何DCU映射。
