@@ -9977,3 +9977,30 @@
   `nvidia;amd`构建图；离线、固定LLVM、关闭完整Proton profiler、无网络、零设备和gfx906目标均不变。
   当前停止点为`source_build_final_head_preflight_pending`；新HEAD必须通过自测和全新只读preflight，
   formal attempt 6仍需新的明确授权。
+
+### 2026-12-08：D393 source-build formal attempt 6 DTK运行库路径
+
+- 正式入口：D392提交`fd776aa50db81f28704f2911281c9bde2a338e0a`通过六段self-test；preflight a9
+  证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-preflight-20261208-a9`，
+  manifest文件SHA-256为`2c3a87efa0c729ca194f932fc7e2402d8c74f0184ddd16158ee369ae32ae0865`。
+  用户批准attempt 6后，一次性授权绑定该HEAD、stage和a9身份并在写窗口入口消费。
+- Triton结果：固定LLVM归档、离线wheel锁和gfx906补丁全部通过；默认`nvidia;amd`构建图完成613条
+  Ninja日志，成功链接`triton/_C/libtriton.so`。生成wheel大小275,802,582字节，SHA-256为
+  `d5a837d0360223e6bf4742e5ef7b0f2686c6811033cce440f36c926980b5ee4d`。该结果证明D392已经修复
+  attempt 5的NVIDIA生成头缺失，且整个过程仍为`--network=none`和零设备映射。
+- 失败裁决：下一层运行`python3 setup.py build_ext --inplace`时，Torch导入报告
+  `ImportError: librocm_smi64.so.2: cannot open shared object file`。只读缓存盘点确认基础镜像中
+  `/opt/dtk/.hyhal/rocm_smi/lib/librocm_smi64.so.2 -> librocm_smi64.so.2.8`存在且SONAME正确；基础
+  image config的`LD_LIBRARY_PATH`未包含该目录。`/opt/dtk/env.sh`使用Bash专有`BASH_SOURCE`，历史
+  构建命令则记录为`/bin/sh -c`，不能把该路径依赖临时source。
+- 证据与恢复：formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-20261208-a6`，manifest
+  文件SHA-256为`b6a6da7ba99ab3a5d7ff0dd543d41d6cbdff2239fdc29df16e034c6ff0c93383`；
+  `source-build.exit=1`，cleanup、post-audit和post-main-docker均为0，主Docker前后快照逐字相等。
+  独立watchdog PASS，manifest文件SHA-256为
+  `6f621dff461bcab99f72e1855b54cc76d8868cd7c6e8a54743b62901c2de8d63`。海光临时context、run root、
+  最终build目录、相关进程及mount均归零，`/data`恢复到148,621,205,504字节可用。
+- D393修复：在已缓存Triton层后持久加入ROCm SMI库目录并把后续构建shell固定为Bash，既修复构建和
+  最终运行环境，也保留已验证Triton缓存。当前停止点为`source_build_final_head_preflight_pending`；
+  formal attempt 7不得自动启动。

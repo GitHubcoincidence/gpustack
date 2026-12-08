@@ -52,6 +52,8 @@ RUN cd /opt/triton-gfx906-src && \\
       --target /opt/triton-gfx906
 
 ENV PYTHONPATH=/opt/triton-gfx906:/opt/gpustack-z100-vllm
+ENV LD_LIBRARY_PATH=/opt/dtk/.hyhal/rocm_smi/lib:$LD_LIBRARY_PATH
+SHELL ["/bin/bash", "-c"]
 
 RUN . /opt/dtk/env.sh >/dev/null 2>&1 && \\
     python3 setup.py build_ext --inplace && \\
@@ -82,6 +84,8 @@ def plan_value(config: Config) -> Dict[str, Any]:
         },
         'architecture': 'gfx906',
         'triton_codegen_backends': ['nvidia', 'amd'],
+        'vllm_build_shell': '/bin/bash -c',
+        'rocm_smi_library_path': '/opt/dtk/.hyhal/rocm_smi/lib',
         'max_jobs': config.max_jobs,
         'build_memory_bytes': config.build_memory_bytes,
         'source_acquisition_network': (

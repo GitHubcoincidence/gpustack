@@ -1629,3 +1629,9 @@ M8-A.1现有行为特征测试；不得跳到统一入口、CLI删除、Dockerfi
 | ID | 决策项 | 已接受方案 | 理由 |
 |---|---|---|---|
 | D392 | 恢复固定Triton提交的默认后端构建图 | 删除`TRITON_APPEND_CMAKE_ARGS=-DTRITON_CODEGEN_BACKENDS=amd`，让固定Triton提交按上游默认同时生成`nvidia`和`amd`后端；继续固定`TRITON_OFFLINE_BUILD=1`、`LLVM_SYSPATH=/opt/triton-llvm`、`TRITON_BUILD_PROTON=OFF`、Docker `--network=none`、零设备映射和最终`gfx906`目标。计划证据显式记录`triton_codegen_backends=[nvidia, amd]`。本决策仅取代D391中的“仅AMD codegen”，其固定LLVM、离线、隔离和恢复边界保持不变。 | formal attempt 5已完成全部离线wheel安装、gfx906补丁和165个C++目标，随后在`TritonInstrumentToLLVM`编译中因缺失NVIDIA生成头失败。该固定提交的核心转换代码无条件引用NVGPU/TritonNvidiaGPU，而上游`setup.py`默认复制两套后端；AMD-only覆盖删除了生成这些头所需的NVIDIA后端。恢复默认构建图只满足编译依赖，不会下载CUDA工具链：离线模式会跳过工具下载，Docker仍无网络且没有设备映射。attempt 5保持FAIL并已完整回滚；修复后必须使用新HEAD、新只读preflight和新的一次性授权。 |
+
+## 2026-12-08 M8-ACC.5H DTK运行库环境
+
+| ID | 决策项 | 已接受方案 | 理由 |
+|---|---|---|---|
+| D393 | 显式持久化DTK内置ROCm SMI路径并使用Bash构建vLLM | 在已完成Triton wheel的层之后增加`LD_LIBRARY_PATH=/opt/dtk/.hyhal/rocm_smi/lib:$LD_LIBRARY_PATH`，随后用Docker `SHELL ["/bin/bash", "-c"]`执行vLLM构建及最终导入检查。构建计划记录`rocm_smi_library_path`和`vllm_build_shell`；固定输入、离线网络、零设备、gfx906及独立dockerd边界不变。 | formal attempt 6已完整生成275,802,582字节Triton wheel并链接`libtriton.so`，随后vLLM `setup.py`导入Torch时因找不到`librocm_smi64.so.2`停止。只读镜像缓存证明该SONAME及软链接存在于`/opt/dtk/.hyhal/rocm_smi/lib`，但基础镜像持久化`LD_LIBRARY_PATH`没有该目录；`/opt/dtk/env.sh`又依赖Bash专有`BASH_SOURCE`，而历史RUN记录使用`/bin/sh -c`。运行库路径必须成为镜像配置而非依赖临时source副作用；把新ENV/SHELL放在Triton层之后还能安全复用已验证缓存。attempt 6保持FAIL且完整回滚，修复后仍需新HEAD、新preflight和新授权。 |

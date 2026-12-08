@@ -2372,3 +2372,17 @@ D392删除AMD-only覆盖，恢复固定提交默认的`nvidia;amd`构建图，�
 `FAIL/offline_source_build`；cleanup、post-audit、主Docker比较和独立watchdog均PASS。当前状态为
 `source_build_final_head_preflight_pending`：先完成自测、提交、推送和106同步，再对新HEAD运行全新
 只读preflight。只有该门PASS并取得新的一次性明确授权后，才允许执行formal attempt 6。
+
+D392提交`fd776aa5`同步106后，六段self-test和最终只读preflight a9均PASS。formal attempt 6恢复
+`nvidia;amd`构建图后完整越过attempt 5失败点：613条Ninja日志收敛，`libtriton.so`成功链接，生成
+275,802,582字节Triton 3.6.0 wheel，SHA-256为
+`d5a837d0360223e6bf4742e5ef7b0f2686c6811033cce440f36c926980b5ee4d`。后续vLLM
+`setup.py build_ext`首次导入Torch时以`librocm_smi64.so.2`不可见失败，因此双后端修复已经验证，
+当前阻塞转为DTK运行库搜索路径。
+
+D393在Triton层之后把`/opt/dtk/.hyhal/rocm_smi/lib`持久加入`LD_LIBRARY_PATH`，并将后续vLLM构建
+和导入验证固定到Bash shell。只读镜像缓存已经证明基础镜像包含SONAME正确的`.so.2.8`及`.so.2`
+软链接，但原镜像配置遗漏该目录；把修复放在Triton层之后允许复用本次已完成的离线编译缓存。attempt 6
+结果保持`FAIL/offline_source_build`，cleanup、post-audit、主Docker比较和watchdog均PASS。当前状态
+回到`source_build_final_head_preflight_pending`；必须完成修复自测、提交、106同步和新只读preflight，
+formal attempt 7仍需新的明确授权。

@@ -80,11 +80,21 @@ assert 'TRITON_OFFLINE_BUILD=1' in dockerfile
 assert 'TRITON_BUILD_PROTON=OFF' in dockerfile
 assert 'TRITON_APPEND_CMAKE_ARGS=' not in dockerfile
 assert 'LLVM_SYSPATH=/opt/triton-llvm' in dockerfile
+assert 'ENV LD_LIBRARY_PATH=/opt/dtk/.hyhal/rocm_smi/lib:$LD_LIBRARY_PATH' in dockerfile
+assert 'SHELL ["/bin/bash", "-c"]' in dockerfile
 assert 'git clone' not in dockerfile
 assert 'pip install --no-cache-dir --upgrade' not in dockerfile
 assert plan['device_mappings'] == []
 assert plan['docker_build_network'] == 'none'
 assert plan['triton_codegen_backends'] == ['nvidia', 'amd']
+assert plan['vllm_build_shell'] == '/bin/bash -c'
+assert plan['rocm_smi_library_path'] == '/opt/dtk/.hyhal/rocm_smi/lib'
+assert dockerfile.index('SHELL ["/bin/bash", "-c"]') > dockerfile.index(
+    'python3 -m pip install . --no-build-isolation --no-deps'
+)
+assert dockerfile.index('SHELL ["/bin/bash", "-c"]') < dockerfile.index(
+    'python3 setup.py build_ext --inplace'
+)
 assert '--device' not in dockerfile
 assert '/dev/kfd' not in dockerfile
 assert '/dev/dri' not in dockerfile
