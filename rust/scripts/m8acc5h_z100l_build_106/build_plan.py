@@ -21,7 +21,6 @@ ENV PYTORCH_ROCM_ARCH=gfx906 \\
     CMAKE_BUILD_PARALLEL_LEVEL=$MAX_JOBS \\
     TRITON_OFFLINE_BUILD=1 \\
     TRITON_BUILD_PROTON=OFF \\
-    TRITON_APPEND_CMAKE_ARGS=-DTRITON_CODEGEN_BACKENDS=amd \\
     LLVM_SYSPATH=/opt/triton-llvm \\
     SETUPTOOLS_SCM_PRETEND_VERSION={config.source_tag} \\
     PIP_DISABLE_PIP_VERSION_CHECK=1 \\
@@ -82,6 +81,7 @@ def plan_value(config: Config) -> Dict[str, Any]:
             'parallelism': config.triton_llvm_download_parallelism,
         },
         'architecture': 'gfx906',
+        'triton_codegen_backends': ['nvidia', 'amd'],
         'max_jobs': config.max_jobs,
         'build_memory_bytes': config.build_memory_bytes,
         'source_acquisition_network': (

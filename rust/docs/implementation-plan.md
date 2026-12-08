@@ -2359,3 +2359,16 @@ executor无论成功失败都调用精确cleanup；外层watchdog在进程超时
 DCU空闲及主Docker全量清单语义一致；Docker CLI的无序集合先按D357规范化，任何记录或字段变化仍
 失败关闭。该门通过后海光才可从`schedulable + injection verified`
 提升为`runnable`；Runner自动catalog选择、昇腾、多卡和Worker容器化仍不在结论内。
+
+D391治理提交`dbbe150f`同步106并通过最终只读preflight a8后，用户批准formal attempt 5。执行器完成
+固定Triton及LLVM归档校验、离线依赖安装、gfx906补丁和隔离dockerd启动；Ninja已成功编译165个目标，
+随后在`TritonInstrumentToLLVM/InstrumentationToLLVM.cpp.o`因缺少
+`nvidia/include/Dialect/NVGPU/IR/Dialect.h.inc`停止。CMake实际后端为`amd,proton`，说明
+`TRITON_APPEND_CMAKE_ARGS=-DTRITON_CODEGEN_BACKENDS=amd`覆盖了上游默认的`nvidia;amd`，但固定提交的
+核心转换代码仍无条件依赖NVIDIA生成头。该失败不是LLVM、网络、内存或DCU问题。
+
+D392删除AMD-only覆盖，恢复固定提交默认的`nvidia;amd`构建图，同时继续使用固定LLVM、离线模式、
+关闭完整Proton profiler、Docker无网络、零设备映射和gfx906运行目标。attempt 5结果保持
+`FAIL/offline_source_build`；cleanup、post-audit、主Docker比较和独立watchdog均PASS。当前状态为
+`source_build_final_head_preflight_pending`：先完成自测、提交、推送和106同步，再对新HEAD运行全新
+只读preflight。只有该门PASS并取得新的一次性明确授权后，才允许执行formal attempt 6。

@@ -78,12 +78,13 @@ assert 'COPY triton-source/' in dockerfile
 assert 'COPY triton-llvm/' in dockerfile
 assert 'TRITON_OFFLINE_BUILD=1' in dockerfile
 assert 'TRITON_BUILD_PROTON=OFF' in dockerfile
-assert 'TRITON_APPEND_CMAKE_ARGS=-DTRITON_CODEGEN_BACKENDS=amd' in dockerfile
+assert 'TRITON_APPEND_CMAKE_ARGS=' not in dockerfile
 assert 'LLVM_SYSPATH=/opt/triton-llvm' in dockerfile
 assert 'git clone' not in dockerfile
 assert 'pip install --no-cache-dir --upgrade' not in dockerfile
 assert plan['device_mappings'] == []
 assert plan['docker_build_network'] == 'none'
+assert plan['triton_codegen_backends'] == ['nvidia', 'amd']
 assert '--device' not in dockerfile
 assert '/dev/kfd' not in dockerfile
 assert '/dev/dri' not in dockerfile

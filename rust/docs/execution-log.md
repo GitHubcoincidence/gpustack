@@ -9951,3 +9951,29 @@
   本次没有下载1.23 GB正文、启动独立Docker、编译或使用DCU。
 - 当前停止点：记录提交将再次改变治理HEAD；同步后必须运行最终self-test和全新a8。a7不自动授权
   formal attempt 5，旧attempt 4授权已消费且不可复用。
+
+### 2026-12-08：D392 source-build formal attempt 5双后端依赖
+
+- 正式入口：治理HEAD`dbbe150f214d1eac11548aab75e2a99e5395669f`通过六段self-test和最终
+  preflight a8；a8证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-preflight-20261208-a8`，
+  manifest文件SHA-256为`6e6864d0e15913968da60aa645932193fd1c7e933786268f055c5aab224773c1`。
+  用户批准attempt 5后，一次性授权绑定该HEAD、stage和a8身份并在进入写窗口时消费。
+- 已验证路径：固定Triton归档和1,234,838,471字节LLVM归档均通过完整哈希；离线wheel锁安装返回0，
+  gfx906补丁应用成功，匹配LLVM从`/opt/triton-llvm`使用。独立dockerd执行的Docker build保持
+  `--network=none`、12 GiB内存、`MAX_JOBS=4`和零设备映射。Ninja成功完成前165个目标。
+- 失败裁决：第166个目标`TritonInstrumentToLLVM/InstrumentationToLLVM.cpp.o`缺少
+  `nvidia/include/Dialect/NVGPU/IR/Dialect.h.inc`。生成记录显示CMake后端为`amd,proton`；固定提交的
+  核心转换代码无条件引用NVGPU/TritonNvidiaGPU，而AMD-only覆盖阻止NVIDIA后端生成所需头文件。
+  结果为`FAIL/offline_source_build/window_entered=true`，不是LLVM、网络、内存或DCU故障。
+- 证据与恢复：formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-20261208-a5`，manifest
+  文件SHA-256为`873450060a9a85c127c00072179d19300fd9299c779739ed3400f4912c4ceec1`；
+  `source-build.exit=1`，cleanup、post-audit和post-main-docker均为0。独立watchdog PASS，证据目录
+  `z100l-offline-source-build-watchdog-20261208-a5`的manifest文件SHA-256为
+  `6f621dff461bcab99f72e1855b54cc76d8868cd7c6e8a54743b62901c2de8d63`。主Docker前后快照逐字相等；
+  海光临时构建、run和最终输出目录均不存在，相关进程及mount为0，`/data`可用166,649,991,168字节。
+- D392修复：删除`TRITON_APPEND_CMAKE_ARGS=-DTRITON_CODEGEN_BACKENDS=amd`，恢复固定提交上游默认的
+  `nvidia;amd`构建图；离线、固定LLVM、关闭完整Proton profiler、无网络、零设备和gfx906目标均不变。
+  当前停止点为`source_build_final_head_preflight_pending`；新HEAD必须通过自测和全新只读preflight，
+  formal attempt 6仍需新的明确授权。
