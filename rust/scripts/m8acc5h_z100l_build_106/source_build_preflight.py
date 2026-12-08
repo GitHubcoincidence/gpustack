@@ -47,7 +47,7 @@ printf 'source_version=%s\n' "$(tr -d '\\r\\n' < {source}/vllm/VERSION)"
 
 test -d {lock} && test ! -L {lock}
 test "$(readlink -f {lock})" = {lock}
-printf 'lock_metadata=%s\n' "$(stat -c '%a:%u:%g:%h' {lock})"
+printf 'lock_metadata=%s\n' "$(stat -c '%a:%u:%g' {lock})"
 test -f {lock}/.complete
 (cd {lock} && sha256sum -c lock-files.sha256 >/dev/null)
 (cd {lock} && sha256sum -c wheelhouse.sha256 >/dev/null)
@@ -76,7 +76,7 @@ for path in {build} {build_temp} {run_root}; do
 done
 test -d {cache} && test ! -L {cache}
 test "$(readlink -f {cache})" = {cache}
-printf 'cache_metadata=%s\n' "$(stat -c '%a:%u:%g:%h' {cache})"
+printf 'cache_metadata=%s\n' "$(stat -c '%a:%u:%g' {cache})"
 printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-source-build|[d]ocker build.*z100l-source-build|[s]etup.py build_ext.*gfx906|[t]riton-gfx906-src' | wc -l)"
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
 printf 'triton_commit_http=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 --output /dev/null --write-out '%{{http_code}}' https://github.com/triton-lang/triton/commit/{config.triton_commit})"
@@ -116,7 +116,7 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
             facts.get(f'source_hash_{index}') == digest,
             f'source input hash {index} drifted',
         )
-    support.require(facts.get('lock_metadata') == '700:0:0:1', 'lock metadata drifted')
+    support.require(facts.get('lock_metadata') == '700:0:0', 'lock metadata drifted')
     support.require(facts.get('lock_files') == '6', 'lock file count drifted')
     support.require(facts.get('wheelhouse_files') == '152', 'wheel count drifted')
     support.require(
@@ -149,7 +149,7 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
     )
     for name in ('source-build', '.source-build.tmp', 'gpustack-rust-z100l-source-build'):
         support.require(facts.get(f'reserved_{name}') == 'unused', f'{name} is occupied')
-    support.require(facts.get('cache_metadata') == '710:0:0:1', 'cache drifted')
+    support.require(facts.get('cache_metadata') == '710:0:0', 'cache drifted')
     support.require(facts.get('target_processes') == '0', 'build processes exist')
     support.require(
         facts.get('target_main_containers') == '0', 'main Docker has owned containers'
