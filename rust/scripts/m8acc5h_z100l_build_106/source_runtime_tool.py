@@ -27,7 +27,6 @@ def audit_command(config: Config) -> str:
     return f'''set -o errexit -o nounset -o pipefail
 command -v file >/dev/null
 command -v readelf >/dev/null
-command -v strings >/dev/null
 python3 -m pip list --format=json > /artifacts/python-packages.json
 python3 - <<'PY' > /artifacts/sbom.spdx.json
 import importlib.metadata
@@ -106,7 +105,7 @@ while IFS= read -r path; do
   file "$path" >> /artifacts/elf-file.txt
   printf '===== %s =====\n' "$path" >> /artifacts/elf-headers.txt
   readelf -h "$path" >> /artifacts/elf-headers.txt
-  if strings -a "$path" | grep -Fq gfx906; then
+  if grep -aFq gfx906 "$path"; then
     printf '%s\n' "$path" >> /artifacts/gfx906-files.txt
   fi
 done < /artifacts/elf-files.txt
