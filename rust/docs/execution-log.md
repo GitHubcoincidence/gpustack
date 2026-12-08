@@ -9930,3 +9930,24 @@
   编译、全部Shell语法和生成后正式构建脚本`bash -n`检查。
 - 当前停止点：`source_build_fix_validation_pending`。完成格式/self-test、提交同步和最终HEAD新preflight
   后才能请求attempt 5授权；attempt 4授权不得复用，当前没有正式重试权限。
+
+### 2026-12-08：D391提交、自测与只读preflight a6/a7
+
+- 提交与同步：`11abe759946199239a8a9cc0e77b0b690f8c5176`已推送到
+  `origin/codex/rust-worker`。106直连GitHub fetch无进展后安全中断，改用仅包含
+  `6975a9b4..11abe759`的7,517字节增量bundle；本地与106的bundle SHA-256均为
+  `c04c2621c523aa9cc4846aa97b4664d53fed0e8168565d536587894f818fbaa1`。工作分支快进后干净，六段
+  source-build self-test全部PASS。
+- a6安全停止：增量bundle最初只快进当前分支，没有更新106的
+  `refs/remotes/origin/codex/rust-worker`；HEAD为`11abe759`而远端跟踪引用仍为`6975a9b4`。a6在第一道
+  `source`门以`STOP/origin reference drifted`结束，证据目录为
+  `z100l-offline-source-build-preflight-20261208-a6`，manifest文件SHA-256为
+  `b70615e7d4ac8fd880ac36b53c5b1b3925366a4494857480d15b5abbc8b3c92b`。未进入credential或remote_host
+  门，没有连接海光或产生实验写入。
+- a7结果：从同一已校验bundle显式快进远端跟踪引用后，HEAD、origin和工作树身份一致。新证据目录
+  `z100l-offline-source-build-preflight-20261208-a7`返回PASS，manifest文件SHA-256为
+  `b7fefa3f6859172fe3615b48661015fbc4644ac5d8896aa78b7e123c6c247384`。只读门确认固定LLVM归档返回
+  HTTP 200且Content-Length为1,234,838,471，依赖锁、缓存、磁盘/内存、工具、零占用和隔离边界均通过。
+  本次没有下载1.23 GB正文、启动独立Docker、编译或使用DCU。
+- 当前停止点：记录提交将再次改变治理HEAD；同步后必须运行最终self-test和全新a8。a7不自动授权
+  formal attempt 5，旧attempt 4授权已消费且不可复用。

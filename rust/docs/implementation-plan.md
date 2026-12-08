@@ -2340,6 +2340,18 @@ dockerd边界均不改变。
 preflight通过并取得`M8-ACC.5H-Z100L-gfx906-offline-source-build`新的一次性明确授权后，才可运行
 attempt 5。该阶段仍不使用DCU，也不授权后续四级推理诊断。
 
+D391提交`11abe759`已推送，106通过增量bundle快进并完成六段self-test。首次preflight a6因bundle
+快进没有同时更新`origin/codex/rust-worker`远端跟踪引用，在`source`门以
+`STOP/origin reference drifted`失败，未进入凭据或海光现场。用同一SHA-256已校验bundle把远端跟踪
+引用快进到相同HEAD后，a7通过；其manifest文件SHA-256为
+`b7fefa3f6859172fe3615b48661015fbc4644ac5d8896aa78b7e123c6c247384`。a7只读验证固定LLVM归档HTTP
+200和1,234,838,471字节长度、依赖锁、缓存身份、磁盘/内存、零进程/容器、三个预留路径和全部宿主
+工具，没有下载归档正文、启动daemon或使用DCU。
+
+当前状态为`source_build_governance_head_preflight_pending`。记录a6/a7会产生新的治理HEAD；提交、推送
+并同步106后重跑self-test及最终只读a8。只有a8绑定最终HEAD且PASS，状态才可变为
+`ready_for_source_build_authorization`；attempt 5仍需用户新的明确授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个
