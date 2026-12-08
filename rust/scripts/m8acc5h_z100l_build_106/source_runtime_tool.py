@@ -1,0 +1,371 @@
+"""Generate remote programs for the offline gfx906 source-build window."""
+
+import shlex
+from typing import List
+
+import build_plan
+from config import Config
+import runtime_tool
+
+
+def shell_join(arguments: List[str]) -> str:
+    """Render one argv list without interpolating its values."""
+    return shlex.join(arguments)
+
+
+def docker_command(config: Config, *arguments: str) -> List[str]:
+    """Address only the isolated Docker daemon."""
+    return [
+        'docker',
+        f'--host=unix://{config.remote_docker_socket}',
+        *arguments,
+    ]
+
+
+def audit_command(config: Config) -> str:
+    """Return the in-image package, ELF, architecture, and SBOM audit."""
+    return f'''set -o errexit -o nounset -o pipefail
+command -v file >/dev/null
+command -v readelf >/dev/null
+command -v strings >/dev/null
+python3 -m pip list --format=json > /artifacts/python-packages.json
+python3 - <<'PY' > /artifacts/sbom.spdx.json
+import importlib.metadata
+import json
+import re
+
+packages = []
+relationships = []
+for index, distribution in enumerate(
+    sorted(importlib.metadata.distributions(), key=lambda item: item.metadata['Name'].lower())
+):
+    name = distribution.metadata['Name']
+    version = distribution.version
+    spdx_id = 'SPDXRef-Package-' + re.sub(r'[^A-Za-z0-9.-]', '-', name)
+    packages.append(
+        {{
+            'SPDXID': spdx_id,
+            'name': name,
+            'versionInfo': version,
+            'downloadLocation': 'NOASSERTION',
+            'filesAnalyzed': False,
+            'licenseConcluded': 'NOASSERTION',
+            'licenseDeclared': distribution.metadata.get('License') or 'NOASSERTION',
+            'copyrightText': 'NOASSERTION',
+        }}
+    )
+    relationships.append(
+        {{
+            'spdxElementId': 'SPDXRef-DOCUMENT',
+            'relationshipType': 'DESCRIBES',
+            'relatedSpdxElement': spdx_id,
+        }}
+    )
+document = {{
+    'spdxVersion': 'SPDX-2.3',
+    'dataLicense': 'CC0-1.0',
+    'SPDXID': 'SPDXRef-DOCUMENT',
+    'name': 'gpustack-z100l-vllm-gfx906',
+    'documentNamespace': 'urn:gpustack:z100l:{config.source_commit}',
+    'creationInfo': {{
+        'creators': ['Tool: gpustack-rust-worker-source-build'],
+        'created': '1970-01-01T00:00:00Z',
+    }},
+    'packages': packages,
+    'relationships': relationships,
+}}
+print(json.dumps(document, indent=2, sort_keys=True))
+PY
+python3 - <<'PY' > /artifacts/runtime-versions.json
+import json
+import torch
+import triton
+import vllm
+
+print(
+    json.dumps(
+        {{
+            'torch': torch.__version__,
+            'triton': triton.__version__,
+            'vllm': vllm.__version__,
+        }},
+        indent=2,
+        sort_keys=True,
+    )
+)
+PY
+find /opt/gpustack-z100-vllm/vllm /opt/triton-gfx906 \
+  -type f -name '*.so' -print | LC_ALL=C sort > /artifacts/elf-files.txt
+test -s /artifacts/elf-files.txt
+: > /artifacts/elf-sha256.txt
+: > /artifacts/elf-file.txt
+: > /artifacts/elf-headers.txt
+: > /artifacts/gfx906-files.txt
+while IFS= read -r path; do
+  sha256sum "$path" >> /artifacts/elf-sha256.txt
+  file "$path" >> /artifacts/elf-file.txt
+  printf '===== %s =====\n' "$path" >> /artifacts/elf-headers.txt
+  readelf -h "$path" >> /artifacts/elf-headers.txt
+  if strings -a "$path" | grep -Fq gfx906; then
+    printf '%s\n' "$path" >> /artifacts/gfx906-files.txt
+  fi
+done < /artifacts/elf-files.txt
+test -s /artifacts/gfx906-files.txt
+printf 'elf_count=%s\n' "$(wc -l < /artifacts/elf-files.txt | tr -d ' ')"
+printf 'gfx906_elf_count=%s\n' "$(wc -l < /artifacts/gfx906-files.txt | tr -d ' ')"
+printf 'image_audit=PASS\n'
+'''
+
+
+def context_manifest_python() -> str:
+    """Return a deterministic regular-file and safe-symlink manifest generator."""
+    return r'''import hashlib
+import os
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+output = Path(sys.argv[2])
+lines = []
+for path in sorted(root.rglob('*'), key=lambda item: item.as_posix()):
+    relative = path.relative_to(root).as_posix()
+    if path.is_symlink():
+        target = os.readlink(path)
+        resolved = (path.parent / target).resolve()
+        try:
+            resolved.relative_to(root)
+        except ValueError as error:
+            raise SystemExit(f'context symlink escapes: {relative}') from error
+        digest = hashlib.sha256(b'LINK\0' + target.encode()).hexdigest()
+        lines.append(f'{digest}  LINK:{relative}->{target}')
+    elif path.is_file():
+        digest = hashlib.sha256()
+        with path.open('rb') as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(block)
+        lines.append(f'{digest.hexdigest()}  FILE:{relative}')
+output.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+'''
+
+
+def source_build_script(config: Config) -> str:
+    """Build and package the fixed source with no Docker-build network."""
+    source = str(config.source_root)
+    lock = str(config.remote_lock)
+    build = str(config.remote_build)
+    build_temp = str(config.remote_build_temp)
+    context = str(config.remote_build_context)
+    artifacts = str(config.remote_build_artifacts)
+    run_root = str(config.remote_run_root)
+    docker_data = str(config.remote_docker_data)
+    docker_exec = str(config.remote_docker_exec)
+    docker_socket = str(config.remote_docker_socket)
+    docker_pid = str(config.remote_docker_pid)
+    triton_clone = f'{build_temp}/triton-clone'
+    dockerfile = build_plan.dockerfile(config)
+    build_argv = build_plan.build_command(config)
+    dockerd = shell_join(
+        [
+            'dockerd',
+            f'--host=unix://{docker_socket}',
+            f'--data-root={docker_data}',
+            f'--exec-root={docker_exec}',
+            f'--pidfile={docker_pid}',
+            '--bridge=none',
+            '--iptables=false',
+            '--ip-forward=false',
+            '--ip-masq=false',
+            '--log-level=error',
+        ]
+    )
+    inspect_id = shell_join(
+        docker_command(
+            config,
+            'image',
+            'inspect',
+            '--format',
+            '{{.Id}}',
+            config.base_image_digest,
+        )
+    )
+    inspect_output = shell_join(
+        docker_command(
+            config,
+            'image',
+            'inspect',
+            '--format',
+            '{{.Id}}|{{.Architecture}}|{{.Os}}',
+            config.output_image,
+        )
+    )
+    audit = shell_join(
+        docker_command(
+            config,
+            'run',
+            '--rm',
+            '--name',
+            config.build_container_name,
+            '--network=none',
+            f'--memory={config.build_memory_bytes}',
+            f'--memory-swap={config.build_memory_bytes}',
+            '--pids-limit=4096',
+            '--cap-drop=ALL',
+            '--security-opt=no-new-privileges:true',
+            '--security-opt=label=disable',
+            '--label',
+            f'{config.owner_label}={config.owner_value}',
+            '--mount',
+            f'type=bind,src={artifacts},dst=/artifacts',
+            '--entrypoint=/bin/bash',
+            config.output_image,
+            '-lc',
+            audit_command(config),
+        )
+    )
+    inspect_json = shell_join(
+        docker_command(config, 'image', 'inspect', config.output_image)
+    )
+    history = shell_join(
+        docker_command(config, 'history', '--no-trunc', config.output_image)
+    )
+    save = shell_join(docker_command(config, 'save', config.output_image))
+    context_generator = context_manifest_python()
+    return f'''set -o errexit -o nounset -o pipefail
+umask 077
+
+fail() {{ printf 'STOP: %s\n' "$*" >&2; exit 1; }}
+test "$(hostname)" = {shlex.quote(config.hygon_hostname)}
+test "$(git -C {shlex.quote(source)} rev-parse HEAD)" = {shlex.quote(config.source_commit)}
+test -z "$(git -C {shlex.quote(source)} status --porcelain)"
+test -d {shlex.quote(lock)} && test ! -L {shlex.quote(lock)}
+test "$(readlink -f {shlex.quote(lock)})" = {shlex.quote(lock)}
+test -f {shlex.quote(lock + '/.complete')}
+(cd {shlex.quote(lock)} && sha256sum -c lock-files.sha256)
+(cd {shlex.quote(lock)} && sha256sum -c wheelhouse.sha256)
+test "$(tr -d '\\r\\n' < {shlex.quote(lock + '/source-commit.txt')})" = {shlex.quote(config.source_commit)}
+test "$(tr -d '\\r\\n' < {shlex.quote(lock + '/triton-commit.txt')})" = {shlex.quote(config.triton_commit)}
+test "$(tr -d '\\r\\n' < {shlex.quote(lock + '/base-image-id.txt')})" = {shlex.quote(config.base_image_id)}
+for path in {shlex.quote(build)} {shlex.quote(build_temp)} {shlex.quote(run_root)}; do
+  test ! -e "$path" && test ! -L "$path"
+done
+available_before="$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')"
+test "$available_before" -ge {config.minimum_post_lock_available_bytes} || fail 'build space is below gate'
+
+install -d -m 0700 {shlex.quote(build_temp)} {shlex.quote(context)} {shlex.quote(artifacts)} {shlex.quote(run_root)}
+install -d -m 0700 {shlex.quote(context + '/source')} {shlex.quote(context + '/triton-source')}
+git -C {shlex.quote(source)} archive --format=tar {shlex.quote(config.source_commit)} | tar -xf - -C {shlex.quote(context + '/source')}
+cp -al -- {shlex.quote(lock)} {shlex.quote(context + '/dependency-lock')}
+
+git clone --no-checkout -- {shlex.quote(config.triton_repository)} {shlex.quote(triton_clone)}
+git -C {shlex.quote(triton_clone)} checkout --detach {shlex.quote(config.triton_commit)}
+git -C {shlex.quote(triton_clone)} submodule update --init --recursive
+test "$(git -C {shlex.quote(triton_clone)} rev-parse HEAD)" = {shlex.quote(config.triton_commit)}
+test -z "$(git -C {shlex.quote(triton_clone)} status --porcelain --ignore-submodules=none)"
+git -C {shlex.quote(triton_clone)} submodule status --recursive > {shlex.quote(artifacts + '/triton-submodules.txt')}
+tar --exclude-vcs -cf - -C {shlex.quote(triton_clone)} . | tar -xf - -C {shlex.quote(context + '/triton-source')}
+
+python3 - {shlex.quote(context + '/source')} {shlex.quote(artifacts + '/source-context.sha256')} <<'PY'
+{context_generator}PY
+python3 - {shlex.quote(context + '/triton-source')} {shlex.quote(artifacts + '/triton-context.sha256')} <<'PY'
+{context_generator}PY
+cat > {shlex.quote(context + '/Dockerfile')} <<'DOCKERFILE_EOF'
+{dockerfile}DOCKERFILE_EOF
+cp -- {shlex.quote(context + '/Dockerfile')} {shlex.quote(artifacts + '/Dockerfile')}
+cp -- {shlex.quote(source + '/LICENSE')} {shlex.quote(artifacts + '/LICENSE')}
+cp -- {shlex.quote(source + '/NOTICE')} {shlex.quote(artifacts + '/NOTICE')}
+
+install -d -m 0700 {shlex.quote(docker_exec)}
+{dockerd} >{shlex.quote(run_root + '/dockerd.log')} 2>&1 &
+launcher_pid=$!
+for _ in $(seq 1 120); do
+  [ -S {shlex.quote(docker_socket)} ] && {shell_join(docker_command(config, 'info'))} >/dev/null 2>&1 && break
+  kill -0 "$launcher_pid" 2>/dev/null || fail 'isolated dockerd exited'
+  sleep 1
+done
+[ -S {shlex.quote(docker_socket)} ] || fail 'isolated Docker socket did not appear'
+base_image_id="$({inspect_id})"
+test "$base_image_id" = {shlex.quote(config.base_image_id)} || fail 'cached base image ID drifted'
+
+{shell_join(build_argv)}
+output_identity="$({inspect_output})"
+case "$output_identity" in sha256:*'|amd64|linux') ;; *) fail 'output image identity is invalid' ;; esac
+printf '%s\n' "$output_identity" > {shlex.quote(artifacts + '/image-identity.txt')}
+{inspect_json} > {shlex.quote(artifacts + '/image-inspect.json')}
+{history} > {shlex.quote(artifacts + '/image-history.txt')}
+{audit}
+{save} | gzip -1 > {shlex.quote(artifacts + '/image.tar.gz')}
+
+printf '%s\n' {shlex.quote(config.source_commit)} > {shlex.quote(artifacts + '/source-commit.txt')}
+printf '%s\n' {shlex.quote(config.triton_commit)} > {shlex.quote(artifacts + '/triton-commit.txt')}
+printf '%s\n' "$base_image_id" > {shlex.quote(artifacts + '/base-image-id.txt')}
+(cd {shlex.quote(artifacts)} && find . -maxdepth 1 -type f ! -name artifact-files.sha256 ! -name .complete -printf '%f\\0' | LC_ALL=C sort -z | xargs -0 sha256sum > artifact-files.sha256)
+printf 'complete\n' > {shlex.quote(artifacts + '/.complete')}
+chmod -R go-rwx {shlex.quote(artifacts)}
+mv -- {shlex.quote(artifacts)} {shlex.quote(build)}
+
+(cd {shlex.quote(lock)} && sha256sum -c lock-files.sha256)
+(cd {shlex.quote(lock)} && sha256sum -c wheelhouse.sha256)
+(cd {shlex.quote(build)} && sha256sum -c artifact-files.sha256)
+available_after="$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')"
+test "$available_after" -ge {config.minimum_post_build_available_bytes} || fail 'post-build space is below gate'
+printf 'output_image_identity=%s\n' "$output_identity"
+printf 'post_build_available_bytes=%s\n' "$available_after"
+printf 'offline_source_build=PASS\n'
+'''
+
+
+def cleanup_script(config: Config) -> str:
+    """Converge the isolated daemon and remove only incomplete build data."""
+    base_cleanup = runtime_tool.cleanup_script(config)
+    build = shlex.quote(str(config.remote_build))
+    build_temp = shlex.quote(str(config.remote_build_temp))
+    return f'''{base_cleanup}
+for path in {build_temp}; do
+  if [ -e "$path" ] || [ -L "$path" ]; then
+    test -d "$path" && test ! -L "$path"
+    test "$(readlink -f "$path")" = "$path"
+    test "$(findmnt -rn -o TARGET | awk -v root="$path" '$0 == root || index($0, root "/") == 1' | wc -l)" -eq 0
+    rm -rf --one-file-system -- "$path"
+  fi
+done
+if [ -e {build} ] || [ -L {build} ]; then
+  test -d {build} && test ! -L {build}
+  test "$(readlink -f {build})" = {build}
+  if [ ! -f {build}/.complete ]; then
+    test "$(findmnt -rn -o TARGET | awk -v root={build} '$0 == root || index($0, root "/") == 1' | wc -l)" -eq 0
+    rm -rf --one-file-system -- {build}
+  fi
+fi
+printf 'source_build_cleanup=PASS\n'
+'''
+
+
+def post_audit_script(config: Config, expect_complete: bool) -> str:
+    """Verify the persistent lock/build artifacts and ephemeral boundaries."""
+    lock = shlex.quote(str(config.remote_lock))
+    build = shlex.quote(str(config.remote_build))
+    complete = (
+        f'''test -d {build} && test ! -L {build}
+test -f {build}/.complete
+(cd {build} && sha256sum -c artifact-files.sha256)
+test -s {build}/image.tar.gz
+test -s {build}/sbom.spdx.json
+test -s {build}/gfx906-files.txt'''
+        if expect_complete
+        else f'test ! -e {build} && test ! -L {build}'
+    )
+    return f'''set -o errexit -o nounset -o pipefail
+test "$(pgrep -af '[d]ockerd.*z100l-source-build|[d]ocker build.*z100l-source-build|[s]etup.py build_ext.*gfx906|[t]riton-gfx906-src' | wc -l)" -eq 0
+test ! -e {shlex.quote(str(config.remote_run_root))}
+test ! -e {shlex.quote(str(config.remote_build_temp))}
+test "$(findmnt -rn -o TARGET | awk -v root={shlex.quote(str(config.remote_root))} '$0 == root || index($0, root "/") == 1' | wc -l)" -eq 0
+test -f {lock}/.complete
+(cd {lock} && sha256sum -c lock-files.sha256)
+(cd {lock} && sha256sum -c wheelhouse.sha256)
+{complete}
+test -d {shlex.quote(str(config.remote_cache))}
+test ! -L {shlex.quote(str(config.remote_cache))}
+test "$(stat -c '%a:%u' {shlex.quote(str(config.remote_cache))})" = '710:0'
+printf 'source_build_state={'present' if expect_complete else 'absent'}\n'
+printf 'source_build_post_audit=PASS\n'
+'''

@@ -10,7 +10,7 @@ from config import Config
 
 
 def dockerfile(config: Config) -> str:
-    """Return the build recipe pinned to the audited source and base image."""
+    """Return the offline recipe pinned to audited source and wheel inputs."""
     return f'''FROM {config.base_image_digest}
 
 ARG MAX_JOBS={config.max_jobs}
@@ -20,22 +20,27 @@ ENV PYTORCH_ROCM_ARCH=gfx906 \\
     MAX_JOBS=$MAX_JOBS \\
     CMAKE_BUILD_PARALLEL_LEVEL=$MAX_JOBS \\
     SETUPTOOLS_SCM_PRETEND_VERSION={config.source_tag} \\
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \\
+    PIP_NO_INDEX=1 \\
+    PIP_FIND_LINKS=/opt/gpustack-dependency-lock/wheelhouse
 
 LABEL {config.owner_label}={config.owner_value} \\
       org.opencontainers.image.revision={config.source_commit}
 
 WORKDIR /opt/gpustack-z100-vllm
+COPY dependency-lock/ /opt/gpustack-dependency-lock/
 COPY source/ /opt/gpustack-z100-vllm/
+COPY triton-source/ /opt/triton-gfx906-src/
 
-RUN . /opt/dtk/env.sh >/dev/null 2>&1 && \\
-    python3 -m pip install --no-cache-dir --upgrade \\
-      -r requirements/dcu-build.txt
+RUN cd /opt/gpustack-dependency-lock && \\
+    sha256sum -c lock-files.sha256 && \\
+    sha256sum -c wheelhouse.sha256 && \\
+    python3 -m pip install --no-cache-dir --no-deps --require-hashes \\
+      -r resolved-requirements.txt && \\
+    python3 -m pip install --no-cache-dir --no-deps --require-hashes \\
+      -r vendor-overrides.txt
 
-RUN git clone {config.triton_repository} /opt/triton-gfx906-src && \\
-    cd /opt/triton-gfx906-src && \\
-    git checkout --detach {config.triton_commit} && \\
-    test "$(git rev-parse HEAD)" = "{config.triton_commit}" && \\
+RUN cd /opt/triton-gfx906-src && \\
     git apply /opt/gpustack-z100-vllm/tools/dcu/triton-gfx906-3.6.0.patch && \\
     . /opt/dtk/env.sh >/dev/null 2>&1 && \\
     python3 -m pip install . --no-build-isolation --no-deps \\
@@ -45,7 +50,7 @@ ENV PYTHONPATH=/opt/triton-gfx906:/opt/gpustack-z100-vllm
 
 RUN . /opt/dtk/env.sh >/dev/null 2>&1 && \\
     python3 setup.py build_ext --inplace && \\
-    python3 -m pip install --no-build-isolation --no-deps -e .
+    python3 -m pip install --no-build-isolation --no-deps .
 
 RUN . /opt/dtk/env.sh >/dev/null 2>&1 && \\
     python3 -c "import torch, triton, vllm; print(torch.__version__, triton.__version__, vllm.__version__)" && \\
@@ -65,7 +70,8 @@ def plan_value(config: Config) -> Dict[str, Any]:
         'architecture': 'gfx906',
         'max_jobs': config.max_jobs,
         'build_memory_bytes': config.build_memory_bytes,
-        'network': 'host during dependency acquisition only',
+        'source_acquisition_network': 'host before Docker build',
+        'docker_build_network': 'none',
         'device_mappings': [],
         'main_docker': 'read-only snapshot only',
         'docker_data_root': str(config.remote_docker_data),
@@ -74,7 +80,8 @@ def plan_value(config: Config) -> Dict[str, Any]:
             'pre-mutation-drift-gate',
             'prepare-protected-build-context',
             'start-isolated-dockerd',
-            'pull-fixed-base-digest',
+            'verify-cached-base-digest-and-dependency-lock',
+            'acquire-and-hash-fixed-triton-source',
             'build-with-zero-device-mappings',
             'package-and-audit-image',
             'stop-isolated-dockerd-and-post-audit',
@@ -103,7 +110,7 @@ def build_command(config: Config) -> list[str]:
         'docker',
         f'--host=unix://{config.remote_docker_socket}',
         'build',
-        '--network=host',
+        '--network=none',
         f'--memory={config.build_memory_bytes}',
         f'--build-arg=MAX_JOBS={config.max_jobs}',
         f'--label={config.owner_label}={config.owner_value}',

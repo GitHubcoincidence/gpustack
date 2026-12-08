@@ -8,7 +8,7 @@ readonly REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
 # shellcheck disable=SC1091
 source "$REPO_ROOT/hack/lib/init.sh"
 
-printf '[1/5] Python and shell syntax\n'
+printf '[1/6] Python and shell syntax\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import sys
 from pathlib import Path
@@ -20,7 +20,7 @@ for script in "$SCRIPT_DIR"/*.sh; do
   bash -n "$script"
 done
 
-printf '[2/5] frozen identities\n'
+printf '[2/6] frozen identities\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import sys
 
@@ -38,9 +38,13 @@ assert config.base_image_digest.endswith(
 assert config.base_image_compressed_bytes == 19_074_775_146
 assert config.minimum_data_available_bytes == 220_000_000_000
 assert config.minimum_post_lock_available_bytes == 140_000_000_000
+assert config.minimum_post_build_available_bytes == 40_000_000_000
+assert config.source_build_authorization_stage == (
+    'M8-ACC.5H-Z100L-gfx906-offline-source-build'
+)
 PY
 
-printf '[3/5] zero-device build recipe\n'
+printf '[3/6] zero-device offline build recipe\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import sys
 
@@ -57,7 +61,13 @@ assert dockerfile.startswith(f'FROM {config.base_image_digest}\n')
 assert f'PYTORCH_ROCM_ARCH=gfx906' in dockerfile
 assert config.triton_commit in dockerfile
 assert 'ENTRYPOINT []' in dockerfile
+assert 'PIP_NO_INDEX=1' in dockerfile
+assert 'COPY dependency-lock/' in dockerfile
+assert 'COPY triton-source/' in dockerfile
+assert 'git clone' not in dockerfile
+assert 'pip install --no-cache-dir --upgrade' not in dockerfile
 assert plan['device_mappings'] == []
+assert plan['docker_build_network'] == 'none'
 assert '--device' not in dockerfile
 assert '/dev/kfd' not in dockerfile
 assert '/dev/dri' not in dockerfile
@@ -65,11 +75,11 @@ assert all('--device' not in item for item in build)
 assert f'--data-root={config.remote_docker_data}' in dockerd
 assert '--bridge=none' in dockerd
 assert '--iptables=false' in dockerd
-assert '--network=host' in build
+assert '--network=none' in build
 assert f'--memory={config.build_memory_bytes}' in build
 PY
 
-printf '[4/5] dependency-lock and cleanup contracts\n'
+printf '[4/6] dependency-lock and cleanup contracts\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import hashlib
 import json
@@ -257,7 +267,7 @@ assert support.canonicalize_docker_snapshot(
 ) == support.canonicalize_docker_snapshot(snapshot_b)
 PY
 
-printf '[5/5] generated remote inventory syntax\n'
+printf '[5/6] generated remote inventory syntax\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import subprocess
 import sys
@@ -283,6 +293,62 @@ result = subprocess.run(
     check=False,
 )
 assert result.returncode == 0, result.stderr
+PY
+
+printf '[6/6] offline source-build contracts\n'
+python3 - "$SCRIPT_DIR" <<'PY'
+import subprocess
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from config import Config
+import source_build_preflight
+import source_runtime_tool
+
+config = Config()
+preflight = source_build_preflight.remote_script(config)
+build = source_runtime_tool.source_build_script(config)
+cleanup = source_runtime_tool.cleanup_script(config)
+post_success = source_runtime_tool.post_audit_script(config, True)
+post_failure = source_runtime_tool.post_audit_script(config, False)
+for script in (preflight, build, cleanup, post_success, post_failure):
+    result = subprocess.run(
+        ['bash', '-n'],
+        input=script,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+assert config.source_build_authorization_stage in open(
+    f'{sys.argv[1]}/source_build.py', encoding='utf-8'
+).read() or 'source_build_authorization_stage' in open(
+    f'{sys.argv[1]}/source_build.py', encoding='utf-8'
+).read()
+assert '--network=none' in build
+assert '--network=host' not in build
+assert '--device' not in build
+assert '/dev/kfd' not in build
+assert '/dev/dri' not in build
+assert 'git clone --no-checkout' in build
+assert build.index('git clone --no-checkout') < build.index('docker build')
+assert 'PIP_NO_INDEX=1' in build
+assert 'sha256sum -c lock-files.sha256' in build
+assert 'sha256sum -c wheelhouse.sha256' in build
+assert 'artifact-files.sha256' in build
+assert 'sbom.spdx.json' in build
+assert 'gfx906-files.txt' in build
+assert 'image.tar.gz' in build
+assert 'rm -rf --one-file-system' in cleanup
+assert str(config.remote_lock) not in cleanup.split(
+    'rm -rf --one-file-system'
+)[-1]
+assert 'sha256sum -c artifact-files.sha256' in post_success
+assert 'test ! -e' in post_failure
+assert 'target_processes=' in preflight
+assert 'lock_archive_count=' in preflight
 PY
 
 printf 'z100l_source_build_self_test=PASS\n'

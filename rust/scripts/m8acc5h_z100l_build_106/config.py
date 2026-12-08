@@ -97,9 +97,18 @@ class Config:
         self.remote_docker_pid = self.remote_run_root / 'dockerd.pid'
         self.remote_lock = self.remote_root / 'dependency-lock'
         self.remote_lock_temp = self.remote_root / '.dependency-lock.tmp'
+        self.remote_build = self.remote_root / 'source-build'
+        self.remote_build_temp = self.remote_root / '.source-build.tmp'
+        self.remote_build_context = self.remote_build_temp / 'context'
+        self.remote_build_artifacts = self.remote_build_temp / 'artifacts'
         self.lock_container_name = 'gpustack-z100l-source-lock'
+        self.build_container_name = 'gpustack-z100l-source-audit'
         self.minimum_post_lock_available_bytes = 140_000_000_000
+        self.minimum_post_build_available_bytes = 40_000_000_000
         self.authorization_stage = 'M8-ACC.5H-Z100L-gfx906-dependency-lock'
+        self.source_build_authorization_stage = (
+            'M8-ACC.5H-Z100L-gfx906-offline-source-build'
+        )
 
     def tool_files(self) -> List[Path]:
         """Return the source files that define this build harness."""
