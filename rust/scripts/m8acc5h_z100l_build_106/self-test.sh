@@ -346,6 +346,10 @@ assert 'sha256sum -c artifact-files.sha256' in post_success
 assert 'test ! -e' in post_failure
 assert 'target_processes=' in preflight
 assert 'lock_archive_count=' in preflight
+plan_source = open(
+    f'{sys.argv[1]}/source_build_preflight.py', encoding='utf-8'
+).read()
+assert "plan['build_argv'] = build_plan.build_command(config)" in plan_source
 PY
 
 printf 'z100l_source_build_self_test=PASS\n'

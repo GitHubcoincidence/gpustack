@@ -2272,6 +2272,13 @@ HEAD`eeafab9f`的Linux六段self-test PASS。未封存的只读现场探测也PA
 `M8-ACC.5H-Z100L-gfx906-offline-source-build`，才能开始Triton源码获取、1.5至3小时CPU编译和压缩
 镜像归档；本阶段不使用DCU、不修改主Docker，也不授权后续四级推理诊断。
 
+首次正式preflight a1在`plan`门STOP：构建命令已经由`build_plan.build_command()`生成并通过self-test，
+但preflight的证据对象只读取`plan_value()`，未把`build_argv`加入JSON就直接校验该键，触发`KeyError`。
+a1未进入credential或remote_host门，没有连接海光机或写入任何远程状态。修复在证据封存前显式加入
+dockerd/build argv及可读命令，并增加回归断言；a1证据只保留失败关闭记录，不得复用为授权入口。
+状态仍为`source_build_final_head_preflight_pending`，包含本修复的最终HEAD必须重新同步、自测并使用新
+证据目录运行a2。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

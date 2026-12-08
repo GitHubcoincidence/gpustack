@@ -9829,3 +9829,10 @@
 - 当前停止点：`source_build_final_head_preflight_pending`。本次治理提交会改变HEAD；推送并同步106后
   重跑六段self-test和正式只读preflight。长时间源码构建仍未运行，需用户对
   `M8-ACC.5H-Z100L-gfx906-offline-source-build`另行明确授权，且不包含DCU诊断。
+- formal preflight a1：最终治理HEAD`819bdc1e65e8a393d442f53f142642b02c3dece6`同步106且六段
+  self-test PASS后，a1在本地`plan`门因证据对象缺少`build_argv`键返回STOP；证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-preflight-20261208-a1`，
+  manifest文件SHA-256为`95cd37d08ebecff7ba1bca2eb3a4dd6631b53a7c48bb61f90f157b4f39f8674d`。
+  该尝试未进入credential或remote_host门，未连接海光、未创建目录、未启动daemon、未编译。修复将
+  dockerd/build argv和渲染命令显式写入preflight plan并增加回归断言；必须在新HEAD使用新证据目录
+  重跑，不修改或复用a1。

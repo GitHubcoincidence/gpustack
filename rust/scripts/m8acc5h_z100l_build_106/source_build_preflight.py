@@ -215,6 +215,9 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
 
         failed_step = 'plan'
         plan = build_plan.plan_value(config)
+        plan['dockerd_argv'] = build_plan.isolated_dockerd_command(config)
+        plan['build_argv'] = build_plan.build_command(config)
+        plan['build_command'] = shlex.join(plan['build_argv'])
         dockerfile = build_plan.dockerfile(config)
         support.require(plan['device_mappings'] == [], 'build plan maps devices')
         support.require(plan['docker_build_network'] == 'none', 'build is not offline')
