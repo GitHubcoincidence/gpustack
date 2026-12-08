@@ -322,18 +322,15 @@ for script in (preflight, build, cleanup, post_success, post_failure):
     )
     assert result.returncode == 0, result.stderr
 
-assert config.source_build_authorization_stage in open(
-    f'{sys.argv[1]}/source_build.py', encoding='utf-8'
-).read() or 'source_build_authorization_stage' in open(
-    f'{sys.argv[1]}/source_build.py', encoding='utf-8'
-).read()
+orchestrator = open(f'{sys.argv[1]}/source_build.py', encoding='utf-8').read()
+assert 'source_build_authorization_stage' in orchestrator
 assert '--network=none' in build
 assert '--network=host' not in build
 assert '--device' not in build
 assert '/dev/kfd' not in build
 assert '/dev/dri' not in build
 assert 'git clone --no-checkout' in build
-assert build.index('git clone --no-checkout') < build.index('docker build')
+assert build.index('git clone --no-checkout') < build.index('--network=none')
 assert 'PIP_NO_INDEX=1' in build
 assert 'sha256sum -c lock-files.sha256' in build
 assert 'sha256sum -c wheelhouse.sha256' in build
