@@ -25,7 +25,8 @@ ENV PYTORCH_ROCM_ARCH=gfx906 \\
     PIP_FIND_LINKS=/opt/gpustack-dependency-lock/wheelhouse
 
 LABEL {config.owner_label}={config.owner_value} \\
-      org.opencontainers.image.revision={config.source_commit}
+      org.opencontainers.image.revision={config.source_commit} \\
+      io.gpustack.triton.revision={config.triton_commit}
 
 WORKDIR /opt/gpustack-z100-vllm
 COPY dependency-lock/ /opt/gpustack-dependency-lock/
