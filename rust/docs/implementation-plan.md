@@ -2248,6 +2248,30 @@ mode 0700、1,570,068,859字节，`/data`可用182,395,170,816字节；临时run
 不可变镜像、包清单、扩展ELF/gfx906审计、SBOM、许可和完整日志。执行器与只读preflight通过后，
 长时间CPU构建仍需独立授权；依赖锁授权不包含构建，更不包含后续DCU诊断。
 
+D387完成离线源码构建执行器。提交`c23aa65d`新增正式编排器、构建专用只读preflight、远端执行程序、
+精确cleanup与独立watchdog；后续提交补齐Triton源码镜像标签、稳定构建顺序断言、ELF审计的
+`pipefail`语义和目录身份门。Dockerfile先在镜像内重验依赖锁两级清单，再从本地wheelhouse以
+`PIP_NO_INDEX=1`、`--no-deps --require-hashes`安装150个普通包及Torch/Triton双覆盖；Triton与vLLM
+均使用`--no-build-isolation --no-deps`从受保护context编译。Docker build固定`--network=none`，所有
+容器命令不含`--device`、`/dev/kfd`或`/dev/dri`。
+
+构建前准备阶段按固定提交克隆Triton及递归子模块，要求干净工作树，并为Z100 fork与Triton context
+分别生成包含安全相对symlink语义的逐文件SHA-256清单。成功artifact还必须包含压缩`docker save`
+镜像、image inspect/history、Python包清单、SPDX 2.3 SBOM、LICENSE/NOTICE、ELF文件清单与SHA-256、
+ELF头以及gfx906命中集合；所有输出再次汇总为`artifact-files.sha256`并在原子移动后复核。
+
+HEAD`eeafab9f`的Linux六段self-test PASS。未封存的只读现场探测也PASS：`/data`可用
+182,395,170,816字节、内存可用130,291,843,072字节；最终依赖锁仍为152个归档/150个普通包，
+两级清单可复核，目录mode/owner为`0700/root:root`；独立缓存为`0710/root:root`；构建进程、主Docker
+目标容器和三个预留路径均为0，固定Triton提交返回HTTP 200，所有宿主工具存在。探测曾发现目录
+`st_nlink`会随正常子目录数量变化，因此最终门只冻结规范路径、非symlink、mode和owner/group，
+不把目录硬链接计数误当安全身份。
+
+当前状态为`source_build_final_head_preflight_pending`。D387文档提交改变HEAD后，先推送并同步106，
+重跑Linux self-test与全新正式只读preflight；其PASS后仍停在授权门。只有用户明确批准固定stage
+`M8-ACC.5H-Z100L-gfx906-offline-source-build`，才能开始Triton源码获取、1.5至3小时CPU编译和压缩
+镜像归档；本阶段不使用DCU、不修改主Docker，也不授权后续四级推理诊断。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

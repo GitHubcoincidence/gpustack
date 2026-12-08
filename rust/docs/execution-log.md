@@ -9803,3 +9803,29 @@
   进程为0。
 - 当前停止点：`source_build_executor_pending`。依赖锁阶段完成，但尚未运行源码编译、生成最终Runner
   镜像、做ELF/gfx906审计或使用DCU。下一步先离线实现和审核源码构建执行器，再走新preflight与授权。
+
+### 2026-12-08：D387 gfx906离线源码构建执行器
+
+- 实现：提交`c23aa65d4aeaee6f0abb18307149ec5d7fdc02ec`新增`source_build.py`、
+  `source_build_preflight.py`、`source_runtime_tool.py`及三个Shell入口。正式构建复用独立dockerd缓存，
+  验证D386依赖锁后用硬链接只读语义准备context；Z100 fork由固定Git对象归档，Triton在构建前按提交
+  `7c56a5e40f7fd928dfd5c72902d5def0097db73a`获取递归子模块并验证干净状态。Docker build显式
+  `--network=none`，设备映射为空，Python安装固定为本地wheelhouse、`PIP_NO_INDEX=1`、
+  `--no-deps --require-hashes`。
+- artifact与恢复：成功结果要求压缩镜像归档、image inspect/history、Python包清单、SPDX 2.3 SBOM、
+  LICENSE/NOTICE、两个源码context清单、扩展ELF清单/哈希/头和gfx906命中集合，再生成并复核统一
+  `artifact-files.sha256`。无论成功失败都停止精确隔离daemon和owner容器；只删除`.source-build.tmp`
+  与无完成标记的`source-build`，保留D386依赖锁和固定基础镜像缓存。post-audit再次校验依赖锁、构建
+  artifact、零进程、零mount和主Docker规范快照。
+- 回归修正：`0ff9ba7d`把Triton提交写入OCI标签；`292a9ef8`改为按实际隔离Docker argv验证源码获取与
+  离线构建顺序；`fdaa0999`移除`strings | grep`在`pipefail`下的SIGPIPE歧义并补齐宿主工具门；
+  `eeafab9f`移除不适用于目录的固定`st_nlink=1`假设，继续保留规范路径、非symlink、mode和owner/group
+  校验。
+- 验证：106使用增量bundle快进后，Python/Shell语法、固定身份、离线零设备配方、依赖锁保持、生成
+  远程脚本和源码构建契约六段self-test全部PASS。随后只读现场探测返回`/data`可用
+  182,395,170,816字节、内存可用130,291,843,072字节；依赖锁152个归档/150个普通包、两级清单、
+  root所有权限、基础镜像缓存、固定源码/Triton身份、所需工具、零构建进程和零主Docker目标容器均
+  通过。该探测不创建目录、不启动daemon、不拉镜像、不编译且不使用DCU。
+- 当前停止点：`source_build_final_head_preflight_pending`。本次治理提交会改变HEAD；推送并同步106后
+  重跑六段self-test和正式只读preflight。长时间源码构建仍未运行，需用户对
+  `M8-ACC.5H-Z100L-gfx906-offline-source-build`另行明确授权，且不包含DCU诊断。
