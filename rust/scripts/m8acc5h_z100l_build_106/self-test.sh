@@ -81,6 +81,7 @@ assert '--bridge=none' in dockerd
 assert '--iptables=false' in dockerd
 assert '--network=none' in build
 assert f'--memory={config.build_memory_bytes}' in build
+assert build[-1] == str(config.remote_build_context)
 PY
 
 printf '[4/6] dependency-lock and cleanup contracts\n'

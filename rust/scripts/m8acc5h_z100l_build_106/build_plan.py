@@ -116,7 +116,7 @@ def build_command(config: Config) -> list[str]:
         f'--build-arg=MAX_JOBS={config.max_jobs}',
         f'--label={config.owner_label}={config.owner_value}',
         f'--tag={config.output_image}',
-        str(config.remote_root / 'context'),
+        str(config.remote_build_context),
     ]
 
 

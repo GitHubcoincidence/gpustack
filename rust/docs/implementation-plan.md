@@ -2309,6 +2309,19 @@ D389更新主Docker规范化：删除纯展示的`RunningFor`，将`Status`收�
 `source_build_final_head_preflight_pending`，必须在包含D389的最终HEAD重跑self-test和正式只读
 preflight，再申请attempt 3一次性授权。
 
+D389提交`8a7eb329`同步106后，六段self-test与正式preflight a4 PASS，a4 manifest文件SHA-256为
+`3e2fce9b5dcd3e68f34cfd8f7c53a463ce54208288bb0af6cd64a483c5e7ae66`。formal attempt 3进入窗口，
+固定Triton归档下载完成且通过6,613,750字节和SHA-256双门，context准备完成，独立dockerd启动并验证
+固定基础image ID；Docker CLI随后报告旧路径`/data/gpustack-rust-worker/z100l-source-build/context`
+不存在。实际context由执行器创建在`.source-build.tmp/context`，因此未执行任何Dockerfile层或源码
+编译。
+
+D390把`build_plan.build_command()`的最后一个参数改为唯一配置值`remote_build_context`，并新增精确
+argv断言。attempt 3的cleanup、post-audit、post-main-docker和独立watchdog均PASS；主Docker规范快照
+相等，海光临时context、run root和最终build目录均不存在，相关进程为0，`/data`可用
+182,395,174,912字节。当前状态回到`source_build_final_head_preflight_pending`；修复提交后必须重跑
+self-test、正式只读preflight并取得attempt 4新授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

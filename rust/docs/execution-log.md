@@ -9882,3 +9882,26 @@
 - D389修复：规范化删除`RunningFor`，并从`Status`保留稳定运行/健康/退出码/重启码语义，去掉相对
   时间；新增相同退出码跨周相等、不同退出码不等的回归测试。当前停止点为
   `source_build_final_head_preflight_pending`，需新HEAD自测、preflight和attempt 3授权。
+
+### 2026-12-08：D390 source-build formal attempt 3 context路径
+
+- 最终入口：D389提交`8a7eb3295bd7da410473e49e1764b6cc29ffbaa7`同步106后六段self-test PASS；
+  preflight a4证据位于
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-preflight-20261208-a4`，
+  manifest文件SHA-256为`3e2fce9b5dcd3e68f34cfd8f7c53a463ce54208288bb0af6cd64a483c5e7ae66`，
+  状态PASS。用户批准attempt 3后，新授权绑定该HEAD和preflight并在进入窗口时消费。
+- attempt 3结果：D386依赖锁两级复核PASS；D388归档下载成功并匹配6,613,750字节及SHA-256
+  `8ba190385454224199d1561f0330f88bcf4df5097973fffb9980b82082e1822f`。执行器准备源码/context，
+  启动独立dockerd并通过固定基础image ID门；Docker build随即因旧context路径
+  `/data/gpustack-rust-worker/z100l-source-build/context`不存在而退出，尚未执行Dockerfile或编译。
+  formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-20261208-a3`，manifest
+  文件SHA-256为`cd6d43acc5ad917b6a7602fb7155c00a377af64def95e05039dba4c4af68064a`，结果
+  `FAIL/offline_source_build/window_entered=true`。
+- 恢复：`source-build.exit=1`，但cleanup、post-audit、post-main-docker均为0，主Docker规范快照相等；
+  watchdog PASS，manifest为`6f621dff461bcab99f72e1855b54cc76d8868cd7c6e8a54743b62901c2de8d63`。
+  海光`.source-build.tmp`、run root、最终build目录和相关进程均归零，`/data`恢复到
+  182,395,174,912字节。
+- D390修复：构建argv改用`Config.remote_build_context`，self-test精确断言最后一个参数等于
+  `.source-build.tmp/context`。当前停止点为`source_build_final_head_preflight_pending`，需新HEAD自测、
+  preflight和attempt 4授权。
