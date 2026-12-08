@@ -2322,6 +2322,24 @@ argv断言。attempt 3的cleanup、post-audit、post-main-docker和独立watchdo
 182,395,174,912字节。当前状态回到`source_build_final_head_preflight_pending`；修复提交后必须重跑
 self-test、正式只读preflight并取得attempt 4新授权。
 
+D390修复提交`6975a9b4`同步106后，六段self-test和新正式preflight通过，formal attempt 4首次真正进入
+Dockerfile中的Triton源码构建。固定补丁成功应用，随后Triton `setup.py`尝试从NVIDIA站点下载
+`cuda_nvcc-linux-x86_64-12.8.93-archive.tar.xz`；由于Docker build保持`--network=none`，请求以名称解析
+失败停止。该结果证明离线门有效，但也证明D387只冻结Python wheel和Triton源码仍不足以覆盖Triton
+自身的编译工具链输入。
+
+D391把Triton提交固定的LLVM工具链纳入受保护context。官方归档冻结为1,234,838,471字节、SHA-256
+`7c1a2eb0a80c216f7e44e436e2293cd94bdaded31c1710013b8a4753995227f3`；宿主侧按8 MiB范围并发下载，
+逐片验证长度并在合并后验证完整长度和哈希，随后生成LLVM context逐文件清单和许可证据。Dockerfile
+通过`TRITON_OFFLINE_BUILD=1`要求所有工具链由context提供，以`LLVM_SYSPATH=/opt/triton-llvm`绑定匹配
+LLVM，关闭Proton并把codegen后端限制为AMD。Docker build网络、零设备映射、两级wheel锁和独立
+dockerd边界均不改变。
+
+当前状态为`source_build_fix_validation_pending`。先完成生成脚本、格式和self-test验证，再提交、推送并
+同步106；最终治理HEAD必须运行新的正式只读preflight。attempt 4授权已消费，不得自动重试；只有新
+preflight通过并取得`M8-ACC.5H-Z100L-gfx906-offline-source-build`新的一次性明确授权后，才可运行
+attempt 5。该阶段仍不使用DCU，也不授权后续四级推理诊断。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

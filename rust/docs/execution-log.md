@@ -9905,3 +9905,28 @@
 - D390修复：构建argv改用`Config.remote_build_context`，self-test精确断言最后一个参数等于
   `.source-build.tmp/context`。当前停止点为`source_build_final_head_preflight_pending`，需新HEAD自测、
   preflight和attempt 4授权。
+
+### 2026-12-08：D391 source-build formal attempt 4离线工具链缺口
+
+- 正式结果：D390修复HEAD`6975a9b4c1b85303c305b8ae587de65761313736`通过最终self-test和只读门后，
+  用户批准attempt 4。执行器再次验证D386依赖锁、D388 Triton归档、构建context和固定基础镜像，
+  Docker build进入Triton wheel步骤并成功执行gfx906补丁；随后Triton构建系统尝试访问
+  `developer.download.nvidia.com`获取CUDA NVCC，因`--network=none`返回名称解析失败。本次结果为
+  `FAIL/offline_source_build/window_entered=true`，没有生成最终Runner镜像，也没有使用DCU。
+- 证据与恢复：formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-20261208-a4`，manifest
+  文件SHA-256为`c4e0d01b5ef603e7b04c3b3a319eb49ef58842a1c3885bba8fd0fce7172a5ceb`；
+  `source-build.exit=1`，cleanup、post-audit和post-main-docker均为0。独立watchdog为PASS，证据目录
+  `z100l-offline-source-build-watchdog-20261208-a4`的manifest文件SHA-256为
+  `6f621dff461bcab99f72e1855b54cc76d8868cd7c6e8a54743b62901c2de8d63`。主Docker前后快照逐字相等，
+  海光临时构建、run和最终输出目录均不存在，相关进程与mount为0；基础镜像及已完成层缓存按设计保留。
+- 根因裁决：Triton提交固定LLVM为`f6ded0be897e2878612dd903f7e8bb85448269e5`。官方归档
+  `llvm-f6ded0be-ubuntu-x64.tar.gz`经范围下载重建后为1,234,838,471字节，SHA-256为
+  `7c1a2eb0a80c216f7e44e436e2293cd94bdaded31c1710013b8a4753995227f3`，并确认含LLVM/LLD CMake配置、
+  `llvm-config`及许可文件。厂商DTK LLVM和历史Triton 3.5缓存均不作为替代输入。
+- D391实现：构建前以8 MiB分片、16并发和逐片长度门获取固定LLVM，合并后再验证完整长度/哈希；
+  LLVM目录进入单独context清单和许可证据。Dockerfile设置`TRITON_OFFLINE_BUILD=1`、
+  `LLVM_SYSPATH=/opt/triton-llvm`、`TRITON_BUILD_PROTON=OFF`及仅AMD codegen。隔离临时副本已通过Python
+  编译、全部Shell语法和生成后正式构建脚本`bash -n`检查。
+- 当前停止点：`source_build_fix_validation_pending`。完成格式/self-test、提交同步和最终HEAD新preflight
+  后才能请求attempt 5授权；attempt 4授权不得复用，当前没有正式重试权限。

@@ -161,6 +161,8 @@ def source_build_script(config: Config) -> str:
     docker_socket = str(config.remote_docker_socket)
     docker_pid = str(config.remote_docker_pid)
     triton_archive = f'{build_temp}/triton-source.tar.gz'
+    triton_llvm_archive = f'{build_temp}/triton-llvm.tar.gz'
+    triton_llvm_parts = f'{build_temp}/triton-llvm.parts'
     dockerfile = build_plan.dockerfile(config)
     build_argv = build_plan.build_command(config)
     dockerd = shell_join(
@@ -233,6 +235,61 @@ def source_build_script(config: Config) -> str:
 umask 077
 
 fail() {{ printf 'STOP: %s\n' "$*" >&2; exit 1; }}
+
+# The archive endpoint is reliable per range but slow enough that one transfer
+# exceeds the bounded window. Each verified range is independent, so a reset
+# retries only that range and the final whole-file hash remains authoritative.
+download_fixed_ranges() {{
+  local url="$1"
+  local target="$2"
+  local parts_root="$3"
+  local expected_bytes="$4"
+  local expected_sha256="$5"
+  local chunk_bytes="$6"
+  local parallelism="$7"
+  local part_count=$(( (expected_bytes + chunk_bytes - 1) / chunk_bytes ))
+  local batch_start=0
+  local index start end expected actual part pid failed
+  local -a pids
+
+  test ! -e "$target" && test ! -L "$target"
+  test ! -e "$parts_root" && test ! -L "$parts_root"
+  install -d -m 0700 "$parts_root"
+  while [ "$batch_start" -lt "$part_count" ]; do
+    pids=()
+    index="$batch_start"
+    while [ "$index" -lt "$part_count" ] && [ "$index" -lt $((batch_start + parallelism)) ]; do
+      start=$((index * chunk_bytes))
+      end=$((start + chunk_bytes - 1))
+      if [ "$end" -ge "$expected_bytes" ]; then end=$((expected_bytes - 1)); fi
+      expected=$((end - start + 1))
+      part="$parts_root/part-$(printf '%03d' "$index")"
+      (
+        curl --fail --location --silent --show-error \
+          --connect-timeout 30 --max-time 300 \
+          --retry 10 --retry-all-errors --retry-delay 2 \
+          --range "$start-$end" --output "$part" "$url"
+        actual="$(stat -c %s "$part")"
+        test "$actual" = "$expected"
+      ) &
+      pids+=("$!")
+      index=$((index + 1))
+    done
+    failed=0
+    for pid in "${{pids[@]}}"; do
+      if ! wait "$pid"; then failed=1; fi
+    done
+    [ "$failed" = 0 ] || fail 'fixed archive range download failed'
+    batch_start=$((batch_start + parallelism))
+  done
+  : > "$target"
+  for part in "$parts_root"/part-*; do cat -- "$part" >> "$target"; done
+  test "$(stat -c %s "$target")" = "$expected_bytes"
+  test "$(sha256sum "$target" | cut -d' ' -f1)" = "$expected_sha256"
+  test "$(readlink -f "$parts_root")" = "$parts_root"
+  rm -rf --one-file-system -- "$parts_root"
+}}
+
 test "$(hostname)" = {shlex.quote(config.hygon_hostname)}
 test "$(git -C {shlex.quote(source)} rev-parse HEAD)" = {shlex.quote(config.source_commit)}
 test -z "$(git -C {shlex.quote(source)} status --porcelain)"
@@ -251,7 +308,7 @@ available_before="$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')"
 test "$available_before" -ge {config.minimum_post_lock_available_bytes} || fail 'build space is below gate'
 
 install -d -m 0700 {shlex.quote(build_temp)} {shlex.quote(context)} {shlex.quote(artifacts)} {shlex.quote(run_root)}
-install -d -m 0700 {shlex.quote(context + '/source')} {shlex.quote(context + '/triton-source')}
+install -d -m 0700 {shlex.quote(context + '/source')} {shlex.quote(context + '/triton-source')} {shlex.quote(context + '/triton-llvm')}
 git -C {shlex.quote(source)} archive --format=tar {shlex.quote(config.source_commit)} | tar -xf - -C {shlex.quote(context + '/source')}
 cp -al -- {shlex.quote(lock)} {shlex.quote(context + '/dependency-lock')}
 
@@ -266,15 +323,38 @@ printf 'url=%s\nbytes=%s\nsha256=%s\ncommit=%s\n' \
   {shlex.quote(config.triton_commit)} \
   > {shlex.quote(artifacts + '/triton-archive.txt')}
 
+download_fixed_ranges \
+  {shlex.quote(config.triton_llvm_archive_url)} \
+  {shlex.quote(triton_llvm_archive)} \
+  {shlex.quote(triton_llvm_parts)} \
+  {config.triton_llvm_archive_bytes} \
+  {shlex.quote(config.triton_llvm_archive_sha256)} \
+  {config.triton_llvm_chunk_bytes} \
+  {config.triton_llvm_download_parallelism}
+tar -xzf {shlex.quote(triton_llvm_archive)} --strip-components=1 -C {shlex.quote(context + '/triton-llvm')}
+test -x {shlex.quote(context + '/triton-llvm/bin/llvm-config')}
+test -f {shlex.quote(context + '/triton-llvm/lib/cmake/llvm/LLVMConfig.cmake')}
+test -f {shlex.quote(context + '/triton-llvm/lib/cmake/lld/LLDConfig.cmake')}
+printf 'url=%s\nbytes=%s\nsha256=%s\ncommit=%s\n' \
+  {shlex.quote(config.triton_llvm_archive_url)} \
+  {config.triton_llvm_archive_bytes} \
+  {shlex.quote(config.triton_llvm_archive_sha256)} \
+  {shlex.quote(config.triton_llvm_commit)} \
+  > {shlex.quote(artifacts + '/triton-llvm-archive.txt')}
+
 python3 - {shlex.quote(context + '/source')} {shlex.quote(artifacts + '/source-context.sha256')} <<'PY'
 {context_generator}PY
 python3 - {shlex.quote(context + '/triton-source')} {shlex.quote(artifacts + '/triton-context.sha256')} <<'PY'
+{context_generator}PY
+python3 - {shlex.quote(context + '/triton-llvm')} {shlex.quote(artifacts + '/triton-llvm-context.sha256')} <<'PY'
 {context_generator}PY
 cat > {shlex.quote(context + '/Dockerfile')} <<'DOCKERFILE_EOF'
 {dockerfile}DOCKERFILE_EOF
 cp -- {shlex.quote(context + '/Dockerfile')} {shlex.quote(artifacts + '/Dockerfile')}
 cp -- {shlex.quote(source + '/LICENSE')} {shlex.quote(artifacts + '/LICENSE')}
 cp -- {shlex.quote(source + '/NOTICE')} {shlex.quote(artifacts + '/NOTICE')}
+cp -- {shlex.quote(context + '/triton-source/LICENSE')} {shlex.quote(artifacts + '/TRITON-LICENSE')}
+cp -- {shlex.quote(context + '/triton-llvm/include/llvm/Support/LICENSE.TXT')} {shlex.quote(artifacts + '/LLVM-LICENSE.TXT')}
 
 install -d -m 0700 {shlex.quote(docker_exec)}
 {dockerd} >{shlex.quote(run_root + '/dockerd.log')} 2>&1 &

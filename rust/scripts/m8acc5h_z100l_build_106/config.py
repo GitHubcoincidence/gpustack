@@ -68,6 +68,17 @@ class Config:
         self.triton_archive_sha256 = (
             '8ba190385454224199d1561f0330f88bcf4df5097973fffb9980b82082e1822f'
         )
+        self.triton_llvm_commit = 'f6ded0be897e2878612dd903f7e8bb85448269e5'
+        self.triton_llvm_archive_url = (
+            'https://oaitriton.blob.core.windows.net/public/llvm-builds/'
+            'llvm-f6ded0be-ubuntu-x64.tar.gz'
+        )
+        self.triton_llvm_archive_bytes = 1_234_838_471
+        self.triton_llvm_archive_sha256 = (
+            '7c1a2eb0a80c216f7e44e436e2293cd94bdaded31c1710013b8a4753995227f3'
+        )
+        self.triton_llvm_chunk_bytes = 8_388_608
+        self.triton_llvm_download_parallelism = 16
         self.torch_wheel_url = (
             'https://download.sourcefind.cn:65024/directlink/4/pytorch/'
             'DAS1.8.5/torch-2.11.0+das.opt1.dtk2604.2608241728.gfb4aa7-'

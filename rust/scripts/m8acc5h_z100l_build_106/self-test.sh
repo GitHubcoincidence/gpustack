@@ -36,6 +36,13 @@ assert config.triton_archive_bytes == 6_613_750
 assert config.triton_archive_sha256 == (
     '8ba190385454224199d1561f0330f88bcf4df5097973fffb9980b82082e1822f'
 )
+assert config.triton_llvm_commit == 'f6ded0be897e2878612dd903f7e8bb85448269e5'
+assert config.triton_llvm_archive_bytes == 1_234_838_471
+assert config.triton_llvm_archive_sha256 == (
+    '7c1a2eb0a80c216f7e44e436e2293cd94bdaded31c1710013b8a4753995227f3'
+)
+assert config.triton_llvm_chunk_bytes == 8_388_608
+assert config.triton_llvm_download_parallelism == 16
 assert config.base_image_digest.endswith(
     'sha256:d1c08bf30382f6d8f49e0ad7130ceb4e3a31484ce4bdd3b1aeb7787b5d2fb14e'
 )
@@ -68,6 +75,11 @@ assert 'ENTRYPOINT []' in dockerfile
 assert 'PIP_NO_INDEX=1' in dockerfile
 assert 'COPY dependency-lock/' in dockerfile
 assert 'COPY triton-source/' in dockerfile
+assert 'COPY triton-llvm/' in dockerfile
+assert 'TRITON_OFFLINE_BUILD=1' in dockerfile
+assert 'TRITON_BUILD_PROTON=OFF' in dockerfile
+assert 'TRITON_APPEND_CMAKE_ARGS=-DTRITON_CODEGEN_BACKENDS=amd' in dockerfile
+assert 'LLVM_SYSPATH=/opt/triton-llvm' in dockerfile
 assert 'git clone' not in dockerfile
 assert 'pip install --no-cache-dir --upgrade' not in dockerfile
 assert plan['device_mappings'] == []
@@ -340,8 +352,15 @@ assert '/dev/kfd' not in build
 assert '/dev/dri' not in build
 assert config.triton_archive_url in build
 assert config.triton_archive_sha256 in build
+assert config.triton_llvm_archive_url in build
+assert config.triton_llvm_archive_sha256 in build
+assert 'download_fixed_ranges' in build
+assert '--range "$start-$end"' in build
+assert 'triton-llvm-context.sha256' in build
+assert 'LLVM-LICENSE.TXT' in build
 assert 'git clone --no-checkout' not in build
 assert build.index(config.triton_archive_url) < build.index('--network=none')
+assert build.index(config.triton_llvm_archive_url) < build.index('--network=none')
 assert 'PIP_NO_INDEX=1' in build
 assert 'sha256sum -c lock-files.sha256' in build
 assert 'sha256sum -c wheelhouse.sha256' in build
@@ -357,6 +376,8 @@ assert 'sha256sum -c artifact-files.sha256' in post_success
 assert 'test ! -e' in post_failure
 assert 'target_processes=' in preflight
 assert 'lock_archive_count=' in preflight
+assert 'triton_llvm_archive_http=' in preflight
+assert 'triton_llvm_archive_bytes=' in preflight
 plan_source = open(
     f'{sys.argv[1]}/source_build_preflight.py', encoding='utf-8'
 ).read()

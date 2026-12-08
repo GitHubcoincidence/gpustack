@@ -19,6 +19,10 @@ ENV PYTORCH_ROCM_ARCH=gfx906 \\
     VLLM_TARGET_DEVICE=rocm \\
     MAX_JOBS=$MAX_JOBS \\
     CMAKE_BUILD_PARALLEL_LEVEL=$MAX_JOBS \\
+    TRITON_OFFLINE_BUILD=1 \\
+    TRITON_BUILD_PROTON=OFF \\
+    TRITON_APPEND_CMAKE_ARGS=-DTRITON_CODEGEN_BACKENDS=amd \\
+    LLVM_SYSPATH=/opt/triton-llvm \\
     SETUPTOOLS_SCM_PRETEND_VERSION={config.source_tag} \\
     PIP_DISABLE_PIP_VERSION_CHECK=1 \\
     PIP_NO_INDEX=1 \\
@@ -32,6 +36,7 @@ WORKDIR /opt/gpustack-z100-vllm
 COPY dependency-lock/ /opt/gpustack-dependency-lock/
 COPY source/ /opt/gpustack-z100-vllm/
 COPY triton-source/ /opt/triton-gfx906-src/
+COPY triton-llvm/ /opt/triton-llvm/
 
 RUN cd /opt/gpustack-dependency-lock && \\
     sha256sum -c lock-files.sha256 && \\
@@ -68,10 +73,20 @@ def plan_value(config: Config) -> Dict[str, Any]:
         'source_commit': config.source_commit,
         'base_image': config.base_image_digest,
         'triton_commit': config.triton_commit,
+        'triton_llvm_commit': config.triton_llvm_commit,
+        'triton_llvm_archive': {
+            'url': config.triton_llvm_archive_url,
+            'bytes': config.triton_llvm_archive_bytes,
+            'sha256': config.triton_llvm_archive_sha256,
+            'chunk_bytes': config.triton_llvm_chunk_bytes,
+            'parallelism': config.triton_llvm_download_parallelism,
+        },
         'architecture': 'gfx906',
         'max_jobs': config.max_jobs,
         'build_memory_bytes': config.build_memory_bytes,
-        'source_acquisition_network': 'host before Docker build',
+        'source_acquisition_network': (
+            'host before Docker build for fixed Triton and LLVM archives'
+        ),
         'docker_build_network': 'none',
         'device_mappings': [],
         'main_docker': 'read-only snapshot only',
@@ -82,7 +97,7 @@ def plan_value(config: Config) -> Dict[str, Any]:
             'prepare-protected-build-context',
             'start-isolated-dockerd',
             'verify-cached-base-digest-and-dependency-lock',
-            'acquire-and-hash-fixed-triton-source',
+            'acquire-and-hash-fixed-triton-and-llvm-inputs',
             'build-with-zero-device-mappings',
             'package-and-audit-image',
             'stop-isolated-dockerd-and-post-audit',

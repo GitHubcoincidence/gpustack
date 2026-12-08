@@ -81,7 +81,9 @@ printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-source-build|[d]oc
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
 printf 'triton_commit_http=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 --output /dev/null --write-out '%{{http_code}}' https://github.com/triton-lang/triton/commit/{config.triton_commit})"
 printf 'triton_archive_http=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 --output /dev/null --write-out '%{{http_code}}' {config.triton_archive_url})"
-for tool in bash curl docker dockerd file find findmnt git grep gzip python3 readelf readlink sha256sum sort stat tar timeout xargs; do
+printf 'triton_llvm_archive_http=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 --output /dev/null --write-out '%{{http_code}}' {config.triton_llvm_archive_url})"
+printf 'triton_llvm_archive_bytes=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 {config.triton_llvm_archive_url} | tr -d '\r' | awk 'tolower($1)=="content-length:" {{value=$2}} END {{print value}}')"
+for tool in bash cat curl docker dockerd file find findmnt git grep gzip python3 readelf readlink sha256sum sort stat tar timeout xargs; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf 'tool_%s=present\n' "$tool"
   else
@@ -159,8 +161,18 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
     support.require(
         facts.get('triton_archive_http') == '200', 'Triton archive is unavailable'
     )
+    support.require(
+        facts.get('triton_llvm_archive_http') == '200',
+        'Triton LLVM archive is unavailable',
+    )
+    support.require(
+        facts.get('triton_llvm_archive_bytes')
+        == str(config.triton_llvm_archive_bytes),
+        'Triton LLVM archive size drifted',
+    )
     for tool in (
         'bash',
+        'cat',
         'curl',
         'docker',
         'dockerd',
