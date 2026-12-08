@@ -1635,3 +1635,9 @@ M8-A.1现有行为特征测试；不得跳到统一入口、CLI删除、Dockerfi
 | ID | 决策项 | 已接受方案 | 理由 |
 |---|---|---|---|
 | D393 | 显式持久化DTK内置ROCm SMI路径并使用Bash构建vLLM | 在已完成Triton wheel的层之后增加`LD_LIBRARY_PATH=/opt/dtk/.hyhal/rocm_smi/lib:$LD_LIBRARY_PATH`，随后用Docker `SHELL ["/bin/bash", "-c"]`执行vLLM构建及最终导入检查。构建计划记录`rocm_smi_library_path`和`vllm_build_shell`；固定输入、离线网络、零设备、gfx906及独立dockerd边界不变。 | formal attempt 6已完整生成275,802,582字节Triton wheel并链接`libtriton.so`，随后vLLM `setup.py`导入Torch时因找不到`librocm_smi64.so.2`停止。只读镜像缓存证明该SONAME及软链接存在于`/opt/dtk/.hyhal/rocm_smi/lib`，但基础镜像持久化`LD_LIBRARY_PATH`没有该目录；`/opt/dtk/env.sh`又依赖Bash专有`BASH_SOURCE`，而历史RUN记录使用`/bin/sh -c`。运行库路径必须成为镜像配置而非依赖临时source副作用；把新ENV/SHELL放在Triton层之后还能安全复用已验证缓存。attempt 6保持FAIL且完整回滚，修复后仍需新HEAD、新preflight和新授权。 |
+
+## 2026-12-09 M8-ACC.5H triton_kernels离线源码
+
+| ID | 决策项 | 已接受方案 | 理由 |
+|---|---|---|---|
+| D394 | 冻结并本地注入vLLM所需的ROCm triton_kernels源码 | 固定`ROCm/triton@669b31acc1dd1b3fd93286afd5db67f65d9f7557`的官方codeload归档，冻结长度7,713,147字节和SHA-256 `81849d1a06ae9c6ed272cbf5fbc7857f6be943b229f72440150217d50ed49d7f`。宿主在Docker build前下载、验证并解包，生成独立context清单和许可证据；Dockerfile在已缓存Triton构建层之后复制该源码，并把`TRITON_KERNELS_SRC_DIR`设为其`python/triton_kernels/triton_kernels`目录。Docker build继续`--network=none`、零设备映射并使用独立dockerd。 | formal attempt 7证明D393有效：Torch和DTK运行库正常，vLLM进入CMake配置且识别ROCm/gfx906；随后上游`triton_kernels.cmake`按固定提交尝试从GitHub克隆ROCm/triton，离线门按设计阻止访问。该CMake文件原生支持`TRITON_KERNELS_SRC_DIR`本地覆盖，因此无需修改冻结vLLM源码或放开构建网络。把COPY放在Triton层后保留已验证重型缓存，同时把新的远程输入纳入长度、哈希、清单和许可证据。attempt 7保持FAIL并完整回滚；formal attempt 8仍需新HEAD、新preflight和新的明确授权。 |

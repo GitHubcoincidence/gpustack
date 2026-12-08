@@ -29,7 +29,8 @@ ENV PYTORCH_ROCM_ARCH=gfx906 \\
 
 LABEL {config.owner_label}={config.owner_value} \\
       org.opencontainers.image.revision={config.source_commit} \\
-      io.gpustack.triton.revision={config.triton_commit}
+      io.gpustack.triton.revision={config.triton_commit} \\
+      io.gpustack.triton-kernels.revision={config.triton_kernels_commit}
 
 WORKDIR /opt/gpustack-z100-vllm
 COPY dependency-lock/ /opt/gpustack-dependency-lock/
@@ -51,8 +52,11 @@ RUN cd /opt/triton-gfx906-src && \\
     python3 -m pip install . --no-build-isolation --no-deps \\
       --target /opt/triton-gfx906
 
+COPY triton-kernels-source/ /opt/triton-kernels-source/
+
 ENV PYTHONPATH=/opt/triton-gfx906:/opt/gpustack-z100-vllm
 ENV LD_LIBRARY_PATH=/opt/dtk/.hyhal/rocm_smi/lib:$LD_LIBRARY_PATH
+ENV TRITON_KERNELS_SRC_DIR=/opt/triton-kernels-source/python/triton_kernels/triton_kernels
 SHELL ["/bin/bash", "-c"]
 
 RUN . /opt/dtk/env.sh >/dev/null 2>&1 && \\
@@ -61,7 +65,7 @@ RUN . /opt/dtk/env.sh >/dev/null 2>&1 && \\
 
 RUN . /opt/dtk/env.sh >/dev/null 2>&1 && \\
     python3 -c "import torch, triton, vllm; print(torch.__version__, triton.__version__, vllm.__version__)" && \\
-    find vllm -maxdepth 1 -type f -name '*.so' -print -exec sha256sum {{}} \\\;
+    find vllm -maxdepth 1 -type f -name '*.so' -print -exec sha256sum {{}} \\;
 
 ENTRYPOINT []
 CMD ["vllm", "--help"]
@@ -74,6 +78,12 @@ def plan_value(config: Config) -> Dict[str, Any]:
         'source_commit': config.source_commit,
         'base_image': config.base_image_digest,
         'triton_commit': config.triton_commit,
+        'triton_kernels_commit': config.triton_kernels_commit,
+        'triton_kernels_archive': {
+            'url': config.triton_kernels_archive_url,
+            'bytes': config.triton_kernels_archive_bytes,
+            'sha256': config.triton_kernels_archive_sha256,
+        },
         'triton_llvm_commit': config.triton_llvm_commit,
         'triton_llvm_archive': {
             'url': config.triton_llvm_archive_url,
@@ -89,7 +99,8 @@ def plan_value(config: Config) -> Dict[str, Any]:
         'max_jobs': config.max_jobs,
         'build_memory_bytes': config.build_memory_bytes,
         'source_acquisition_network': (
-            'host before Docker build for fixed Triton and LLVM archives'
+            'host before Docker build for fixed Triton, LLVM, and '
+            'triton_kernels archives'
         ),
         'docker_build_network': 'none',
         'device_mappings': [],
@@ -102,6 +113,7 @@ def plan_value(config: Config) -> Dict[str, Any]:
             'start-isolated-dockerd',
             'verify-cached-base-digest-and-dependency-lock',
             'acquire-and-hash-fixed-triton-and-llvm-inputs',
+            'acquire-and-hash-fixed-triton-kernels-input',
             'build-with-zero-device-mappings',
             'package-and-audit-image',
             'stop-isolated-dockerd-and-post-audit',

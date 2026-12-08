@@ -2386,3 +2386,19 @@ D393在Triton层之后把`/opt/dtk/.hyhal/rocm_smi/lib`持久加入`LD_LIBRARY_P
 结果保持`FAIL/offline_source_build`，cleanup、post-audit、主Docker比较和watchdog均PASS。当前状态
 回到`source_build_final_head_preflight_pending`；必须完成修复自测、提交、106同步和新只读preflight，
 formal attempt 7仍需新的明确授权。
+
+D393提交`4060be59`同步106并通过最终只读preflight a10后，formal attempt 7成功导入Torch并进入vLLM
+ROCm/gfx906的CMake配置，证明DTK运行库路径和Bash修复有效。新阻塞是vLLM按自身冻结配置尝试从
+GitHub克隆`ROCm/triton@669b31acc1dd1b3fd93286afd5db67f65d9f7557`以安装`triton_kernels`；
+`--network=none`按设计失败关闭。cleanup、post-audit、主Docker比较和watchdog均PASS，未使用DCU。
+
+D394把该提交的官方codeload归档纳入冻结输入：长度7,713,147字节、SHA-256
+`81849d1a06ae9c6ed272cbf5fbc7857f6be943b229f72440150217d50ed49d7f`。执行器在宿主网络阶段完成下载、
+长度/哈希验证、解包、逐文件context清单和许可证据；Dockerfile在已验证Triton层之后COPY源码，并通过
+上游原生`TRITON_KERNELS_SRC_DIR`接口指向`python/triton_kernels/triton_kernels`。因此不修改冻结vLLM
+源码、不放开Docker网络、不增加设备映射，并保留重型Triton缓存。
+
+当前状态为`source_build_fix_validation_pending`。完成格式与六段self-test、提交推送、106同步后，必须
+在最终HEAD执行全新的正式只读preflight。只有该门PASS且用户再次明确授权固定stage
+`M8-ACC.5H-Z100L-gfx906-offline-source-build`，才能启动formal attempt 8；attempt 7授权已消费且不得
+复用，本步骤仍不授权DCU运行或后续四级推理诊断。

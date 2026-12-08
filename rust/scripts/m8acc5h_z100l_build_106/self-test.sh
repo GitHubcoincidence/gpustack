@@ -43,6 +43,13 @@ assert config.triton_llvm_archive_sha256 == (
 )
 assert config.triton_llvm_chunk_bytes == 8_388_608
 assert config.triton_llvm_download_parallelism == 16
+assert config.triton_kernels_commit == (
+    '669b31acc1dd1b3fd93286afd5db67f65d9f7557'
+)
+assert config.triton_kernels_archive_bytes == 7_713_147
+assert config.triton_kernels_archive_sha256 == (
+    '81849d1a06ae9c6ed272cbf5fbc7857f6be943b229f72440150217d50ed49d7f'
+)
 assert config.base_image_digest.endswith(
     'sha256:d1c08bf30382f6d8f49e0ad7130ceb4e3a31484ce4bdd3b1aeb7787b5d2fb14e'
 )
@@ -76,11 +83,16 @@ assert 'PIP_NO_INDEX=1' in dockerfile
 assert 'COPY dependency-lock/' in dockerfile
 assert 'COPY triton-source/' in dockerfile
 assert 'COPY triton-llvm/' in dockerfile
+assert 'COPY triton-kernels-source/' in dockerfile
 assert 'TRITON_OFFLINE_BUILD=1' in dockerfile
 assert 'TRITON_BUILD_PROTON=OFF' in dockerfile
 assert 'TRITON_APPEND_CMAKE_ARGS=' not in dockerfile
 assert 'LLVM_SYSPATH=/opt/triton-llvm' in dockerfile
 assert 'ENV LD_LIBRARY_PATH=/opt/dtk/.hyhal/rocm_smi/lib:$LD_LIBRARY_PATH' in dockerfile
+assert (
+    'ENV TRITON_KERNELS_SRC_DIR=/opt/triton-kernels-source/'
+    'python/triton_kernels/triton_kernels'
+) in dockerfile
 assert 'SHELL ["/bin/bash", "-c"]' in dockerfile
 assert 'git clone' not in dockerfile
 assert 'pip install --no-cache-dir --upgrade' not in dockerfile
@@ -89,6 +101,16 @@ assert plan['docker_build_network'] == 'none'
 assert plan['triton_codegen_backends'] == ['nvidia', 'amd']
 assert plan['vllm_build_shell'] == '/bin/bash -c'
 assert plan['rocm_smi_library_path'] == '/opt/dtk/.hyhal/rocm_smi/lib'
+assert plan['triton_kernels_commit'] == config.triton_kernels_commit
+assert plan['triton_kernels_archive']['sha256'] == (
+    config.triton_kernels_archive_sha256
+)
+assert dockerfile.index('COPY triton-kernels-source/') > dockerfile.index(
+    'python3 -m pip install . --no-build-isolation --no-deps'
+)
+assert dockerfile.index('COPY triton-kernels-source/') < dockerfile.index(
+    'python3 setup.py build_ext --inplace'
+)
 assert dockerfile.index('SHELL ["/bin/bash", "-c"]') > dockerfile.index(
     'python3 -m pip install . --no-build-isolation --no-deps'
 )
@@ -365,13 +387,18 @@ assert config.triton_archive_url in build
 assert config.triton_archive_sha256 in build
 assert config.triton_llvm_archive_url in build
 assert config.triton_llvm_archive_sha256 in build
+assert config.triton_kernels_archive_url in build
+assert config.triton_kernels_archive_sha256 in build
 assert 'download_fixed_ranges' in build
 assert '--range "$start-$end"' in build
 assert 'triton-llvm-context.sha256' in build
+assert 'triton-kernels-context.sha256' in build
 assert 'LLVM-LICENSE.TXT' in build
+assert 'TRITON-KERNELS-LICENSE' in build
 assert 'git clone --no-checkout' not in build
 assert build.index(config.triton_archive_url) < build.index('--network=none')
 assert build.index(config.triton_llvm_archive_url) < build.index('--network=none')
+assert build.index(config.triton_kernels_archive_url) < build.index('--network=none')
 assert 'PIP_NO_INDEX=1' in build
 assert 'sha256sum -c lock-files.sha256' in build
 assert 'sha256sum -c wheelhouse.sha256' in build
@@ -389,6 +416,8 @@ assert 'target_processes=' in preflight
 assert 'lock_archive_count=' in preflight
 assert 'triton_llvm_archive_http=' in preflight
 assert 'triton_llvm_archive_bytes=' in preflight
+assert 'triton_kernels_commit_http=' in preflight
+assert 'triton_kernels_archive_http=' in preflight
 plan_source = open(
     f'{sys.argv[1]}/source_build_preflight.py', encoding='utf-8'
 ).read()

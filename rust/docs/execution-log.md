@@ -10004,3 +10004,30 @@
 - D393修复：在已缓存Triton层后持久加入ROCm SMI库目录并把后续构建shell固定为Bash，既修复构建和
   最终运行环境，也保留已验证Triton缓存。当前停止点为`source_build_final_head_preflight_pending`；
   formal attempt 7不得自动启动。
+
+### 2026-12-08：D394 source-build formal attempt 7 triton_kernels离线输入
+
+- 正式入口：D393提交`4060be59807476afc9403eec6f39a9348398bdf5`通过六段self-test；preflight a10
+  证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-preflight-20261208-a10`，
+  manifest文件SHA-256为`9a2028ad1c915a0ddb19ae2ea61408a0a35b2d75204a753336ed2d3efd12d779`。
+  用户批准attempt 7后，一次性授权绑定该HEAD、stage和a10身份并在写窗口入口消费。
+- 已验证路径：固定Triton、LLVM和依赖锁层全部命中已验证缓存；D393新增的Bash和
+  `/opt/dtk/.hyhal/rocm_smi/lib`环境生效。Torch导入成功，`torch.version.hip=6.3.26113`，vLLM CMake
+  识别`VLLM_TARGET_DEVICE=rocm`、Clang 18和`gfx906`，完整越过attempt 6的ROCm SMI动态库失败点。
+- 失败裁决：vLLM的`cmake/external_projects/triton_kernels.cmake`随后尝试克隆
+  `https://github.com/ROCm/triton.git`的固定提交
+  `669b31acc1dd1b3fd93286afd5db67f65d9f7557`。Docker build保持`--network=none`，三次克隆均以
+  `Could not resolve host: github.com`停止。结果为`FAIL/offline_source_build/window_entered=true`；
+  NumPy 2兼容提示、可选`hipsparselt`和kineto提示均不是本次失败原因。
+- 证据与恢复：formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-20261208-a7`，manifest
+  文件SHA-256为`5d863547c327ccbb704acc7541801e905c40af8635d91a1f6facf4b6f588f83a`；
+  `source-build.exit=1`，cleanup、post-audit和post-main-docker均为0。独立watchdog PASS，manifest
+  文件SHA-256为`6f621dff461bcab99f72e1855b54cc76d8868cd7c6e8a54743b62901c2de8d63`。主Docker
+  前后快照逐字相等；海光临时context、run root、最终build目录、相关进程和mount均归零，`/data`
+  可用148,621,099,008字节。
+- D394修复：冻结官方ROCm/triton codeload归档为7,713,147字节、SHA-256
+  `81849d1a06ae9c6ed272cbf5fbc7857f6be943b229f72440150217d50ed49d7f`，在宿主侧校验和解包；
+  Dockerfile在Triton缓存层后复制源码并设置上游原生支持的`TRITON_KERNELS_SRC_DIR`。当前停止点为
+  `source_build_fix_validation_pending`；formal attempt 8不得自动启动。

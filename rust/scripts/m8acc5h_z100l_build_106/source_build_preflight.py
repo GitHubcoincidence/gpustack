@@ -83,6 +83,8 @@ printf 'triton_commit_http=%s\n' "$(curl --head --location --silent --show-error
 printf 'triton_archive_http=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 --output /dev/null --write-out '%{{http_code}}' {config.triton_archive_url})"
 printf 'triton_llvm_archive_http=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 --output /dev/null --write-out '%{{http_code}}' {config.triton_llvm_archive_url})"
 printf 'triton_llvm_archive_bytes=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 {config.triton_llvm_archive_url} | tr -d '\r' | awk 'tolower($1)=="content-length:" {{value=$2}} END {{print value}}')"
+printf 'triton_kernels_commit_http=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 --output /dev/null --write-out '%{{http_code}}' {config.triton_kernels_repository}/commit/{config.triton_kernels_commit})"
+printf 'triton_kernels_archive_http=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 --output /dev/null --write-out '%{{http_code}}' {config.triton_kernels_archive_url})"
 for tool in bash cat curl docker dockerd file find findmnt git grep gzip python3 readelf readlink sha256sum sort stat tar timeout xargs; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf 'tool_%s=present\n' "$tool"
@@ -141,8 +143,7 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
         'locked base image ID drifted',
     )
     support.require(
-        facts.get('lock_torch_version')
-        == '2.11.0+das.opt1.dtk2604.2608241728.gfb4aa7',
+        facts.get('lock_torch_version') == '2.11.0+das.opt1.dtk2604.2608241728.gfb4aa7',
         'locked Torch version drifted',
     )
     support.require(
@@ -150,8 +151,14 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
         == '3.6.0+das185.dtk2604.torch2100.2608131719.gb796b1',
         'locked Triton version drifted',
     )
-    for name in ('source-build', '.source-build.tmp', 'gpustack-rust-z100l-source-build'):
-        support.require(facts.get(f'reserved_{name}') == 'unused', f'{name} is occupied')
+    for name in (
+        'source-build',
+        '.source-build.tmp',
+        'gpustack-rust-z100l-source-build',
+    ):
+        support.require(
+            facts.get(f'reserved_{name}') == 'unused', f'{name} is occupied'
+        )
     support.require(facts.get('cache_metadata') == '710:0:0', 'cache drifted')
     support.require(facts.get('target_processes') == '0', 'build processes exist')
     support.require(
@@ -166,9 +173,16 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
         'Triton LLVM archive is unavailable',
     )
     support.require(
-        facts.get('triton_llvm_archive_bytes')
-        == str(config.triton_llvm_archive_bytes),
+        facts.get('triton_llvm_archive_bytes') == str(config.triton_llvm_archive_bytes),
         'Triton LLVM archive size drifted',
+    )
+    support.require(
+        facts.get('triton_kernels_commit_http') == '200',
+        'triton_kernels commit is unavailable',
+    )
+    support.require(
+        facts.get('triton_kernels_archive_http') == '200',
+        'triton_kernels archive is unavailable',
     )
     for tool in (
         'bash',
@@ -194,8 +208,7 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
     ):
         support.require(facts.get(f'tool_{tool}') == 'present', f'{tool} is missing')
     support.require(
-        facts.get('accelerator_gate')
-        == 'not-required-build-has-zero-device-mappings',
+        facts.get('accelerator_gate') == 'not-required-build-has-zero-device-mappings',
         'zero-device contract drifted',
     )
 
@@ -212,19 +225,22 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
             git_text(config, 'branch', '--show-current') == 'codex/rust-worker',
             'branch drifted',
         )
-        support.require(git_text(config, 'rev-parse', 'HEAD') == expected_head, 'HEAD drifted')
+        support.require(
+            git_text(config, 'rev-parse', 'HEAD') == expected_head, 'HEAD drifted'
+        )
         support.require(
             git_text(config, 'rev-parse', 'origin/codex/rust-worker') == expected_head,
             'origin reference drifted',
         )
-        support.require(git_text(config, 'status', '--porcelain') == '', 'worktree is dirty')
+        support.require(
+            git_text(config, 'status', '--porcelain') == '', 'worktree is dirty'
+        )
         evidence.json(
             'source.json',
             {
                 'head': expected_head,
                 'tools': {
-                    path.name: support.sha256_file(path)
-                    for path in config.tool_files()
+                    path.name: support.sha256_file(path) for path in config.tool_files()
                 },
             },
         )
@@ -239,8 +255,12 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
         support.require(plan['docker_build_network'] == 'none', 'build is not offline')
         support.require('--network=none' in plan['build_argv'], 'build argv is online')
         for forbidden in ('--device', '/dev/kfd', '/dev/dri'):
-            support.require(forbidden not in dockerfile, f'Dockerfile contains {forbidden}')
-        support.require('PIP_NO_INDEX=1' in dockerfile, 'Dockerfile permits package network')
+            support.require(
+                forbidden not in dockerfile, f'Dockerfile contains {forbidden}'
+            )
+        support.require(
+            'PIP_NO_INDEX=1' in dockerfile, 'Dockerfile permits package network'
+        )
         evidence.json('build-plan.json', plan)
         evidence.text('Dockerfile.review', dockerfile)
 

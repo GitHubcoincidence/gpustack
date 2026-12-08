@@ -163,6 +163,7 @@ def source_build_script(config: Config) -> str:
     triton_archive = f'{build_temp}/triton-source.tar.gz'
     triton_llvm_archive = f'{build_temp}/triton-llvm.tar.gz'
     triton_llvm_parts = f'{build_temp}/triton-llvm.parts'
+    triton_kernels_archive = f'{build_temp}/triton-kernels-source.tar.gz'
     dockerfile = build_plan.dockerfile(config)
     build_argv = build_plan.build_command(config)
     dockerd = shell_join(
@@ -308,7 +309,7 @@ available_before="$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')"
 test "$available_before" -ge {config.minimum_post_lock_available_bytes} || fail 'build space is below gate'
 
 install -d -m 0700 {shlex.quote(build_temp)} {shlex.quote(context)} {shlex.quote(artifacts)} {shlex.quote(run_root)}
-install -d -m 0700 {shlex.quote(context + '/source')} {shlex.quote(context + '/triton-source')} {shlex.quote(context + '/triton-llvm')}
+install -d -m 0700 {shlex.quote(context + '/source')} {shlex.quote(context + '/triton-source')} {shlex.quote(context + '/triton-llvm')} {shlex.quote(context + '/triton-kernels-source')}
 git -C {shlex.quote(source)} archive --format=tar {shlex.quote(config.source_commit)} | tar -xf - -C {shlex.quote(context + '/source')}
 cp -al -- {shlex.quote(lock)} {shlex.quote(context + '/dependency-lock')}
 
@@ -342,11 +343,26 @@ printf 'url=%s\nbytes=%s\nsha256=%s\ncommit=%s\n' \
   {shlex.quote(config.triton_llvm_commit)} \
   > {shlex.quote(artifacts + '/triton-llvm-archive.txt')}
 
+curl --fail --location --show-error --connect-timeout 30 --max-time 600 --retry 5 --retry-all-errors --retry-delay 5 --output {shlex.quote(triton_kernels_archive)} {shlex.quote(config.triton_kernels_archive_url)}
+test "$(stat -c %s {shlex.quote(triton_kernels_archive)})" = {config.triton_kernels_archive_bytes}
+test "$(sha256sum {shlex.quote(triton_kernels_archive)} | cut -d' ' -f1)" = {shlex.quote(config.triton_kernels_archive_sha256)}
+tar -xzf {shlex.quote(triton_kernels_archive)} --strip-components=1 -C {shlex.quote(context + '/triton-kernels-source')}
+test -f {shlex.quote(context + '/triton-kernels-source/LICENSE')}
+test -f {shlex.quote(context + '/triton-kernels-source/python/triton_kernels/triton_kernels/__init__.py')}
+printf 'url=%s\nbytes=%s\nsha256=%s\ncommit=%s\n' \
+  {shlex.quote(config.triton_kernels_archive_url)} \
+  {config.triton_kernels_archive_bytes} \
+  {shlex.quote(config.triton_kernels_archive_sha256)} \
+  {shlex.quote(config.triton_kernels_commit)} \
+  > {shlex.quote(artifacts + '/triton-kernels-archive.txt')}
+
 python3 - {shlex.quote(context + '/source')} {shlex.quote(artifacts + '/source-context.sha256')} <<'PY'
 {context_generator}PY
 python3 - {shlex.quote(context + '/triton-source')} {shlex.quote(artifacts + '/triton-context.sha256')} <<'PY'
 {context_generator}PY
 python3 - {shlex.quote(context + '/triton-llvm')} {shlex.quote(artifacts + '/triton-llvm-context.sha256')} <<'PY'
+{context_generator}PY
+python3 - {shlex.quote(context + '/triton-kernels-source')} {shlex.quote(artifacts + '/triton-kernels-context.sha256')} <<'PY'
 {context_generator}PY
 cat > {shlex.quote(context + '/Dockerfile')} <<'DOCKERFILE_EOF'
 {dockerfile}DOCKERFILE_EOF
@@ -355,6 +371,7 @@ cp -- {shlex.quote(source + '/LICENSE')} {shlex.quote(artifacts + '/LICENSE')}
 cp -- {shlex.quote(source + '/NOTICE')} {shlex.quote(artifacts + '/NOTICE')}
 cp -- {shlex.quote(context + '/triton-source/LICENSE')} {shlex.quote(artifacts + '/TRITON-LICENSE')}
 cp -- {shlex.quote(context + '/triton-llvm/include/llvm/Support/LICENSE.TXT')} {shlex.quote(artifacts + '/LLVM-LICENSE.TXT')}
+cp -- {shlex.quote(context + '/triton-kernels-source/LICENSE')} {shlex.quote(artifacts + '/TRITON-KERNELS-LICENSE')}
 
 install -d -m 0700 {shlex.quote(docker_exec)}
 {dockerd} >{shlex.quote(run_root + '/dockerd.log')} 2>&1 &
@@ -379,6 +396,7 @@ printf '%s\n' "$output_identity" > {shlex.quote(artifacts + '/image-identity.txt
 
 printf '%s\n' {shlex.quote(config.source_commit)} > {shlex.quote(artifacts + '/source-commit.txt')}
 printf '%s\n' {shlex.quote(config.triton_commit)} > {shlex.quote(artifacts + '/triton-commit.txt')}
+printf '%s\n' {shlex.quote(config.triton_kernels_commit)} > {shlex.quote(artifacts + '/triton-kernels-commit.txt')}
 printf '%s\n' "$base_image_id" > {shlex.quote(artifacts + '/base-image-id.txt')}
 (cd {shlex.quote(artifacts)} && find . -maxdepth 1 -type f ! -name artifact-files.sha256 ! -name .complete -printf '%f\\0' | LC_ALL=C sort -z | xargs -0 sha256sum > artifact-files.sha256)
 printf 'complete\n' > {shlex.quote(artifacts + '/.complete')}

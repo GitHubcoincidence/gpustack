@@ -16,9 +16,7 @@ class Config:
         self.hygon_host = 'root@192.168.10.15'
         self.hygon_hostname = 'openeuler-dcu'
 
-        self.source_root = PurePosixPath(
-            '/data/gpustack-rust-worker/z100-vllm-source'
-        )
+        self.source_root = PurePosixPath('/data/gpustack-rust-worker/z100-vllm-source')
         self.source_commit = 'ea1623ed98d4b08d25b0154c54e5d81e3a126cdc'
         self.source_tag = '0.1.3'
         self.source_version = '0.1.0.dev0'
@@ -79,6 +77,16 @@ class Config:
         )
         self.triton_llvm_chunk_bytes = 8_388_608
         self.triton_llvm_download_parallelism = 16
+        self.triton_kernels_repository = 'https://github.com/ROCm/triton'
+        self.triton_kernels_commit = '669b31acc1dd1b3fd93286afd5db67f65d9f7557'
+        self.triton_kernels_archive_url = (
+            'https://codeload.github.com/ROCm/triton/tar.gz/'
+            f'{self.triton_kernels_commit}'
+        )
+        self.triton_kernels_archive_bytes = 7_713_147
+        self.triton_kernels_archive_sha256 = (
+            '81849d1a06ae9c6ed272cbf5fbc7857f6be943b229f72440150217d50ed49d7f'
+        )
         self.torch_wheel_url = (
             'https://download.sourcefind.cn:65024/directlink/4/pytorch/'
             'DAS1.8.5/torch-2.11.0+das.opt1.dtk2604.2608241728.gfb4aa7-'
@@ -104,9 +112,7 @@ class Config:
         self.remote_root = PurePosixPath(
             '/data/gpustack-rust-worker/z100l-source-build'
         )
-        self.remote_run_root = PurePosixPath(
-            '/run/gpustack-rust-z100l-source-build'
-        )
+        self.remote_run_root = PurePosixPath('/run/gpustack-rust-z100l-source-build')
         self.remote_cache = PurePosixPath(
             '/data/gpustack-rust-worker/image-cache/dtk26.04-z100l-source-build'
         )
