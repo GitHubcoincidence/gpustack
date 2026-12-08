@@ -124,6 +124,20 @@ def canonicalize_docker_snapshot(value: str) -> str:
                         if part.strip()
                     )
                 )
+        item.pop('RunningFor', None)
+        status = item.get('Status')
+        if isinstance(status, str):
+            exited = re.match(r'^(Exited \(\d+\))', status)
+            restarting = re.match(r'^(Restarting \(\d+\))', status)
+            health = re.search(
+                r'\((healthy|unhealthy|health: starting)\)$', status
+            )
+            if exited:
+                item['Status'] = exited.group(1)
+            elif restarting:
+                item['Status'] = restarting.group(1)
+            elif status.startswith('Up '):
+                item['Status'] = f'Up ({health.group(1)})' if health else 'Up'
         sections[current][identity] = item
 
     require(

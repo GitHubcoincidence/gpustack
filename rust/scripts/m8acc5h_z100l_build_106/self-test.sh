@@ -257,18 +257,22 @@ with tempfile.TemporaryDirectory() as directory:
     }
 
 snapshot_a = '''[containers]
-{"ID":"container-a","Mounts":"/data,/opt","Labels":"z=1,a=2"}
+{"ID":"container-a","Mounts":"/data,/opt","Labels":"z=1,a=2","RunningFor":"3 weeks ago","State":"exited","Status":"Exited (1) 3 weeks ago"}
 [images]
 {"ID":"sha256:image-a","Repository":"example.invalid/runner"}
 '''
 snapshot_b = '''[containers]
-{"Labels":"a=2,z=1","Mounts":"/opt,/data","ID":"container-a"}
+{"Labels":"a=2,z=1","Mounts":"/opt,/data","ID":"container-a","RunningFor":"4 weeks ago","State":"exited","Status":"Exited (1) 4 weeks ago"}
 [images]
 {"Repository":"example.invalid/runner","ID":"sha256:image-a"}
 '''
 assert support.canonicalize_docker_snapshot(
     snapshot_a
 ) == support.canonicalize_docker_snapshot(snapshot_b)
+snapshot_c = snapshot_b.replace('Exited (1)', 'Exited (2)')
+assert support.canonicalize_docker_snapshot(
+    snapshot_a
+) != support.canonicalize_docker_snapshot(snapshot_c)
 PY
 
 printf '[5/6] generated remote inventory syntax\n'

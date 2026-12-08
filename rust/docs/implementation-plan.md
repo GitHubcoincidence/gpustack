@@ -2295,6 +2295,20 @@ D388将Triton获取改为固定codeload归档。归档URL直接绑定提交，�
 推送和106同步，再在新HEAD运行新的正式只读preflight。旧a2和已消费授权只作为attempt 1证据，不得
 用于attempt 2；重试仍需新的同stage一次性授权，不使用DCU且不修改主Docker。
 
+D388提交`1f1f8dc3`同步106后，六段self-test与正式preflight a3 PASS，a3 manifest文件SHA-256为
+`c17ca86a99fe3514344bc7b41f8372a645058facb4aea5b9d59cc4f671efda0c`。attempt 2在窗口前门比较
+主Docker时STOP，`window_entered=false`且授权未消费；规范快照唯一差异是同一容器ID
+`1655655c...`的`RunningFor`和`Status`从`3 weeks ago`滚动为`4 weeks ago`，命令、镜像、State、
+退出码、挂载及其他字段全部相同。formal cleanup、post-audit、事后主Docker快照和独立watchdog均
+返回0/PASS；未连接海光执行构建脚本，归档下载、dockerd和编译均未开始。未消费授权验证0600、
+单链接、调用者所有及精确HEAD/stage/preflight后退役。
+
+D389更新主Docker规范化：删除纯展示的`RunningFor`，将`Status`收敛为`Up`加健康状态、
+`Exited (exit-code)`或`Restarting (exit-code)`等稳定语义。测试固定相同退出码跨周必须相等，同时
+不同退出码必须不等；容器增删及其他字段比较不变。当前仍为
+`source_build_final_head_preflight_pending`，必须在包含D389的最终HEAD重跑self-test和正式只读
+preflight，再申请attempt 3一次性授权。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

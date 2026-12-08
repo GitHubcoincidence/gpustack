@@ -9860,3 +9860,25 @@
   解包，仍在Docker build前完成，离线构建与零设备边界不变。
 - 当前停止点：`source_build_final_head_preflight_pending`。旧preflight和授权已消费；修复提交后必须
   重跑Linux self-test和新HEAD正式只读preflight，PASS后才能申请attempt 2授权。
+
+### 2026-12-08：D389 source-build formal attempt 2窗口前快照漂移
+
+- 最终入口：D388提交`1f1f8dc360b7807b4d85159d66516b7cb389b957`同步106后，六段self-test
+  PASS；preflight a3证据位于
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-preflight-20261208-a3`，
+  manifest文件SHA-256为`c17ca86a99fe3514344bc7b41f8372a645058facb4aea5b9d59cc4f671efda0c`，
+  状态PASS。
+- attempt 2结果：正式入口再次复核依赖锁与环境均通过，但主Docker规范快照与a3基线不等，立即在
+  `pre_mutation_gate`返回`FAIL/window_entered=false`，一次性授权未消费。formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-20261208-a2`，manifest
+  文件SHA-256为`cff175a16065de132012a819d16e994d6f24e7a5536a574d9ccbcea638fb5260`。cleanup、post-audit、
+  post-main-docker均为0，独立watchdog PASS，manifest仍为
+  `6f621dff461bcab99f72e1855b54cc76d8868cd7c6e8a54743b62901c2de8d63`。
+- 差异裁决：a3与attempt 2快照分别为SHA-256 `c642268431a4cbc1da704cf97f838819e1b535adf9a47d6bea64388d756ad320`
+  和`ea2c84adabcded182fb015f5c7c6b3cca3b8c5aa4bf241ba00b67dcb9606038f`；逐字段diff只有容器
+  `1655655c...`的`RunningFor`及`Status`相对时间从3周滚动到4周，稳定身份与退出码未变。attempt 2
+  没有连接海光执行构建脚本，未下载归档、未启动dockerd、未编译。未消费授权在验证0600、单链接、
+  调用者所有及精确绑定后删除。
+- D389修复：规范化删除`RunningFor`，并从`Status`保留稳定运行/健康/退出码/重启码语义，去掉相对
+  时间；新增相同退出码跨周相等、不同退出码不等的回归测试。当前停止点为
+  `source_build_final_head_preflight_pending`，需新HEAD自测、preflight和attempt 3授权。
