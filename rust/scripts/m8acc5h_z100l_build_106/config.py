@@ -60,6 +60,14 @@ class Config:
 
         self.triton_repository = 'https://github.com/triton-lang/triton.git'
         self.triton_commit = '7c56a5e40f7fd928dfd5c72902d5def0097db73a'
+        self.triton_archive_url = (
+            'https://codeload.github.com/triton-lang/triton/tar.gz/'
+            f'{self.triton_commit}'
+        )
+        self.triton_archive_bytes = 6_613_750
+        self.triton_archive_sha256 = (
+            '8ba190385454224199d1561f0330f88bcf4df5097973fffb9980b82082e1822f'
+        )
         self.torch_wheel_url = (
             'https://download.sourcefind.cn:65024/directlink/4/pytorch/'
             'DAS1.8.5/torch-2.11.0+das.opt1.dtk2604.2608241728.gfb4aa7-'

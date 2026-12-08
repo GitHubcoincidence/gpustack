@@ -9836,3 +9836,27 @@
   该尝试未进入credential或remote_host门，未连接海光、未创建目录、未启动daemon、未编译。修复将
   dockerd/build argv和渲染命令显式写入preflight plan并增加回归断言；必须在新HEAD使用新证据目录
   重跑，不修改或复用a1。
+
+### 2026-12-08：D388 source-build formal attempt 1与Triton归档
+
+- 最终入口：HEAD`3807081c841f8f71c9a76fe1ae562d187587c37e`同步106后六段self-test PASS；
+  preflight a2路径为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-preflight-20261208-a2`，
+  manifest文件SHA-256为`0c97eefb313d2eda01208132462a2bf38dba01124a7944b1c030f783ad25fc9f`，
+  结果PASS。用户同意固定stage后创建0600一次性授权，正式入口复核通过并消费授权。
+- attempt 1结果：依赖锁6项元数据和152个wheel重新校验PASS，随后完整Triton Git clone从海光访问
+  GitHub，在136,068毫秒后因443连接失败退出。隔离dockerd尚未启动，未运行Docker build、未编译
+  Triton/vLLM、未生成镜像、未映射DCU。formal证据路径为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-20261208-a1`，manifest
+  文件SHA-256为`6738c9e30da13b6c8beaa11fea7c992f7bfc96cd636502f41a9f660a2c315d00`，结果
+  `FAIL/offline_source_build/window_entered=true`。
+- 恢复：formal自身cleanup完成后，独立watchdog再次返回PASS；watchdog证据manifest文件SHA-256为
+  `6f621dff461bcab99f72e1855b54cc76d8868cd7c6e8a54743b62901c2de8d63`。海光临时context、run root和
+  最终build目录均不存在，相关进程为0，`/data`可用空间恢复到182,395,170,816字节；依赖锁和基础
+  镜像缓存保留。
+- D388修复：固定提交的GitHub codeload归档为6,613,750字节，SHA-256为
+  `8ba190385454224199d1561f0330f88bcf4df5097973fffb9980b82082e1822f`。本机VPN下载和海光直接流式
+  读取分别得到相同身份；归档1,692项且无submodule。执行器改为有界重试下载、长度/哈希验证和单顶层
+  解包，仍在Docker build前完成，离线构建与零设备边界不变。
+- 当前停止点：`source_build_final_head_preflight_pending`。旧preflight和授权已消费；修复提交后必须
+  重跑Linux self-test和新HEAD正式只读preflight，PASS后才能申请attempt 2授权。

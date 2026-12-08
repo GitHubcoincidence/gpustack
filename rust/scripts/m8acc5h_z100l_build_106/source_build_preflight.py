@@ -80,6 +80,7 @@ printf 'cache_metadata=%s\n' "$(stat -c '%a:%u:%g' {cache})"
 printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-source-build|[d]ocker build.*z100l-source-build|[s]etup.py build_ext.*gfx906|[t]riton-gfx906-src' | wc -l)"
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
 printf 'triton_commit_http=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 --output /dev/null --write-out '%{{http_code}}' https://github.com/triton-lang/triton/commit/{config.triton_commit})"
+printf 'triton_archive_http=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 --output /dev/null --write-out '%{{http_code}}' {config.triton_archive_url})"
 for tool in bash curl docker dockerd file find findmnt git grep gzip python3 readelf readlink sha256sum sort stat tar timeout xargs; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf 'tool_%s=present\n' "$tool"
@@ -155,6 +156,9 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
         facts.get('target_main_containers') == '0', 'main Docker has owned containers'
     )
     support.require(facts.get('triton_commit_http') == '200', 'Triton is unavailable')
+    support.require(
+        facts.get('triton_archive_http') == '200', 'Triton archive is unavailable'
+    )
     for tool in (
         'bash',
         'curl',

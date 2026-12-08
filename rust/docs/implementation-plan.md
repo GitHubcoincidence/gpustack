@@ -2279,6 +2279,22 @@ dockerd/build argv及可读命令，并增加回归断言；a1证据只保留失
 状态仍为`source_build_final_head_preflight_pending`，包含本修复的最终HEAD必须重新同步、自测并使用新
 证据目录运行a2。
 
+最终HEAD`3807081c`的六段self-test和正式只读preflight a2均PASS；a2证据目录为
+`z100l-offline-source-build-preflight-20261208-a2`，manifest文件SHA-256为
+`0c97eefb313d2eda01208132462a2bf38dba01124a7944b1c030f783ad25fc9f`。用户批准一次性长编译窗口后，
+formal attempt 1重验依赖锁两级清单并进入窗口，但海光直连GitHub的完整Triton Git clone在136秒后
+连接超时。独立dockerd尚未启动，源码编译、镜像输出和DCU映射均未发生；formal cleanup和额外
+watchdog都PASS，临时context/run/build目录、相关进程和空间全部恢复。
+
+D388将Triton获取改为固定codeload归档。归档URL直接绑定提交，冻结长度6,613,750字节、SHA-256
+`8ba190385454224199d1561f0330f88bcf4df5097973fffb9980b82082e1822f`；本机VPN下载与海光无落盘
+流式复核结果一致。归档有1,692个条目且没有`.gitmodules`，无需递归submodule。执行器使用有界curl
+重试，先验证长度和哈希，再`--strip-components=1`解包并生成context清单；Docker build仍无网络。
+
+当前状态回到`source_build_final_head_preflight_pending`。获取方式变更后，先完成回归测试、文档提交、
+推送和106同步，再在新HEAD运行新的正式只读preflight。旧a2和已消费授权只作为attempt 1证据，不得
+用于attempt 2；重试仍需新的同stage一次性授权，不使用DCU且不修改主Docker。
+
 executor无论成功失败都调用精确cleanup；外层watchdog在进程超时或异常退出时使用独立证据目录
 再次收敛。cleanup只按运行状态中的ID和名称删除Model、ModelFile、Worker和Cluster，只停止命令行
 包含冻结标记的Worker/dockerd PID，并在规范父目录校验、root所有权和非symlink通过后递归删除三个

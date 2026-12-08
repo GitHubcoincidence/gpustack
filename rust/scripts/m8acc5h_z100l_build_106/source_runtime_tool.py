@@ -160,7 +160,7 @@ def source_build_script(config: Config) -> str:
     docker_exec = str(config.remote_docker_exec)
     docker_socket = str(config.remote_docker_socket)
     docker_pid = str(config.remote_docker_pid)
-    triton_clone = f'{build_temp}/triton-clone'
+    triton_archive = f'{build_temp}/triton-source.tar.gz'
     dockerfile = build_plan.dockerfile(config)
     build_argv = build_plan.build_command(config)
     dockerd = shell_join(
@@ -255,13 +255,16 @@ install -d -m 0700 {shlex.quote(context + '/source')} {shlex.quote(context + '/t
 git -C {shlex.quote(source)} archive --format=tar {shlex.quote(config.source_commit)} | tar -xf - -C {shlex.quote(context + '/source')}
 cp -al -- {shlex.quote(lock)} {shlex.quote(context + '/dependency-lock')}
 
-git clone --no-checkout -- {shlex.quote(config.triton_repository)} {shlex.quote(triton_clone)}
-git -C {shlex.quote(triton_clone)} checkout --detach {shlex.quote(config.triton_commit)}
-git -C {shlex.quote(triton_clone)} submodule update --init --recursive
-test "$(git -C {shlex.quote(triton_clone)} rev-parse HEAD)" = {shlex.quote(config.triton_commit)}
-test -z "$(git -C {shlex.quote(triton_clone)} status --porcelain --ignore-submodules=none)"
-git -C {shlex.quote(triton_clone)} submodule status --recursive > {shlex.quote(artifacts + '/triton-submodules.txt')}
-tar --exclude-vcs -cf - -C {shlex.quote(triton_clone)} . | tar -xf - -C {shlex.quote(context + '/triton-source')}
+curl --fail --location --show-error --connect-timeout 30 --max-time 600 --retry 5 --retry-all-errors --retry-delay 5 --output {shlex.quote(triton_archive)} {shlex.quote(config.triton_archive_url)}
+test "$(stat -c %s {shlex.quote(triton_archive)})" = {config.triton_archive_bytes}
+test "$(sha256sum {shlex.quote(triton_archive)} | cut -d' ' -f1)" = {shlex.quote(config.triton_archive_sha256)}
+tar -xzf {shlex.quote(triton_archive)} --strip-components=1 -C {shlex.quote(context + '/triton-source')}
+printf 'url=%s\nbytes=%s\nsha256=%s\ncommit=%s\n' \
+  {shlex.quote(config.triton_archive_url)} \
+  {config.triton_archive_bytes} \
+  {shlex.quote(config.triton_archive_sha256)} \
+  {shlex.quote(config.triton_commit)} \
+  > {shlex.quote(artifacts + '/triton-archive.txt')}
 
 python3 - {shlex.quote(context + '/source')} {shlex.quote(artifacts + '/source-context.sha256')} <<'PY'
 {context_generator}PY

@@ -32,6 +32,10 @@ assert config.source_commit == 'ea1623ed98d4b08d25b0154c54e5d81e3a126cdc'
 assert config.source_tag == '0.1.3'
 assert config.source_version == '0.1.0.dev0'
 assert config.triton_commit == '7c56a5e40f7fd928dfd5c72902d5def0097db73a'
+assert config.triton_archive_bytes == 6_613_750
+assert config.triton_archive_sha256 == (
+    '8ba190385454224199d1561f0330f88bcf4df5097973fffb9980b82082e1822f'
+)
 assert config.base_image_digest.endswith(
     'sha256:d1c08bf30382f6d8f49e0ad7130ceb4e3a31484ce4bdd3b1aeb7787b5d2fb14e'
 )
@@ -329,8 +333,10 @@ assert '--network=host' not in build
 assert '--device' not in build
 assert '/dev/kfd' not in build
 assert '/dev/dri' not in build
-assert 'git clone --no-checkout' in build
-assert build.index('git clone --no-checkout') < build.index('--network=none')
+assert config.triton_archive_url in build
+assert config.triton_archive_sha256 in build
+assert 'git clone --no-checkout' not in build
+assert build.index(config.triton_archive_url) < build.index('--network=none')
 assert 'PIP_NO_INDEX=1' in build
 assert 'sha256sum -c lock-files.sha256' in build
 assert 'sha256sum -c wheelhouse.sha256' in build
