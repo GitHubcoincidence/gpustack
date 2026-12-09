@@ -2520,8 +2520,11 @@ D401提交`97e50ffe`同步106并通过只读preflight a2后，formal attempt 2�
 1.x ABI构建，而锁中运行时为NumPy 2.2.6。当前OpenCV 5.1.0.95又声明Python 3.10需要NumPy 2，故不能
 只降级NumPy。formal、watchdog cleanup、独立post-audit和主Docker比较均完成，DCU及临时状态已恢复。
 
-当前状态为`z100l_numpy_abi_remediation_design_pending`。建议不重编已经验证的gfx906扩展，而是从已
-验收镜像构建零设备薄兼容层：离线固定NumPy 1.26.4与OpenCV 4.11.0.86，精确更新冻结源树的运行依赖
-声明并重生成`egg-info`，随后用`pip check`、Torch/NumPy互转、OpenCV导入、CLI、包清单、SBOM和镜像
-身份门验收。该候选通过零设备构建后仍需从四级DCU诊断重新开始，不能把attempt 2前三门直接继承为新
-镜像结论。兼容层方案尚未冻结；未获得用户确认前不得创建镜像、修改远端缓存或执行新的DCU窗口。
+用户已接受D402，当前状态为`z100l_numpy_compat_tooling_validation_pending`。不重编已经验证的gfx906
+扩展，而是从已验收镜像构建零设备薄兼容层：离线固定NumPy 1.26.4与OpenCV 4.11.0.86，精确更新
+冻结源树的运行依赖声明并重生成`egg-info`，随后用`pip check`、Torch/NumPy互转、OpenCV导入、CLI、
+包清单、SBOM和镜像身份门验收。构建工具必须先完成格式、静态自测、提交推送、106同步和最终HEAD
+只读preflight；该preflight不得启动隔离Docker或创建镜像。只有用户对固定HEAD、manifest和stage
+`M8-ACC.5H-Z100L-numpy-compat-offline-build`再次给出明确一次性授权，才可下载两个固定wheel并写入
+受保护的源码构建缓存。候选通过零设备构建后仍需从四级DCU诊断重新开始，不能把attempt 2前三门直接
+继承为新镜像结论。

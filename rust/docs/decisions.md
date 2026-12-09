@@ -1678,3 +1678,9 @@ M8-A.1现有行为特征测试；不得跳到统一入口、CLI删除、Dockerfi
 | ID | 决策项 | 已接受方案 | 理由 |
 |---|---|---|---|
 | D401 | RMSNorm直接探针按冻结vLLM配置契约初始化 | 在RMSNorm探针中创建默认`VllmConfig`，通过`set_current_vllm_config`覆盖层构造、权重设置和一次前向调用；保留原确定性输入、Torch参考公式、误差容限、DCU0独占映射、DCU1拒绝注入及失败即停语义。该修复只纠正测试夹具，不修改Runner镜像或冻结第三方源码，也不把attempt 1提升为算子失败。 | formal attempt 1的Torch/Triton门通过，RMSNorm容器随后在`CustomOp.__init__`读取编译配置时因没有当前`VllmConfig`退出，kernel尚未执行。冻结fork的异常文本和`tests/conftest.py`都把默认配置上下文定义为直接测试CustomOp的必要条件。旧self-test反而禁止该上下文，与真实版本契约冲突；将其改为强制检查上下文既消除假阴性，又不改变数值验收标准。attempt 1保持FAIL且完整回滚；修复后仍需新HEAD、新preflight和新的一次性授权。 |
+
+## 2026-12-10 M8-ACC.5H Z100L NumPy ABI兼容层
+
+| ID | 决策项 | 已接受方案 | 理由 |
+|---|---|---|---|
+| D402 | 在已验收源码Runner上构建零设备薄兼容层 | 以镜像ID`sha256:4948dcf6a7682a64ef758b82b32a327bb39a70c03d8548c089736d580b03f892`为唯一基础身份，离线安装固定PyPI wheel NumPy 1.26.4和OpenCV headless 4.11.0.86；其大小与SHA-256分别固定为18,240,889字节/`ffa75af20b44f8dba823498024771d5ac50620e6915abac414251bd971b4529f`和49,969,856字节/`0e0a27c19dd1f40ddff94976cfe43066fbbe9dfbb2ec1907d66c19caef42a57b`。只允许把冻结源树`requirements/common.txt`中的单一`numpy`行和单一`opencv-python-headless >= 4.13.0`行替换为精确版本，随后重生成源码树`egg-info`。Docker build固定`--network=none`、零设备映射、不重新编译gfx906扩展；验收必须包含`pip check`、Torch tensor与NumPy双向互转、OpenCV导入、标准`vllm --help`、运行包清单、SPDX SBOM和镜像身份。构建结果通过后仍须以新镜像从四级单DCU诊断第一门重新执行，不继承attempt 2的前三门结论。 | formal attempt 2已经证明Torch/Triton、gfx906 RMSNorm和模型文件路径可执行，失败点是厂商Torch按NumPy 1.x ABI编译而运行环境被解析为NumPy 2.2.6；同一环境的OpenCV 5.1又要求NumPy 2，所以只降NumPy会留下破损依赖。固定OpenCV 4.11与NumPy 1.26同时修正运行二进制和声明元数据，能以最小层复用已验证的重型编译产物。零设备构建不需要占用DCU，但仍会写隔离Docker缓存，必须绑定最终Git HEAD、只读preflight manifest和新的单次明确授权，并由watchdog及post-audit收敛。用户于2026-12-10确认该方案。 |

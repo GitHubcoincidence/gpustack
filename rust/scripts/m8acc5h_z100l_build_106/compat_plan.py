@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Render the frozen zero-device Z100L compatibility-layer plan."""
+
+import argparse
+import json
+import shlex
+from typing import Any, Dict, List
+
+from compat_config import CompatConfig
+
+
+def patch_script(config: CompatConfig) -> str:
+    """Patch exactly the two runtime dependency declarations."""
+    return f'''from pathlib import Path
+
+path = Path('/opt/gpustack-z100-vllm/requirements/common.txt')
+lines = path.read_text(encoding='utf-8').splitlines()
+numpy_indexes = [index for index, line in enumerate(lines) if line.strip() == 'numpy']
+opencv_indexes = [
+    index
+    for index, line in enumerate(lines)
+    if line.strip().startswith('opencv-python-headless')
+]
+if numpy_indexes != [4]:
+    raise SystemExit(f'numpy requirement identity drifted: {{numpy_indexes}}')
+if opencv_indexes != [35]:
+    raise SystemExit(f'OpenCV requirement identity drifted: {{opencv_indexes}}')
+if lines[35] != 'opencv-python-headless >= 4.13.0    # required for video IO':
+    raise SystemExit('OpenCV requirement text drifted')
+lines[4] = {config.numpy_requirement!r}
+lines[35] = {config.opencv_requirement!r}
+path.write_text('\\n'.join(lines) + '\\n', encoding='utf-8')
+'''
+
+
+def image_audit_script() -> str:
+    """Return the zero-device ABI check executed while building the image."""
+    return '''import importlib.metadata
+
+import cv2
+import numpy
+import torch
+
+if numpy.__version__ != '1.26.4':
+    raise SystemExit(f'NumPy version drifted: {numpy.__version__}')
+if cv2.__version__ != '4.11.0':
+    raise SystemExit(f'OpenCV version drifted: {cv2.__version__}')
+if importlib.metadata.version('opencv-python-headless') != '4.11.0.86':
+    raise SystemExit('OpenCV distribution version drifted')
+tensor = torch.tensor([1.25, 2.5], dtype=torch.float32)
+array = tensor.numpy()
+round_trip = torch.from_numpy(array)
+if not torch.equal(tensor, round_trip):
+    raise SystemExit('Torch and NumPy round trip failed')
+requirements = importlib.metadata.requires('vllm') or []
+if not any(item.startswith('numpy') for item in requirements):
+    raise SystemExit('vLLM NumPy metadata is missing')
+if not any(
+    item.startswith('opencv-python-headless') and '4.11.0.86' in item
+    for item in requirements
+):
+    raise SystemExit('vLLM OpenCV metadata is stale')
+'''
+
+
+def dockerfile(config: CompatConfig) -> str:
+    """Return the offline recipe layered on the accepted source image."""
+    wheel_paths = ' '.join(
+        f'/opt/gpustack-numpy-compat/{wheel["filename"]}' for wheel in config.wheels
+    )
+    return f'''FROM {config.accepted_base_image}
+
+LABEL {config.owner_label}={config.owner_value} \\
+      org.opencontainers.image.base.digest={config.accepted_base_image_id} \\
+      org.opencontainers.image.revision={config.source_commit}
+
+COPY wheelhouse/ /opt/gpustack-numpy-compat/
+COPY patch-runtime-requirements.py /tmp/patch-runtime-requirements.py
+COPY image-audit.py /tmp/image-audit.py
+
+RUN python3 /tmp/patch-runtime-requirements.py && \\
+    python3 -m pip install --no-cache-dir --no-index --no-deps \\
+      --force-reinstall {wheel_paths} && \\
+    cd /opt/gpustack-z100-vllm && \\
+    python3 setup.py egg_info --egg-base . && \\
+    python3 -m pip check && \\
+    python3 /tmp/image-audit.py && \\
+    vllm --help >/dev/null && \\
+    rm -f /tmp/patch-runtime-requirements.py /tmp/image-audit.py
+
+ENTRYPOINT []
+CMD ["vllm", "--help"]
+'''
+
+
+def isolated_dockerd_command(config: CompatConfig) -> List[str]:
+    """Return the isolated daemon argv for the protected source-build cache."""
+    return [
+        'dockerd',
+        f'--host=unix://{config.remote_docker_socket}',
+        f'--data-root={config.remote_docker_data}',
+        f'--exec-root={config.remote_docker_exec}',
+        f'--pidfile={config.remote_docker_pid}',
+        '--bridge=none',
+        '--iptables=false',
+        '--ip-forward=false',
+        '--ip-masq=false',
+        '--log-level=error',
+    ]
+
+
+def build_command(config: CompatConfig) -> List[str]:
+    """Return the offline Docker build argv with no accelerator mapping."""
+    return [
+        'docker',
+        f'--host=unix://{config.remote_docker_socket}',
+        'build',
+        '--network=none',
+        f'--memory={config.build_memory_bytes}',
+        f'--label={config.owner_label}={config.owner_value}',
+        f'--tag={config.output_image}',
+        str(config.remote_build_context),
+    ]
+
+
+def plan_value(config: CompatConfig) -> Dict[str, Any]:
+    """Return the reviewable inputs, phases, and isolation boundaries."""
+    return {
+        'accepted_base_image': config.accepted_base_image,
+        'accepted_base_image_id': config.accepted_base_image_id,
+        'output_image': config.output_image,
+        'source_commit': config.source_commit,
+        'requirements_common_sha256': config.requirements_common_sha256,
+        'replacement_requirements': {
+            'numpy': config.numpy_requirement,
+            'opencv': config.opencv_requirement,
+        },
+        'wheels': config.wheels,
+        'docker_build_network': 'none',
+        'device_mappings': [],
+        'recompile_gfx906_extensions': False,
+        'main_docker': 'read-only snapshot only',
+        'docker_data_root': str(config.remote_docker_data),
+        'phases': [
+            'pre-mutation-drift-gate',
+            'download-and-hash-two-fixed-wheels',
+            'start-isolated-dockerd',
+            'verify-accepted-base-image-id',
+            'build-thin-layer-with-network-none',
+            'pip-and-zero-device-runtime-audit',
+            'package-list-and-spdx-sbom',
+            'stop-isolated-dockerd-and-post-audit',
+        ],
+    }
+
+
+def main() -> None:
+    """Print the plan, Dockerfile, or exact dependency patch."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--dockerfile', action='store_true')
+    parser.add_argument('--patch-script', action='store_true')
+    args = parser.parse_args()
+    config = CompatConfig()
+    if args.dockerfile:
+        print(dockerfile(config), end='')
+        return
+    if args.patch_script:
+        print(patch_script(config), end='')
+        return
+    value = plan_value(config)
+    value['dockerd_argv'] = isolated_dockerd_command(config)
+    value['build_argv'] = build_command(config)
+    value['build_command'] = shlex.join(value['build_argv'])
+    print(json.dumps(value, indent=2, sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()

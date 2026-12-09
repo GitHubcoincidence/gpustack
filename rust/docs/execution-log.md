@@ -10275,3 +10275,21 @@
   `egg-info`，要求`pip check`、Torch tensor与NumPy互转、OpenCV导入、`vllm --help`及SBOM全部通过。
   该方案可复用已编译gfx906扩展，但属于候选镜像身份变更；必须先讨论冻结设计，再准备零设备构建门，
   未经新授权不得构建镜像或重跑DCU诊断。
+
+### 2026-12-10：冻结Z100L NumPy ABI薄兼容层
+
+- 用户确认D402后，新增`compat_config.py`、`compat_plan.py`、`compat_preflight.py`、
+  `compat_runtime_tool.py`和`compat_build.py`，以及preflight、formal build、watchdog和self-test入口。
+  基础镜像固定为已验收ID`sha256:4948dcf6a7682a64ef758b82b32a327bb39a70c03d8548c089736d580b03f892`；
+  两个PyPI wheel的URL、字节数与SHA-256全部写入单一配置。构建上下文中的补丁只接受原始第5行
+  `numpy`和第36行OpenCV声明，任何重复应用、行号变化或文本漂移都失败关闭。
+- 远程方案复用已存在且受保护的源码构建Docker data-root，只启动独立socket/exec-root；构建命令固定
+  `--network=none`且不出现`--device`、`/dev/kfd`或`/dev/dri`。宿主网络只用于在构建前下载两个固定
+  wheel并立即校验大小和哈希。失败清理只删除完整ownership匹配的候选镜像、容器与临时树；成功保留
+  候选镜像和小型审计制品，不在本门再次导出约29 GB基础镜像归档。
+- 镜像内同时更新实际wheel和冻结源码依赖声明，重生成`egg-info`，并在构建层及独立零设备容器中执行
+  `pip check`、NumPy/OpenCV版本、Torch tensor到NumPy及反向转换、标准`vllm --help`。正式制品还须
+  记录运行包清单、运行版本、修改后依赖文本、镜像inspect/history与SPDX 2.3 SBOM。
+- 本机Black、flake8、Python编译、shell入口语法、生成的六段远程Bash语法和Python契约测试均通过；
+  当前尚未同步106、运行最终HEAD self-test或只读preflight，也未启动daemon、下载wheel、创建镜像或
+  访问DCU。停止点为`z100l_numpy_compat_tooling_commit_pending`。

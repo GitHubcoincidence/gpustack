@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+set -o errexit -o nounset -o pipefail
+
+umask 077
+
+readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+readonly REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
+# shellcheck disable=SC1091
+source "$REPO_ROOT/hack/lib/init.sh"
+
+printf '[1/5] Python and shell syntax\n'
+for script in "$SCRIPT_DIR"/compat_*.py; do
+  python3 -m py_compile "$script"
+done
+for script in "$SCRIPT_DIR"/compat-*.sh; do
+  bash -n "$script"
+done
+
+printf '[2/5] frozen image and wheel identities\n'
+python3 - "$SCRIPT_DIR" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from compat_config import CompatConfig
+
+config = CompatConfig()
+assert config.accepted_base_image == 'gpustack/z100l-vllm:gfx906-ea1623ed'
+assert config.accepted_base_image_id == (
+    'sha256:4948dcf6a7682a64ef758b82b32a327bb39a70c03d8548c089736d580b03f892'
+)
+assert config.output_image.endswith('gfx906-ea1623ed-numpy1')
+assert config.requirements_common_sha256 == (
+    'fc28cf66d8a34f6d96e3b9cbbf825057926b8ba8ec9371dd2cc2920c5e053710'
+)
+assert [(item['name'], item['version']) for item in config.wheels] == [
+    ('numpy', '1.26.4'),
+    ('opencv-python-headless', '4.11.0.86'),
+]
+assert config.wheels[0]['bytes'] == 18_240_889
+assert config.wheels[0]['sha256'] == (
+    'ffa75af20b44f8dba823498024771d5ac50620e6915abac414251bd971b4529f'
+)
+assert config.wheels[1]['bytes'] == 49_969_856
+assert config.wheels[1]['sha256'] == (
+    '0e0a27c19dd1f40ddff94976cfe43066fbbe9dfbb2ec1907d66c19caef42a57b'
+)
+assert config.authorization_stage == (
+    'M8-ACC.5H-Z100L-numpy-compat-offline-build'
+)
+PY
+
+printf '[3/5] exact dependency patch and offline Dockerfile\n'
+python3 - "$SCRIPT_DIR" <<'PY'
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import compat_plan
+from compat_config import CompatConfig
+
+config = CompatConfig()
+dockerfile = compat_plan.dockerfile(config)
+patch = compat_plan.patch_script(config)
+image_audit = compat_plan.image_audit_script()
+plan = compat_plan.plan_value(config)
+build = compat_plan.build_command(config)
+assert dockerfile.startswith(f'FROM {config.accepted_base_image}\n')
+assert '--no-index --no-deps' in dockerfile
+assert '--force-reinstall' in dockerfile
+assert 'python3 setup.py egg_info --egg-base .' in dockerfile
+assert 'python3 -m pip check' in dockerfile
+assert 'python3 /tmp/image-audit.py' in dockerfile
+assert "numpy.__version__ != '1.26.4'" in image_audit
+assert "cv2.__version__ != '4.11.0'" in image_audit
+assert 'torch.from_numpy(array)' in image_audit
+assert 'vllm --help >/dev/null' in dockerfile
+assert '--device' not in dockerfile
+assert '/dev/kfd' not in dockerfile
+assert '/dev/dri' not in dockerfile
+assert plan['device_mappings'] == []
+assert plan['recompile_gfx906_extensions'] is False
+assert '--network=none' in build
+
+with tempfile.TemporaryDirectory() as directory:
+    target = Path(directory) / 'common.txt'
+    lines = [f'package-{index}' for index in range(36)]
+    lines[4] = 'numpy'
+    lines[35] = 'opencv-python-headless >= 4.13.0    # required for video IO'
+    target.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    executable = patch.replace(
+        "Path('/opt/gpustack-z100-vllm/requirements/common.txt')",
+        f'Path({str(target)!r})',
+    )
+    exec(compile(executable, '<dependency-patch>', 'exec'), {})
+    changed = target.read_text(encoding='utf-8').splitlines()
+    assert changed[4] == config.numpy_requirement
+    assert changed[35] == config.opencv_requirement
+    try:
+        exec(compile(executable, '<dependency-patch-repeat>', 'exec'), {})
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError('dependency patch accepted an already changed input')
+PY
+
+printf '[4/5] generated remote program contracts\n'
+python3 - "$SCRIPT_DIR" <<'PY'
+import subprocess
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import compat_preflight
+import compat_runtime_tool
+from compat_config import CompatConfig
+
+config = CompatConfig()
+programs = {
+    'preflight': compat_preflight.remote_script(config),
+    'build': compat_runtime_tool.build_script(config),
+    'cleanup-keep': compat_runtime_tool.cleanup_script(config, True),
+    'cleanup-remove': compat_runtime_tool.cleanup_script(config, False),
+    'post-success': compat_runtime_tool.post_audit_script(config, True),
+    'post-failure': compat_runtime_tool.post_audit_script(config, False),
+}
+for name, script in programs.items():
+    result = subprocess.run(
+        ['bash', '-n'],
+        input=script,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, f'{name}: {result.stderr}'
+
+build = programs['build']
+assert '--network=none' in build
+assert '--network=host' not in build
+assert '--device' not in build
+assert '/dev/kfd' not in build
+assert '/dev/dri' not in build
+assert config.accepted_base_image_id in build
+assert config.wheels[0]['sha256'] in build
+assert config.wheels[1]['sha256'] in build
+assert 'compatibility_audit=PASS' in build
+assert 'sbom.spdx.json' in build
+assert 'python-packages.json' in build
+assert 'runtime-versions.json' in build
+assert 'image.tar.gz' not in build
+assert 'rm -rf --one-file-system' in programs['cleanup-remove']
+assert config.output_image in programs['cleanup-remove']
+assert 'image rm' in programs['cleanup-remove']
+assert 'image rm' not in programs['cleanup-keep']
+assert str(config.remote_docker_data) not in programs['cleanup-remove'].split(
+    'rm -rf --one-file-system'
+)[-1]
+assert 'accelerator_gate=not-required-build-has-zero-device-mappings' in programs[
+    'preflight'
+]
+PY
+
+printf '[5/5] authorization and evidence binding\n'
+python3 - "$SCRIPT_DIR" <<'PY'
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import support
+from compat_config import CompatConfig
+
+config = CompatConfig()
+if os.name == 'nt':
+    support.private_file = lambda path: None
+with tempfile.TemporaryDirectory() as directory:
+    path = Path(directory) / 'authorization.json'
+    path.write_text(
+        json.dumps(
+            {
+                'stage': config.authorization_stage,
+                'approved': True,
+                'expected_head': '1' * 40,
+                'preflight_manifest_sha256': '2' * 64,
+                'nonce': 'compat-self-test',
+            }
+        ),
+        encoding='utf-8',
+    )
+    path.chmod(0o600)
+    support.validate_authorization(
+        path,
+        '1' * 40,
+        '2' * 64,
+        config.authorization_stage,
+    )
+orchestrator = Path(f'{sys.argv[1]}/compat_build.py').read_text(encoding='utf-8')
+assert 'authorization.unlink()' in orchestrator
+assert 'main Docker identity drifted' in orchestrator
+assert 'compat_runtime_tool.cleanup_script' in orchestrator
+assert 'compat_runtime_tool.post_audit_script' in orchestrator
+PY
+
+printf 'z100l_numpy_compat_self_test=PASS\n'
