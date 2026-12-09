@@ -10236,3 +10236,42 @@
   权重设置和调用全部放在该上下文内；数值输入、参考公式、容差、设备隔离和四级顺序不变。当前停止点
   为`z100l_source_diagnostic_probe_fix_validation_pending`；完成自测、提交、106同步和新只读preflight
   后，formal attempt 2仍需新的明确一次性授权，不得复用attempt 1授权。
+
+### 2026-12-09：Z100L源码Runner formal attempt 2 NumPy ABI边界
+
+- 正式入口：D401提交`97e50ffe9a88314cf0def79d3c8a4c7da4ae0abb`同步106并通过Python编译及
+  五段self-test；只读preflight a2证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-source-diagnostic-preflight-20261209-a2`，
+  manifest文件SHA-256为`449b9444a3d08edfa2f76c8a2cb53a2248441e9755e1ee1e0233b322dbcbb095`。
+  两张DCU均为0%/Normal，主Docker、模型、归档、隔离缓存和约100.03 GB可用空间均满足冻结门。用户
+  明确同意上一条完整授权范围后，一次性授权绑定该HEAD、preflight和stage并在窗口入口消费。
+- 已验证路径：完整28,883,153,937字节归档成功导入且临时空间恢复；无卡元数据门再次固定Torch
+  `2.11.0`、Triton `3.6.0`、`vllm 0.1.3+dtk2604`和源码模块根。单DCU0 Torch/Triton门识别
+  `Z100L`、HIP `6.3.26113`并得到确定性向量和`33152.0`。D401修复后的RMSNorm真实执行成功：输出
+  dtype为BF16、形状`[4,128]`、最大绝对误差`0.015625`、最大相对误差`0.0078125`，低于冻结的
+  `atol=rtol=0.03`。这证明attempt 1是探针假阴性，当前源码CustomOp路径和基础数值门均已越过。
+- 失败裁决：Qwen vLLM在创建`UvaBuffer`时调用`self.cpu.numpy()`，DTK Torch拒绝初始化NumPy并返回
+  `RuntimeError: Numpy is not available`。运行日志同时明确说明Torch扩展按NumPy 1.x编译，不能在
+  NumPy 2.2.6下安全运行；当前依赖锁确实固定`numpy==2.2.6`。因此结果为
+  `FAIL/vllm/window_entered=true`，健康检查、模型列表和三次推理未执行；该结果不是DCU、Triton、
+  RMSNorm、模型权重或端口故障。
+- 依赖冲突审计：同一锁还固定`opencv-python-headless==5.1.0.95`，其Python 3.10元数据要求
+  `numpy>=2`；仅将NumPy降为1.x会制造不可接受的依赖冲突。PyPI固定wheel盘点显示
+  `numpy==1.26.4`的cp310 manylinux wheel SHA-256为
+  `ffa75af20b44f8dba823498024771d5ac50620e6915abac414251bd971b4529f`，而
+  `opencv-python-headless==4.11.0.86`支持Python 3.10的`numpy>=1.21.2`，其x86_64 wheel SHA-256为
+  `0e0a27c19dd1f40ddff94976cfe43066fbbe9dfbb2ec1907d66c19caef42a57b`。冻结fork的
+  `requirements/common.txt`却要求OpenCV 4.13以上，故任何兼容修复都必须显式修订并审计该文本Runner
+  的依赖元数据，不能仅用`pip --no-deps`覆盖。
+- 证据与恢复：formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-source-diagnostic-formal-20261209-a2`，
+  manifest文件SHA-256为`cef7eea18d61a41433d00a7d55adb0edf820df2b867afd2cd1da701aa2512691`；
+  watchdog cleanup manifest为`0b09ae5ce9ad000d85bdb8d0955d884cfc67409fc436db20f5e30905ddb05131`，
+  post-audit manifest为`7df6bc1a001818b637388b49c45ca45e6ce69314d181063d81afdcd0b667f544`。
+  formal退出1、post-audit退出0；临时运行树不存在，两张DCU恢复0%/Normal，主Docker前后清单一致，
+  一次性授权已退休。
+- 当前停止点为`z100l_numpy_abi_remediation_design_pending`。候选修复为在已验收源码镜像之上构建薄
+  兼容层：离线安装精确哈希的NumPy 1.26.4和OpenCV 4.11.0.86，精确修改源树依赖声明并重生成
+  `egg-info`，要求`pip check`、Torch tensor与NumPy互转、OpenCV导入、`vllm --help`及SBOM全部通过。
+  该方案可复用已编译gfx906扩展，但属于候选镜像身份变更；必须先讨论冻结设计，再准备零设备构建门，
+  未经新授权不得构建镜像或重跑DCU诊断。
