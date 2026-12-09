@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan, execute, clean, and audit the isolated Z100L Runner diagnostic."""
+"""Plan, execute, clean, and audit the source-built Z100L Runner diagnostic."""
 
 import argparse
 import hashlib
@@ -119,13 +119,17 @@ def plan_value(config: Config) -> Dict[str, Any]:
     vllm_name = f'{config.container_prefix}-vllm'
     return {
         'authorization_stage': config.authorization_stage,
-        'base_image': {
-            'digest': config.base_image_digest,
-            'id': config.base_image_id,
-            'tag': config.base_image_tag,
+        'candidate_image': {
+            'archive': str(config.image_archive),
+            'archive_bytes': config.image_archive_bytes,
+            'archive_sha256': config.image_archive_sha256,
+            'id': config.image_id,
+            'size_bytes': config.image_size_bytes,
+            'tag': config.image_tag,
         },
         'candidate_inputs': {
-            'compressed_bytes': config.base_image_compressed_bytes,
+            'artifact_manifest': str(config.artifact_manifest),
+            'artifact_manifest_sha256': config.artifact_manifest_sha256,
             'external_overlays': [],
         },
         'containers': [metadata_name, torch_name, rmsnorm_name, vllm_name],
@@ -136,7 +140,7 @@ def plan_value(config: Config) -> Dict[str, Any]:
             'served_name': config.served_model_name,
         },
         'phases': [
-            'base-image-metadata-without-DCU',
+            'source-image-metadata-without-DCU',
             'single-DCU-Torch-and-Triton',
             'single-DCU-vLLM-RMSNorm-reference-comparison',
             'single-DCU-vLLM-health-models-and-three-completions',
@@ -178,27 +182,41 @@ def remote_pre_mutation_gate(
     config: Config, evidence: support.Evidence, preflight: Path
 ) -> None:
     """Recheck mutable host facts immediately before entering the window."""
+    image_digest = config.image_id.split(':', 1)[1]
     script = f'''set -o errexit -o nounset -o pipefail
 printf 'hostname=%s\n' "$(hostname)"
 printf 'data_available_bytes=%s\n' "$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')"
-docker manifest inspect --verbose {config.base_image_digest} | python3 -c 'import base64,json,sys; outer=json.load(sys.stdin); descriptor=outer["Descriptor"]; manifest=json.loads(base64.b64decode(outer["Raw"])); print("registry_digest="+descriptor["digest"]); print("registry_architecture="+descriptor["platform"]["architecture"]); print("registry_os="+descriptor["platform"]["os"]); print("registry_config_digest="+manifest["config"]["digest"]); print("registry_layers="+str(len(manifest["layers"]))); print("registry_compressed_bytes="+str(sum(layer["size"] for layer in manifest["layers"])))'
+test -d {config.artifact_root} && test ! -L {config.artifact_root}
+test "$(readlink -f {config.artifact_root})" = {config.artifact_root}
+test -f {config.image_archive} && test ! -L {config.image_archive}
+test -f {config.artifact_manifest} && test ! -L {config.artifact_manifest}
+test "$(cat {config.artifact_root}/.complete)" = complete
+(cd {config.artifact_root} && sha256sum -c artifact-files.sha256 >&2)
+archive_sha="$(sha256sum {config.image_archive} | cut -d' ' -f1)"
+grep -Fqx "$archive_sha  image.tar.gz" {config.artifact_manifest}
+printf 'artifact_metadata=%s\n' "$(stat -c '%a:%u:%h' {config.artifact_root})"
+printf 'archive_bytes=%s\n' "$(stat -c '%s' {config.image_archive})"
+printf 'archive_sha256=%s\n' "$archive_sha"
+printf 'artifact_manifest_sha256=%s\n' "$(sha256sum {config.artifact_manifest} | cut -d' ' -f1)"
 printf 'model_total_bytes=%s\n' "$(du -sb {config.model_path} | awk '{{print $1}}')"
 printf 'model_file_count=%s\n' "$(find {config.model_path} -maxdepth 1 -type f | wc -l)"
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
-printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-v085|[v]llm.*{config.served_model_name}' | wc -l)"
+printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-source-diagnostic|[v]llm.*{config.served_model_name}' | wc -l)"
 printf 'target_port_listeners=%s\n' "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2 | wc -l)"
+printf 'cache_dockerd_processes=%s\n' "$(pgrep -af '[d]ockerd.*dtk26.04-z100l-source-build/docker-data' | wc -l)"
+printf 'cache_mounts=%s\n' "$(awk -v p='{config.remote_docker_data}' '$5 == p || index($5, p "/") == 1 {{ count++ }} END {{ print count + 0 }}' /proc/self/mountinfo)"
 for path in {config.remote_root} {config.remote_run_root}; do
   test ! -e "$path" && test ! -L "$path"
 done
-if [ -e {config.remote_cache} ] || [ -L {config.remote_cache} ]; then
-  test -d {config.remote_cache}
-  test ! -L {config.remote_cache}
-  test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
-  test "$(stat -c '%a:%u' {config.remote_cache})" = 710:0
-  printf 'cache_state=present\n'
-else
-  printf 'cache_state=absent\n'
-fi
+test -d {config.remote_cache} && test ! -L {config.remote_cache}
+test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
+test "$(stat -c '%a:%u' {config.remote_cache})" = 710:0
+test -d {config.remote_docker_data} && test ! -L {config.remote_docker_data}
+cache_image_config={config.remote_docker_data}/image/overlay2/imagedb/content/sha256/{image_digest}
+test -f "$cache_image_config" && test ! -L "$cache_image_config"
+test "$(sha256sum "$cache_image_config" | cut -d' ' -f1)" = {image_digest}
+printf 'cache_state=present\n'
+printf 'cache_image_config_sha256=%s\n' "$(sha256sum "$cache_image_config" | cut -d' ' -f1)"
 for path in {' '.join(str(path) for path in config.device_paths + config.denied_device_paths)}; do
   test -c "$path"
 done
@@ -211,31 +229,32 @@ printf 'device_contract=present\n'
     facts = support.parse_key_values(result.stdout)
     support.require(facts.get('hostname') == config.hygon_hostname, 'hostname drifted')
     support.require(
-        int(facts.get('data_available_bytes', '0')) >= 40_000_000_000,
-        '/data free space is below 40 GB',
+        int(facts.get('data_available_bytes', '0'))
+        >= config.minimum_data_available_bytes,
+        '/data free space is below the diagnostic floor',
     )
     support.require(
-        facts.get('registry_digest') == config.base_image_digest.rsplit('@', 1)[1],
-        'candidate registry digest drifted',
+        facts.get('artifact_metadata', '').startswith('700:0:'),
+        'artifact metadata drifted',
     )
     support.require(
-        facts.get('registry_config_digest') == config.base_image_id,
-        'candidate config digest drifted',
+        facts.get('archive_bytes') == str(config.image_archive_bytes),
+        'candidate archive size drifted',
     )
     support.require(
-        facts.get('registry_architecture') == 'amd64',
-        'candidate architecture drifted',
+        facts.get('archive_sha256') == config.image_archive_sha256,
+        'candidate archive digest drifted',
     )
     support.require(
-        facts.get('registry_os') == 'linux', 'candidate operating system drifted'
+        facts.get('artifact_manifest_sha256') == config.artifact_manifest_sha256,
+        'artifact manifest drifted',
     )
     support.require(
-        facts.get('registry_layers') == '28', 'candidate layer count drifted'
+        facts.get('cache_state') == 'present', 'candidate cache is unavailable'
     )
     support.require(
-        facts.get('registry_compressed_bytes')
-        == str(config.base_image_compressed_bytes),
-        'candidate compressed size drifted',
+        facts.get('cache_image_config_sha256') == image_digest,
+        'cached image config drifted',
     )
     support.require(
         facts.get('model_total_bytes') == str(config.model_total_bytes),
@@ -245,11 +264,14 @@ printf 'device_contract=present\n'
         facts.get('model_file_count') == str(config.model_file_count),
         'model file count drifted',
     )
-    for fact in ('target_main_containers', 'target_processes', 'target_port_listeners'):
+    for fact in (
+        'target_main_containers',
+        'target_processes',
+        'target_port_listeners',
+        'cache_dockerd_processes',
+        'cache_mounts',
+    ):
         support.require(facts.get(fact) == '0', f'{fact} is not zero')
-    support.require(
-        facts.get('cache_state') in ('absent', 'present'), 'cache state is invalid'
-    )
     support.require(facts.get('device_contract') == 'present', 'device nodes drifted')
     smi = evidence_remote(
         config,
@@ -276,9 +298,7 @@ docker image ls -q --no-trunc | sort -u
 ''',
         timeout=120,
     )
-    baseline = (preflight / 'main-docker-baseline.stdout').read_text(
-        encoding='utf-8'
-    )
+    baseline = (preflight / 'main-docker-baseline.stdout').read_text(encoding='utf-8')
     support.require(snapshot.stdout == baseline, 'main Docker identity drifted')
     model_hashes = evidence_remote(
         config,
@@ -289,9 +309,7 @@ find {config.model_path} -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256
 ''',
         timeout=600,
     )
-    expected_hashes = (preflight / 'model-hashes.stdout').read_text(
-        encoding='utf-8'
-    )
+    expected_hashes = (preflight / 'model-hashes.stdout').read_text(encoding='utf-8')
     support.require(model_hashes.stdout == expected_hashes, 'model manifest drifted')
 
 
@@ -303,14 +321,10 @@ test ! -e {config.remote_root} && test ! -L {config.remote_root}
 test ! -e {config.remote_run_root} && test ! -L {config.remote_run_root}
 install -d -m 0700 {config.remote_root}/probes
 install -d -m 0700 {config.remote_run_root}
-if [ -e {config.remote_cache} ] || [ -L {config.remote_cache} ]; then
-  test -d {config.remote_cache}
-  test ! -L {config.remote_cache}
-  test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
-  test "$(stat -c '%a:%u' {config.remote_cache})" = 710:0
-else
-  install -d -m 0710 {config.remote_cache}
-fi
+test -d {config.remote_cache} && test ! -L {config.remote_cache}
+test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
+test "$(stat -c '%a:%u' {config.remote_cache})" = 710:0
+test -d {config.remote_docker_data} && test ! -L {config.remote_docker_data}
 printf '{{"prepared":true}}\n'
 '''
     evidence_remote(config, evidence, 'remote-prepare', script, timeout=600)
@@ -339,7 +353,7 @@ printf '{{"probe_identity":"verified"}}\n'
 
 
 def start_docker(config: Config, evidence: support.Evidence) -> None:
-    """Start the bridge-less daemon and pull the exact registry digest."""
+    """Start the bridge-less daemon and verify the archived image can load."""
     script = f'''set -o errexit -o nounset -o pipefail
 test ! -e {config.remote_docker_socket} && test ! -L {config.remote_docker_socket}
 nohup dockerd \
@@ -358,13 +372,9 @@ nohup dockerd \
 for _ in $(seq 1 120); do
   if docker --host unix://{config.remote_docker_socket} info >/dev/null 2>&1; then
     test -z "$(docker --host unix://{config.remote_docker_socket} ps -aq)"
-    for image in $(docker --host unix://{config.remote_docker_socket} image ls -q --no-trunc | sort -u); do
-      test "$image" = {config.base_image_id}
-    done
-    if ! docker --host unix://{config.remote_docker_socket} image inspect {config.base_image_id} >/dev/null 2>&1; then
-      docker --host unix://{config.remote_docker_socket} image pull {config.base_image_digest}
-    fi
-    test "$(docker --host unix://{config.remote_docker_socket} image inspect {config.base_image_id} --format '{{{{.Id}}}}')" = {config.base_image_id}
+    test "$(docker --host unix://{config.remote_docker_socket} image inspect {config.image_id} --format '{{{{.Id}}}}|{{{{.Architecture}}}}|{{{{.Os}}}}')" = '{config.image_id}|amd64|linux'
+    gzip -cd {config.image_archive} | docker --host unix://{config.remote_docker_socket} image load
+    test "$(docker --host unix://{config.remote_docker_socket} image inspect {config.image_tag} --format '{{{{.Id}}}}|{{{{.Architecture}}}}|{{{{.Os}}}}')" = '{config.image_id}|amd64|linux'
     docker --host unix://{config.remote_docker_socket} info --format '{{{{json .}}}}'
     exit 0
   fi
@@ -414,7 +424,7 @@ def run_probe_container(
     arguments = common_container_args(
         config, name, 'none', devices, candidate=candidate
     )
-    arguments.extend([config.base_image_id, '-ceu', command])
+    arguments.extend([config.image_id, '-ceu', command])
     result = evidence_remote(
         config,
         evidence,
@@ -435,6 +445,9 @@ def metadata_phase(config: Config, evidence: support.Evidence) -> None:
 import importlib.metadata
 import json
 import platform
+from pathlib import Path
+
+import vllm
 
 packages = {}
 for name in ('torch', 'triton', 'vllm', 'vllm-hcu'):
@@ -442,9 +455,23 @@ for name in ('torch', 'triton', 'vllm', 'vllm-hcu'):
         packages[name] = importlib.metadata.version(name)
     except importlib.metadata.PackageNotFoundError:
         packages[name] = None
+if not packages['torch'].startswith('2.11.0'):
+    raise RuntimeError(f'unexpected Torch version: {packages["torch"]}')
+if packages['triton'] != '3.6.0':
+    raise RuntimeError(f'unexpected Triton version: {packages["triton"]}')
+if packages['vllm'] != '0.1.3+dtk2604':
+    raise RuntimeError(f'unexpected vLLM version: {packages["vllm"]}')
+module_path = Path(vllm.__file__).resolve()
+if not module_path.is_relative_to(Path('/opt/gpustack-z100-vllm')):
+    raise RuntimeError(f'vLLM escaped the frozen source root: {module_path}')
 print(
     json.dumps(
-        {'packages': packages, 'platform': platform.platform()}, sort_keys=True
+        {
+            'packages': packages,
+            'platform': platform.platform(),
+            'vllm_module_path': str(module_path),
+        },
+        sort_keys=True,
     )
 )
 PY'''
@@ -500,7 +527,7 @@ def vllm_phase(config: Config, evidence: support.Evidence) -> None:
         + '--gpu-memory-utilization 0.5 --dtype bfloat16 --enforce-eager'
     )
     arguments = common_container_args(config, name, 'host', True, model=True)
-    arguments.extend(['--detach', config.base_image_id, '-ceu', command])
+    arguments.extend(['--detach', config.image_id, '-ceu', command])
     start = evidence_remote(
         config,
         evidence,
@@ -748,7 +775,7 @@ def execute(args: argparse.Namespace) -> int:
         evidence.text(
             'result.txt',
             f'status={status}\n'
-            'stage=M8-ACC.5H-Z100L-runner-diagnostic\n'
+            'stage=M8-ACC.5H-Z100L-gfx906-runner-diagnostic\n'
             f'failed_step={failed_step}\n'
             f'window_entered={int(state["window_entered"])}\n',
         )
@@ -772,7 +799,7 @@ def cleanup_command(args: argparse.Namespace) -> int:
         evidence.text('failure.txt', f'{type(error).__name__}: {error}\n')
         return_code = 1
     finally:
-        evidence.text('result.txt', f'status={status}\nstage=Z100L-cleanup\n')
+        evidence.text('result.txt', f'status={status}\nstage=Z100L-source-cleanup\n')
         manifest_sha = evidence.seal()
         print(f'cleanup_status={status}')
         print(f'evidence={evidence.path}')
@@ -791,14 +818,14 @@ def post_audit(args: argparse.Namespace) -> int:
 test ! -e {config.remote_root} && test ! -L {config.remote_root}
 test ! -e {config.remote_run_root} && test ! -L {config.remote_run_root}
 test -z "$(docker ps -aq --filter label={config.owner_label}={config.owner_value})"
-test -z "$(pgrep -af '[d]ockerd.*z100l-v085|[v]llm.*{config.served_model_name}')"
+test -z "$(pgrep -af '[d]ockerd.*z100l-source-diagnostic|[v]llm.*{config.served_model_name}')"
 test -z "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2)"
-if [ -e {config.remote_cache} ] || [ -L {config.remote_cache} ]; then
-  test -d {config.remote_cache}
-  test ! -L {config.remote_cache}
-  test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
-  test "$(stat -c '%a:%u' {config.remote_cache})" = 710:0
-fi
+test -z "$(pgrep -af '[d]ockerd.*dtk26.04-z100l-source-build/docker-data')"
+test "$(awk -v p='{config.remote_docker_data}' '$5 == p || index($5, p "/") == 1 {{ count++ }} END {{ print count + 0 }}' /proc/self/mountinfo)" = 0
+test -d {config.remote_cache} && test ! -L {config.remote_cache}
+test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
+test "$(stat -c '%a:%u' {config.remote_cache})" = 710:0
+test -f {config.remote_docker_data}/image/overlay2/imagedb/content/sha256/{config.image_id.split(':', 1)[1]}
 printf 'runtime_absent=true\n'
 /opt/hyhal/bin/hy-smi
 '''
@@ -831,7 +858,7 @@ docker image ls -q --no-trunc | sort -u
         evidence.text('failure.txt', f'{type(error).__name__}: {error}\n')
         return_code = 1
     finally:
-        evidence.text('result.txt', f'status={status}\nstage=Z100L-post-audit\n')
+        evidence.text('result.txt', f'status={status}\nstage=Z100L-source-post-audit\n')
         manifest_sha = evidence.seal()
         print(f'post_audit_status={status}')
         print(f'evidence={evidence.path}')

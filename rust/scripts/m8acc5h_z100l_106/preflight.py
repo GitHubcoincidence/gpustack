@@ -42,18 +42,43 @@ def remote_script(config: Config) -> str:
     paths = ' '.join(str(path) for path in reserved)
     devices = ' '.join(str(path) for path in config.device_paths)
     denied = ' '.join(str(path) for path in config.denied_device_paths)
+    image_digest = config.image_id.split(':', 1)[1]
     return f'''set -o errexit -o nounset -o pipefail
 printf 'hostname=%s\n' "$(hostname)"
 printf 'architecture=%s\n' "$(uname -m)"
 printf 'data_available_bytes=%s\n' "$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')"
 printf 'docker_version=%s\n' "$(docker version --format '{{{{.Server.Version}}}}')"
-docker manifest inspect --verbose {config.base_image_digest} | python3 -c 'import base64,json,sys; outer=json.load(sys.stdin); descriptor=outer["Descriptor"]; manifest=json.loads(base64.b64decode(outer["Raw"])); print("registry_digest="+descriptor["digest"]); print("registry_architecture="+descriptor["platform"]["architecture"]); print("registry_os="+descriptor["platform"]["os"]); print("registry_config_digest="+manifest["config"]["digest"]); print("registry_layers="+str(len(manifest["layers"]))); print("registry_compressed_bytes="+str(sum(layer["size"] for layer in manifest["layers"])))'
+test -d {config.artifact_root} && test ! -L {config.artifact_root}
+test "$(readlink -f {config.artifact_root})" = {config.artifact_root}
+test -f {config.image_archive} && test ! -L {config.image_archive}
+test -f {config.artifact_manifest} && test ! -L {config.artifact_manifest}
+test "$(cat {config.artifact_root}/.complete)" = complete
+(cd {config.artifact_root} && sha256sum -c artifact-files.sha256 >&2)
+archive_sha="$(sha256sum {config.image_archive} | cut -d' ' -f1)"
+grep -Fqx "$archive_sha  image.tar.gz" {config.artifact_manifest}
+printf 'artifact_metadata=%s\n' "$(stat -c '%a:%u:%h' {config.artifact_root})"
+printf 'archive_bytes=%s\n' "$(stat -c '%s' {config.image_archive})"
+printf 'archive_sha256=%s\n' "$archive_sha"
+printf 'artifact_manifest_sha256=%s\n' "$(sha256sum {config.artifact_manifest} | cut -d' ' -f1)"
+python3 - {config.artifact_root}/image-inspect.json <<'PY'
+import json
+import sys
+
+value = json.load(open(sys.argv[1], encoding='utf-8'))[0]
+print('image_id=' + value['Id'])
+print('image_architecture=' + value['Architecture'])
+print('image_os=' + value['Os'])
+print('image_size_bytes=' + str(value['Size']))
+print('image_tags=' + ','.join(value.get('RepoTags') or []))
+PY
 printf 'model_total_bytes=%s\n' "$(du -sb {config.model_path} | awk '{{print $1}}')"
 printf 'model_file_count=%s\n' "$(find {config.model_path} -maxdepth 1 -type f | wc -l)"
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
-printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-v085|[v]llm.*{config.served_model_name}' | wc -l)"
+printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-source-diagnostic|[v]llm.*{config.served_model_name}' | wc -l)"
 printf 'target_port_listeners=%s\n' "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2 | wc -l)"
-for tool in bash curl docker dockerd find grep mountpoint python3 readlink sha256sum ss umount; do
+printf 'cache_dockerd_processes=%s\n' "$(pgrep -af '[d]ockerd.*dtk26.04-z100l-source-build/docker-data' | wc -l)"
+printf 'cache_mounts=%s\n' "$(awk -v p='{config.remote_docker_data}' '$5 == p || index($5, p "/") == 1 {{ count++ }} END {{ print count + 0 }}' /proc/self/mountinfo)"
+for tool in bash curl docker dockerd find grep gzip mountpoint python3 readlink sha256sum ss stat umount; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf 'tool_%s=present\n' "$tool"
   else
@@ -68,16 +93,15 @@ for path in {paths}; do
     printf 'reserved_%s=unused\n' "$key"
   fi
 done
-if [ -e {config.remote_cache} ] || [ -L {config.remote_cache} ]; then
-  test -d {config.remote_cache}
-  test ! -L {config.remote_cache}
-  test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
-  cache_meta="$(stat -c '%a:%u:%h' {config.remote_cache})"
-  printf 'cache_state=present\n'
-  printf 'cache_metadata=%s\n' "$cache_meta"
-else
-  printf 'cache_state=absent\n'
-fi
+test -d {config.remote_cache} && test ! -L {config.remote_cache}
+test "$(readlink -f {config.remote_cache})" = {config.remote_cache}
+test -d {config.remote_docker_data} && test ! -L {config.remote_docker_data}
+cache_image_config={config.remote_docker_data}/image/overlay2/imagedb/content/sha256/{image_digest}
+test -f "$cache_image_config" && test ! -L "$cache_image_config"
+test "$(sha256sum "$cache_image_config" | cut -d' ' -f1)" = {image_digest}
+printf 'cache_state=present\n'
+printf 'cache_metadata=%s\n' "$(stat -c '%a:%u:%h' {config.remote_cache})"
+printf 'cache_image_config_sha256=%s\n' "$(sha256sum "$cache_image_config" | cut -d' ' -f1)"
 for path in {devices} {denied}; do
   test -c "$path"
 done
@@ -91,31 +115,43 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
     support.require(facts.get('hostname') == config.hygon_hostname, 'hostname drifted')
     support.require(facts.get('architecture') == 'x86_64', 'architecture drifted')
     support.require(
-        int(facts.get('data_available_bytes', '0')) >= 40_000_000_000,
-        '/data free space is below 40 GB',
+        int(facts.get('data_available_bytes', '0'))
+        >= config.minimum_data_available_bytes,
+        '/data free space is below the diagnostic floor',
     )
     support.require(
-        facts.get('registry_digest') == config.base_image_digest.rsplit('@', 1)[1],
-        'candidate registry digest drifted',
+        facts.get('artifact_metadata', '').startswith('700:0:'),
+        'artifact metadata drifted',
     )
     support.require(
-        facts.get('registry_config_digest') == config.base_image_id,
-        'candidate config digest drifted',
+        facts.get('archive_bytes') == str(config.image_archive_bytes),
+        'candidate archive size drifted',
     )
     support.require(
-        facts.get('registry_architecture') == 'amd64',
+        facts.get('archive_sha256') == config.image_archive_sha256,
+        'candidate archive digest drifted',
+    )
+    support.require(
+        facts.get('artifact_manifest_sha256') == config.artifact_manifest_sha256,
+        'artifact manifest drifted',
+    )
+    support.require(
+        facts.get('image_id') == config.image_id, 'candidate image ID drifted'
+    )
+    support.require(
+        facts.get('image_architecture') == 'amd64',
         'candidate architecture drifted',
     )
     support.require(
-        facts.get('registry_os') == 'linux', 'candidate operating system drifted'
+        facts.get('image_os') == 'linux', 'candidate operating system drifted'
     )
     support.require(
-        facts.get('registry_layers') == '28', 'candidate layer count drifted'
+        facts.get('image_size_bytes') == str(config.image_size_bytes),
+        'candidate expanded size drifted',
     )
     support.require(
-        facts.get('registry_compressed_bytes')
-        == str(config.base_image_compressed_bytes),
-        'candidate compressed size drifted',
+        config.image_tag in facts.get('image_tags', '').split(','),
+        'candidate image tag drifted',
     )
     support.require(
         facts.get('model_total_bytes') == str(config.model_total_bytes),
@@ -125,7 +161,13 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
         facts.get('model_file_count') == str(config.model_file_count),
         'model file count drifted',
     )
-    for fact in ('target_main_containers', 'target_processes', 'target_port_listeners'):
+    for fact in (
+        'target_main_containers',
+        'target_processes',
+        'target_port_listeners',
+        'cache_dockerd_processes',
+        'cache_mounts',
+    ):
         support.require(facts.get(fact) == '0', f'{fact} is not zero')
     for tool in (
         'bash',
@@ -133,10 +175,14 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
         'docker',
         'dockerd',
         'find',
+        'grep',
+        'gzip',
         'mountpoint',
         'python3',
+        'readlink',
         'sha256sum',
         'ss',
+        'stat',
         'umount',
     ):
         support.require(facts.get(f'tool_{tool}') == 'present', f'{tool} is missing')
@@ -146,14 +192,15 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
     support.require(
         all(value == 'unused' for value in reserved), 'reserved path exists'
     )
+    support.require(facts.get('cache_state') == 'present', 'cache is unavailable')
     support.require(
-        facts.get('cache_state') in ('absent', 'present'), 'cache state is invalid'
+        facts.get('cache_metadata', '').startswith('710:0:'),
+        'persistent cache metadata drifted',
     )
-    if facts.get('cache_state') == 'present':
-        support.require(
-            facts.get('cache_metadata', '').startswith('710:0:'),
-            'persistent cache metadata drifted',
-        )
+    support.require(
+        facts.get('cache_image_config_sha256') == config.image_id.split(':', 1)[1],
+        'cached image config drifted',
+    )
 
 
 def run_preflight(expected_head: str, evidence_path: Path) -> int:
@@ -261,7 +308,7 @@ find {config.model_path} -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256
         evidence.text(
             'result.txt',
             f'status={status}\n'
-            'stage=M8-ACC.5H-Z100L-read-only-preflight\n'
+            'stage=M8-ACC.5H-Z100L-gfx906-runner-diagnostic-preflight\n'
             f'failed_step={failed_step}\nexpected_head={expected_head}\n',
         )
         manifest_sha = evidence.seal()

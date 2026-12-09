@@ -27,6 +27,7 @@ from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, sys.argv[1])
 from config import Config
+import preflight
 import runtime_tool
 import support
 
@@ -34,11 +35,14 @@ config = Config()
 plan = runtime_tool.plan_value(config)
 manifest = support.parse_manifest(config.model_manifest)
 assert len(manifest) == config.model_file_count
-assert config.base_image_id.startswith('sha256:')
-assert config.base_image_digest.endswith(
-    'sha256:92edff609d044adf5e2b7d42828c34df68e50e95aec3476907628bcd6711959b'
+assert config.image_id == (
+    'sha256:4948dcf6a7682a64ef758b82b32a327bb39a70c03d8548c089736d580b03f892'
 )
-assert config.base_image_compressed_bytes == 6_633_316_596
+assert config.image_archive_bytes == 28_883_153_937
+assert config.image_size_bytes == 87_257_615_965
+assert config.artifact_manifest_sha256 == (
+    '22bdea5ef0936bf2d93f92ab68a0aad29e996705217219a281b95555c8a8dfee'
+)
 assert config.remote_cache.parent == PurePosixPath(
     '/data/gpustack-rust-worker/image-cache'
 )
@@ -47,11 +51,67 @@ assert config.ssh_command()[-3:] == [config.hygon_host, 'bash', '-s']
 assert plan['devices'] == [str(path) for path in config.device_paths]
 assert plan['denied_devices'] == [str(path) for path in config.denied_device_paths]
 assert plan['phases'][-1] == 'exact-cleanup-and-post-audit'
+assert plan['candidate_image']['id'] == config.image_id
 for wrapper in Path(sys.argv[1]).glob('*.sh'):
-    old_prefix = 'Z100L_' + 'D368'
-    assert old_prefix not in wrapper.read_text(encoding='utf-8')
+    source = wrapper.read_text(encoding='utf-8')
+    if wrapper.name != 'self-test.sh':
+        assert 'Z100L_V085' not in source
+        assert 'Z100L_SOURCE' in source
 preflight_source = (Path(sys.argv[1]) / 'preflight.py').read_text(encoding='utf-8')
 assert "stat -c '%F:%a:%u" not in preflight_source
+assert 'docker manifest inspect' not in preflight_source
+facts = {
+    'hostname': config.hygon_hostname,
+    'architecture': 'x86_64',
+    'data_available_bytes': str(config.minimum_data_available_bytes),
+    'artifact_metadata': '700:0:1',
+    'archive_bytes': str(config.image_archive_bytes),
+    'archive_sha256': config.image_archive_sha256,
+    'artifact_manifest_sha256': config.artifact_manifest_sha256,
+    'image_id': config.image_id,
+    'image_architecture': 'amd64',
+    'image_os': 'linux',
+    'image_size_bytes': str(config.image_size_bytes),
+    'image_tags': config.image_tag,
+    'model_total_bytes': str(config.model_total_bytes),
+    'model_file_count': str(config.model_file_count),
+    'target_main_containers': '0',
+    'target_processes': '0',
+    'target_port_listeners': '0',
+    'cache_dockerd_processes': '0',
+    'cache_mounts': '0',
+    'reserved_first': 'unused',
+    'reserved_second': 'unused',
+    'cache_state': 'present',
+    'cache_metadata': '710:0:1',
+    'cache_image_config_sha256': config.image_id.split(':', 1)[1],
+    'device_contract': 'present',
+}
+for tool in (
+    'bash',
+    'curl',
+    'docker',
+    'dockerd',
+    'find',
+    'grep',
+    'gzip',
+    'mountpoint',
+    'python3',
+    'readlink',
+    'sha256sum',
+    'ss',
+    'stat',
+    'umount',
+):
+    facts[f'tool_{tool}'] = 'present'
+preflight.validate_remote_facts(config, facts)
+facts['archive_sha256'] = '0' * 64
+try:
+    preflight.validate_remote_facts(config, facts)
+except support.GateError:
+    pass
+else:
+    raise SystemExit('preflight accepted a drifted image archive')
 PY
 
 printf '[3/5] authorization and evidence binding\n'
@@ -127,8 +187,10 @@ assert 'none' in metadata
 assert 'host' in vllm
 assert f'type=bind,src={config.model_path},dst=/models/qwen25,readonly' in vllm
 source = inspect.getsource(runtime_tool)
-assert 'image pull {config.base_image_digest}' in source
-assert 'image ls -q --no-trunc' in source
+assert 'image pull' not in source
+assert 'docker manifest inspect' not in source
+assert 'image load' in source
+assert 'gzip -cd {config.image_archive}' in source
 assert 'docker image save' not in source
 assert "stat -c '%F:%a:%u'" not in source
 assert "['umount', '--', str(namespace_mount)]" in source
@@ -152,18 +214,19 @@ for invariant in (
 facts = (
     f'hostname={config.hygon_hostname}\n'
     'data_available_bytes=100000000000\n'
-    f'registry_digest={config.base_image_digest.rsplit("@", 1)[1]}\n'
-    'registry_architecture=amd64\n'
-    'registry_os=linux\n'
-    f'registry_config_digest={config.base_image_id}\n'
-    'registry_layers=28\n'
-    f'registry_compressed_bytes={config.base_image_compressed_bytes}\n'
+    'artifact_metadata=700:0:1\n'
+    f'archive_bytes={config.image_archive_bytes}\n'
+    f'archive_sha256={config.image_archive_sha256}\n'
+    f'artifact_manifest_sha256={config.artifact_manifest_sha256}\n'
     f'model_total_bytes={config.model_total_bytes}\n'
     f'model_file_count={config.model_file_count}\n'
     'target_main_containers=0\n'
     'target_processes=0\n'
     'target_port_listeners=0\n'
-    'cache_state=absent\n'
+    'cache_dockerd_processes=0\n'
+    'cache_mounts=0\n'
+    'cache_state=present\n'
+    f'cache_image_config_sha256={config.image_id.split(":", 1)[1]}\n'
     'device_contract=present\n'
 )
 hy_smi = '0 Z100L 0% 0.0% Normal\n1 Z100L 0% 0.0% Normal\n'
@@ -258,7 +321,7 @@ calls = []
 def fake_request(url, body=None):
     calls.append((url, body))
     if url.endswith('/v1/models'):
-        return 200, {'data': [{'id': 'z100l-v085-qwen25-05b'}]}
+        return 200, {'data': [{'id': 'z100l-source-qwen25-05b'}]}
     return 200, {'choices': [{'text': ' B'}]}
 
 
@@ -266,12 +329,12 @@ inference_probe.request_json = fake_request
 sys.argv = [
     'inference_probe.py',
     '--base-url',
-    'http://127.0.0.1:23250',
+    'http://127.0.0.1:23260',
     '--model',
-    'z100l-v085-qwen25-05b',
+    'z100l-source-qwen25-05b',
 ]
 inference_probe.main()
 assert len(calls) == 4
 PY
 
-printf 'z100l_v085_self_test=PASS\n'
+printf 'z100l_source_self_test=PASS\n'

@@ -2481,3 +2481,23 @@ Triton和vLLM在`--network=none`、零设备映射与独立dockerd边界内构�
 watchdog、清理和主Docker比较。NumPy 2.2.6警告是该阶段需要观察的显式风险。新的只读preflight可以
 准备和执行，但镜像导入、DCU映射或推理运行必须绑定新固定stage并取得新的一次性明确授权；不得把
 attempt 12授权复用于设备诊断，也不得在此阶段接入Server或部署正式模型实例。
+
+D400已把既有四级诊断工具重绑定到Attempt 12源码制品，不再使用或在线拉取公共vLLM 0.8.5候选。
+固定输入包括镜像ID
+`sha256:4948dcf6a7682a64ef758b82b32a327bb39a70c03d8548c089736d580b03f892`、归档大小
+28,883,153,937字节及SHA-256
+`b327f839556cbc2e86d3ae353754a7676901a14695bed020de5a348182a2cdde`、制品清单SHA-256
+`22bdea5ef0936bf2d93f92ab68a0aad29e996705217219a281b95555c8a8dfee`和展开大小
+87,257,615,965字节。preflight还冻结Qwen2.5-0.5B模型清单、两张DCU空闲、主Docker完整基线、端口
+23260、80 GB可用空间以及源码构建缓存中精确镜像配置的内容哈希。
+
+为避免在当前约100.03 GB可用空间内重复展开87.26 GB镜像，正式窗口复用构建阶段保留的隔离Docker
+data-root。复用前必须证明没有任何dockerd或mount占用它；daemon启动后先验证精确镜像ID，再完整读取
+归档执行`docker image load`，从而同时验证交付归档和缓存一致性。若精确缓存不存在则立即STOP，不在
+低空间状态重新展开。四级执行顺序仍为无卡元数据、DCU0 Torch/Triton、RMSNorm数值对照、Qwen vLLM
+健康/模型发现/三次确定性推理；DCU1全程不可见且空闲，任一级失败立即清理并禁止进入下一级。
+
+当前状态为`z100l_source_diagnostic_final_head_preflight_pending`。下一步先完成代码提交、推送和106同步，
+随后只运行最终HEAD只读preflight；它会重新哈希约28.88 GB归档但不会启动daemon、导入镜像或使用
+DCU。只有preflight PASS并取得固定stage
+`M8-ACC.5H-Z100L-gfx906-runner-diagnostic-window`的新一次性明确授权后，才可运行四级正式诊断。

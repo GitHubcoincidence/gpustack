@@ -1,4 +1,4 @@
-"""Frozen inputs for the Z100L Runner compatibility diagnostic."""
+"""Frozen inputs for the source-built Z100L Runner diagnostic."""
 
 from pathlib import Path, PurePosixPath
 from typing import List
@@ -16,25 +16,29 @@ class Config:
         self.hygon_host = 'root@192.168.10.15'
         self.hygon_hostname = 'openeuler-dcu'
 
-        self.base_image_tag = (
-            'harbor.sourcefind.cn:5443/hcu/admin/base/'
-            'vllm:0.8.5-ubuntu22.04-dtk25.04.1-py3.10'
+        self.image_tag = 'gpustack/z100l-vllm:gfx906-ea1623ed'
+        self.image_id = (
+            'sha256:4948dcf6a7682a64ef758b82b32a327bb39a70c03d8548c089736d580b03f892'
         )
-        self.base_image_id = (
-            'sha256:4fb54ad6960d23a4166126b5b8186bbc671862e53f8709e70886e11be9d8ffc9'
+        self.image_size_bytes = 87_257_615_965
+        self.artifact_root = PurePosixPath(
+            '/data/gpustack-rust-worker/z100l-source-build/source-build'
         )
-        self.base_image_digest = (
-            'harbor.sourcefind.cn:5443/hcu/admin/base/'
-            'vllm@sha256:'
-            '92edff609d044adf5e2b7d42828c34df68e50e95aec3476907628bcd6711959b'
+        self.image_archive = self.artifact_root / 'image.tar.gz'
+        self.image_archive_bytes = 28_883_153_937
+        self.image_archive_sha256 = (
+            'b327f839556cbc2e86d3ae353754a7676901a14695bed020de5a348182a2cdde'
         )
-        self.base_image_compressed_bytes = 6_633_316_596
+        self.artifact_manifest = self.artifact_root / 'artifact-files.sha256'
+        self.artifact_manifest_sha256 = (
+            '22bdea5ef0936bf2d93f92ab68a0aad29e996705217219a281b95555c8a8dfee'
+        )
 
         self.model_path = PurePosixPath('/data/models/gpupilot-qwen25-05b')
         self.model_manifest = self.repo / 'rust/fixtures/m8acc5h/qwen25-05b.sha256'
         self.model_file_count = 10
         self.model_total_bytes = 999602609
-        self.served_model_name = 'z100l-v085-qwen25-05b'
+        self.served_model_name = 'z100l-source-qwen25-05b'
 
         self.accelerator_index = 0
         self.accelerator_stable_id = 'GPU-6f0cb08eb50618c1'
@@ -50,23 +54,25 @@ class Config:
         ]
         self.hyhal_path = PurePosixPath('/usr/local/hyhal')
 
-        self.container_prefix = 'gpustack-rust-z100l-v085'
-        self.owner_label = 'io.gpustack.z100l-v085-owner'
-        self.owner_value = 'm8acc5h-z100l-v085'
-        self.vllm_port = 23250
-        self.remote_root = PurePosixPath('/data/gpustack-rust-worker/z100l-v085')
-        self.remote_run_root = PurePosixPath('/run/gpustack-rust-z100l-v085')
+        self.container_prefix = 'gpustack-rust-z100l-source'
+        self.owner_label = 'io.gpustack.z100l-source-owner'
+        self.owner_value = 'm8acc5h-z100l-source'
+        self.vllm_port = 23260
+        self.remote_root = PurePosixPath(
+            '/data/gpustack-rust-worker/z100l-source-diagnostic'
+        )
+        self.remote_run_root = PurePosixPath(
+            '/run/gpustack-rust-z100l-source-diagnostic'
+        )
         self.remote_cache = PurePosixPath(
-            '/data/gpustack-rust-worker/image-cache/'
-            'dtk25.04.1-vllm0.8.5-z100l-v085'
+            '/data/gpustack-rust-worker/image-cache/dtk26.04-z100l-source-build'
         )
         self.remote_docker_data = self.remote_cache / 'docker-data'
         self.remote_docker_exec = self.remote_run_root / 'docker-exec'
         self.remote_docker_socket = self.remote_run_root / 'docker.sock'
         self.remote_docker_pid = self.remote_run_root / 'dockerd.pid'
-        self.authorization_stage = (
-            'M8-ACC.5H-Z100L-vLLM-0.8.5-diagnostic-window'
-        )
+        self.minimum_data_available_bytes = 80_000_000_000
+        self.authorization_stage = 'M8-ACC.5H-Z100L-gfx906-runner-diagnostic-window'
 
     def probe_files(self) -> List[Path]:
         """Return the local probe files copied into the protected run root."""

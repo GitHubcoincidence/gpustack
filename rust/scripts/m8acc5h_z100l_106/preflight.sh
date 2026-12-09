@@ -9,5 +9,5 @@ readonly REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
 source "$REPO_ROOT/hack/lib/init.sh"
 
 exec python3 "$SCRIPT_DIR/preflight.py" \
-  --expected-head "${Z100L_V085_EXPECTED_HEAD:?expected HEAD is required}" \
-  --evidence "${Z100L_V085_PREFLIGHT_EVIDENCE:?preflight evidence is required}"
+  --expected-head "${Z100L_SOURCE_EXPECTED_HEAD:?expected HEAD is required}" \
+  --evidence "${Z100L_SOURCE_PREFLIGHT_EVIDENCE:?preflight evidence is required}"

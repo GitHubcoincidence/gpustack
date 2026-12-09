@@ -9,6 +9,6 @@ readonly REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
 source "$REPO_ROOT/hack/lib/init.sh"
 
 exec python3 "$SCRIPT_DIR/runtime_tool.py" post-audit \
-  --preflight "${Z100L_V085_PREFLIGHT_EVIDENCE:?preflight evidence is required}" \
-  --preflight-sha "${Z100L_V085_PREFLIGHT_SHA:?preflight SHA is required}" \
-  --evidence "${Z100L_V085_AUDIT_EVIDENCE:?post-audit evidence is required}"
+  --preflight "${Z100L_SOURCE_PREFLIGHT_EVIDENCE:?preflight evidence is required}" \
+  --preflight-sha "${Z100L_SOURCE_PREFLIGHT_SHA:?preflight SHA is required}" \
+  --evidence "${Z100L_SOURCE_AUDIT_EVIDENCE:?post-audit evidence is required}"

@@ -1666,3 +1666,9 @@ M8-A.1现有行为特征测试；不得跳到统一入口、CLI删除、Dockerfi
 | ID | 决策项 | 已接受方案 | 理由 |
 |---|---|---|---|
 | D399 | 接受Z100L gfx906离线源码Runner为真实设备诊断候选制品 | 接受formal attempt 12生成的镜像归档`image.tar.gz`及配套SBOM、ELF审计、运行时版本、CLI验证和逐文件哈希清单，作为后续真实Z100L四级诊断的唯一候选制品。候选制品仍限定为文本模型；必须先验证归档SHA-256，再导入隔离Docker，并按“无卡静态检查、单卡Torch/Triton、RMSNorm/自定义算子、Qwen vLLM就绪与推理”逐级执行。任何真实DCU访问、镜像导入或推理运行都需要新的固定stage、只读preflight和一次性明确授权；本次验收不等同于真实设备兼容性结论。 | formal attempt 12在`--network=none`、零设备映射和独立dockerd中完成固定LLVM/Triton/vLLM构建，`vllm --help`、text-only shim门、295包SPDX SBOM和7个含gfx906的ELF审计全部通过；最终归档28,883,153,937字节，SHA-256为`b327f839556cbc2e86d3ae353754a7676901a14695bed020de5a348182a2cdde`。cleanup、post-audit、主Docker比较和watchdog全部PASS，证明制品可重现地生成、审计和回滚；但构建过程未映射DCU，因此不能据此宣称设备执行、算子正确性或模型推理已经通过。 |
+
+## 2026-12-09 M8-ACC.5H Z100L源码Runner真实设备诊断
+
+| ID | 决策项 | 已接受方案 | 理由 |
+|---|---|---|---|
+| D400 | 复用受保护源码构建缓存验证镜像归档并执行四级单DCU诊断 | 将现有`m8acc5h_z100l_106`诊断工具从公共vLLM 0.8.5候选改为D399接受的源码镜像。preflight同时冻结归档大小与SHA-256、制品清单、镜像ID/架构/展开大小、Qwen模型清单、DCU节点、主Docker基线和80 GB可用空间门；不得访问Registry。正式窗口复用`dtk26.04-z100l-source-build`隔离Docker data-root，要求精确镜像配置已存在且没有使用该data-root的dockerd或挂载，再流式执行`gzip -cd image.tar.gz | docker image load`验证归档可导入。随后依次运行无卡元数据、仅DCU0的Torch/Triton、RMSNorm数值对照及Qwen健康/模型列表/三次推理；前一级失败不得进入后一级。DCU1必须不可见且持续空闲，主Docker只读，cleanup保留构建缓存但删除精确容器和临时run root。 | 当前`/data`仅有约100.03 GB可用，而镜像展开大小为87.26 GB；另起空data-root会把空间压到不可接受水平。源码构建缓存仍占约122.96 GB并包含精确镜像配置，因此复用它既避免第二份展开层，又能通过重新读取完整28.88 GB归档验证交付物。若缓存镜像不存在则失败关闭，不以低空间重建。独立socket、exec-root、容器标签、端口23260和watchdog仍与主Docker隔离；缓存并发进程和mount均纳入前置及恢复门。 |

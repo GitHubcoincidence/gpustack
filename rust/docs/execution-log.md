@@ -10185,3 +10185,27 @@
   完整回滚，不证明真实DCU执行已经通过。当前停止点为
   `z100l_runner_image_accepted_dcu_diagnostic_preflight_pending`；下一步仅允许准备新的真实Z100L四级
   诊断计划和只读preflight，未取得新的一次性授权前不得导入镜像、映射DCU或启动模型推理。
+
+### 2026-12-09：D400 Z100L源码Runner四级诊断工具重绑定
+
+- 只读盘点：海光主机`/data`可用100,029,587,456字节；Attempt 12制品目录为root所有、`0700`，归档
+  28,883,153,937字节且SHA-256仍为
+  `b327f839556cbc2e86d3ae353754a7676901a14695bed020de5a348182a2cdde`，制品清单SHA-256仍为
+  `22bdea5ef0936bf2d93f92ab68a0aad29e996705217219a281b95555c8a8dfee`。镜像inspect记录展开大小
+  87,257,615,965字节。两张Z100L均为0%利用率，端口23260与目标进程为0；该盘点没有启动daemon、
+  导入镜像或映射设备。
+- 容量决策：源码构建缓存
+  `/data/gpustack-rust-worker/image-cache/dtk26.04-z100l-source-build`约122.96 GB且保留精确镜像配置；
+  另起空data-root会重复展开约87.26 GB镜像并只剩约12.77 GB，因此正式诊断改为复用受保护缓存。
+  preflight要求缓存镜像配置哈希等于镜像ID、没有使用该data-root的dockerd或mount；任一不满足即STOP。
+- 工具实现：四级探针继续使用无卡元数据、单DCU Torch/Triton、公共vLLM RMSNorm数值对照及
+  Qwen2.5-0.5B健康/模型发现/三次确定性推理。候选输入改为Attempt 12归档，不再请求Registry；正式
+  daemon启动后先验证缓存中的精确ID，再流式`docker image load`并复核tag、ID、amd64和linux。
+  运行时元数据门固定Torch 2.11.0、Triton 3.6.0、vLLM 0.1.3+dtk2604及源码模块根。
+- 隔离边界：唯一设备仍为DCU0的KFD/MKFD、`card1`和`renderD128`，DCU1节点拒绝注入；新容器前缀
+  `gpustack-rust-z100l-source`、端口23260、独立socket/exec-root和所有权标签均与历史诊断及主Docker
+  分离。cleanup只删除精确临时root和自有容器，保留已验收制品与源码构建缓存。
+- 本地验证：Python编译、Black检查、Shell语法和五段self-test通过；覆盖归档漂移拒绝、授权/证据绑定、
+  主Docker漂移拒绝、设备隔离、cleanup生成脚本及推理响应语义。当前停止点为
+  `z100l_source_diagnostic_final_head_preflight_pending`；先提交并同步106，再在最终HEAD执行全新只读
+  preflight。该步骤仍不授权启动隔离dockerd、导入归档或使用DCU。

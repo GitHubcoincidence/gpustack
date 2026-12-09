@@ -21,6 +21,9 @@ def main() -> None:
     device_count = torch.cuda.device_count()
     if device_count != 1:
         raise RuntimeError(f'expected exactly one visible DCU, got {device_count}')
+    device_name = torch.cuda.get_device_name(0)
+    if 'Z100L' not in device_name:
+        raise RuntimeError(f'unexpected accelerator: {device_name}')
 
     torch.manual_seed(368)
     left = torch.arange(256, device='cuda', dtype=torch.float32)
@@ -36,7 +39,7 @@ def main() -> None:
         json.dumps(
             {
                 'device_count': device_count,
-                'device_name': torch.cuda.get_device_name(0),
+                'device_name': device_name,
                 'torch_hip': torch.version.hip,
                 'torch_version': torch.__version__,
                 'triton_version': triton.__version__,
