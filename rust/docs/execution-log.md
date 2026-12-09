@@ -10301,3 +10301,9 @@
   wheel HTTP 200、零目标进程和零主Docker目标容器均通过；失败只因生成器未在相邻制品事实命令间
   插入shell命令换行，使第2～4个键被输出为`testaccepted_artifact_hash_*`。修复将事实片段显式用换行
   连接并增加逐键回归断言；a1不改写、不作为授权依据，新HEAD必须重新运行a2。
+- 修复提交`80c63cf4`同步106后，五段Linux self-test再次通过；只读preflight a2为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy-compat-preflight-20261210-a2`，
+  manifest文件SHA-256为`6ff9d27a9880ba2b0a360e6f7dcc776e92712f0b34846695c84bf33e85968bb8`。
+  a2没有启动隔离Docker、下载wheel、创建镜像或访问DCU。记录a2结果会改变HEAD，因此a2只作为工具
+  与环境准备证据；完成本文档检查点后必须在新治理HEAD运行全新a3，只有a3可以绑定一次性正式构建
+  授权。
