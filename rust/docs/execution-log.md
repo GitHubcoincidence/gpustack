@@ -10120,3 +10120,31 @@
 - D397修复：增加只补Python 3.10缺失符号的集中`sitecustomize`兼容层，来源固定为锁中的
   `typing_extensions==4.16.0`；构建与最终镜像审计逐一验证五个符号的对象身份。当前停止点为
   `source_build_fix_validation_pending`；formal attempt 11不得自动启动。
+
+### 2026-12-09：D398 source-build formal attempt 11 torchvision ABI边界
+
+- 正式入口：D397提交`2981746e4a4a39e485309ac382953df462e4d619`通过六段self-test；preflight a14
+  证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-preflight-20261209-a14`，
+  manifest文件SHA-256为`b3416b633d81da6f20ae511bc0f5682ae718c7beef5d444dca5e92a4dddee096`。
+  用户批准attempt 11后，一次性授权绑定该HEAD、stage和a14身份并在写窗口入口消费。
+- 已验证路径：固定LLVM归档148个分片完成长度与整包哈希门；Docker build继续使用`--network=none`、
+  12 GiB内存、`MAX_JOBS=4`和零设备映射。vLLM再次完成全部55个gfx906扩展目标、`egg_info`及标准
+  CLI包装。D397的五个`typing`对象身份断言通过，证明Python 3.10 typing兼容层已经越过attempt 10
+  的失败点。
+- 失败裁决：`vllm --help`继续导入transformers时加载公共`torchvision 0.26.0`；该wheel尝试注册
+  `torchvision::nms`，但DTK厂商`torch 2.11.0+das.opt1.dtk2604...`没有对应算子，最终返回
+  `RuntimeError: operator torchvision::nms does not exist`。冻结源码`requirements/dcu.txt`明确写明
+  DTK不提供匹配`torchvision/torchaudio`，同一提交的`tools/dcu/install_torchvision_shim.sh`则专门为
+  text-only导入链提供失败关闭shim；因此本次不是gfx906编译、typing、网络、HSA或DCU故障。
+- 证据与恢复：formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-20261209-a11`，manifest
+  文件SHA-256为`b8d2f74697cb5b4c486a9d2365ea77255c9f475a96cb21b7cf1572ee241a178c`；
+  `source-build.exit=1`，cleanup、post-audit和post-main-docker均为0。独立watchdog PASS，manifest
+  文件SHA-256为`6f621dff461bcab99f72e1855b54cc76d8868cd7c6e8a54743b62901c2de8d63`。
+  主Docker前后快照逐字相等；海光相关进程、临时context、run root和最终build目录均归零，`/data`
+  可用128,923,738,112字节。
+- D398修复：校验冻结shim脚本SHA-256
+  `8d83b6ab30c529fdeeadd63c9dc6f921731ce9ac64f4e548ad21bf05412ded74`，在编译完成后移除不兼容
+  公共Torch扩展并安装其text-only import surface；最终审计还要求任何真实`torchvision.ops`调用明确
+  失败。当前停止点为`source_build_fix_validation_pending`；formal attempt 12不得自动启动。

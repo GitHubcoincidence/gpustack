@@ -29,13 +29,35 @@ command -v file >/dev/null
 command -v readelf >/dev/null
 test "$(command -v vllm)" = /usr/local/bin/vllm
 python3 - <<'PY'
+import importlib.metadata
 import typing
 import typing_extensions
+
+import torchvision
+import torchvision.ops
+from torchvision.transforms import InterpolationMode
 
 names = ('Never', 'Self', 'Required', 'NotRequired', 'assert_never')
 for name in names:
     if getattr(typing, name) is not getattr(typing_extensions, name):
         raise SystemExit(f'typing compatibility identity drifted: {{name}}')
+
+if torchvision.__version__ != '0.0.0+shim' or torchvision.__shim__ is not True:
+    raise SystemExit('text-only torchvision shim identity drifted')
+if int(InterpolationMode.BICUBIC) != 3:
+    raise SystemExit('text-only torchvision import surface drifted')
+forbidden_distributions = {'torchvision', 'torchaudio'}
+if any(
+    (distribution.metadata.get('Name') or '').lower() in forbidden_distributions
+    for distribution in importlib.metadata.distributions()
+):
+    raise SystemExit('binary Torch extension distribution remains installed')
+try:
+    torchvision.ops.nms()
+except NotImplementedError:
+    pass
+else:
+    raise SystemExit('text-only torchvision shim enabled a multimodal operation')
 PY
 vllm --help > /artifacts/vllm-help.txt
 python3 -m pip list --format=json > /artifacts/python-packages.json

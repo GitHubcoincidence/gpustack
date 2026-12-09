@@ -2449,3 +2449,19 @@ D397在独立`PYTHONPATH`首项增加最小`sitecustomize`：只对Python标准�
 同步后，必须在最终HEAD运行全新正式只读preflight。只有该门PASS并取得固定stage
 `M8-ACC.5H-Z100L-gfx906-offline-source-build`的新一次性明确授权后，才能执行formal attempt 11。
 attempt 10授权已消费且不得复用，本步骤仍不授权DCU运行或后续四级推理诊断。
+
+D397提交`2981746e`同步106并通过最终只读preflight a14后，formal attempt 11再次完成55个gfx906
+扩展目标、源码树元数据和标准CLI包装，五个Python 3.10 typing兼容对象也全部通过身份门。随后
+`vllm --help`在transformers导入公共`torchvision 0.26.0`时，因DTK厂商Torch不存在
+`torchvision::nms`算子而停止。冻结源码已经明确DTK没有匹配的`torchvision/torchaudio`，并自带
+text-only shim覆盖相同导入链，因此不需要猜测另一个公共wheel版本。
+
+D398在扩展编译完成后卸载公共`torchvision/torchaudio`，从同一冻结源码且已校验哈希的
+`tools/dcu/install_torchvision_shim.sh`提取安装主体，并安装到Python 3.10的实际`purelib`。构建与最终
+审计同时固定shim版本、标记、插值枚举、无真实distribution元数据和`ops`调用失败关闭语义；本阶段
+仍只支持文本模型，不将shim解释为多模态能力。
+
+当前状态为`source_build_fix_validation_pending`。完成格式、生成计划和六段self-test、提交推送及106
+同步后，必须在最终HEAD运行全新正式只读preflight。只有该门PASS并取得固定stage
+`M8-ACC.5H-Z100L-gfx906-offline-source-build`的新一次性明确授权后，才能执行formal attempt 12。
+attempt 11授权已消费且不得复用，本步骤仍不授权DCU运行或后续四级推理诊断。

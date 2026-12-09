@@ -76,6 +76,15 @@ RUN . /opt/dtk/env.sh >/dev/null 2>&1 && \\
     python3 setup.py build_ext --inplace && \\
     python3 setup.py egg_info --egg-base .
 
+# DTK vendor Torch has no ABI-compatible vision or audio wheels. The frozen
+# source provides an import-only shim for the explicitly text-only runner.
+RUN python3 -m pip uninstall --yes torchvision torchaudio && \\
+    python3 -c 'from pathlib import Path; source=Path("tools/dcu/install_torchvision_shim.sh"); lines=source.read_text(encoding="utf-8").splitlines(); start=next(index for index, line in enumerate(lines) if line.endswith("bash -s <<" + chr(39) + "INNER" + chr(39))) + 1; end=lines.index("INNER", start); Path("/tmp/install-torchvision-shim.sh").write_text("\\n".join(lines[start:end]) + "\\n", encoding="utf-8")' && \\
+    SP="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \\
+      bash /tmp/install-torchvision-shim.sh && \\
+    rm -f /tmp/install-torchvision-shim.sh && \\
+    python3 -c "import importlib.metadata as m, torchvision; assert torchvision.__version__ == '0.0.0+shim'; assert torchvision.__shim__ is True; forbidden={{'torchvision','torchaudio'}}; assert not any((item.metadata.get('Name') or '').lower() in forbidden for item in m.distributions())"
+
 RUN printf '%s\\n' \\
       '#!/usr/bin/env bash' \\
       'set -o errexit -o nounset -o pipefail' \\
@@ -127,6 +136,11 @@ def plan_value(config: Config) -> Dict[str, Any]:
             'NotRequired',
             'assert_never',
         ],
+        'torchvision_compatibility': {
+            'mode': 'frozen-source-text-only-shim',
+            'multimodal': 'unsupported-fail-closed',
+            'source': 'tools/dcu/install_torchvision_shim.sh',
+        },
         'max_jobs': config.max_jobs,
         'build_memory_bytes': config.build_memory_bytes,
         'source_acquisition_network': (

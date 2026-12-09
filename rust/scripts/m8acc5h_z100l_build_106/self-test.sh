@@ -50,6 +50,9 @@ assert config.triton_kernels_archive_bytes == 7_713_147
 assert config.triton_kernels_archive_sha256 == (
     '81849d1a06ae9c6ed272cbf5fbc7857f6be943b229f72440150217d50ed49d7f'
 )
+assert config.source_hashes['tools/dcu/install_torchvision_shim.sh'] == (
+    '8d83b6ab30c529fdeeadd63c9dc6f921731ce9ac64f4e548ad21bf05412ded74'
+)
 assert config.base_image_digest.endswith(
     'sha256:d1c08bf30382f6d8f49e0ad7130ceb4e3a31484ce4bdd3b1aeb7787b5d2fb14e'
 )
@@ -109,6 +112,11 @@ assert plan['python310_typing_compat'] == [
     'NotRequired',
     'assert_never',
 ]
+assert plan['torchvision_compatibility'] == {
+    'mode': 'frozen-source-text-only-shim',
+    'multimodal': 'unsupported-fail-closed',
+    'source': 'tools/dcu/install_torchvision_shim.sh',
+}
 assert 'test -f /opt/dtk/.hyhal/include/hsa/hsa.h' in dockerfile
 assert 'export CMAKE_ARGS="-DHSA_HEADER=/opt/dtk/.hyhal/include"' in dockerfile
 assert 'python3 setup.py egg_info --egg-base .' in dockerfile
@@ -119,6 +127,12 @@ assert '> /opt/gpustack-python-compat/sitecustomize.py' in dockerfile
 assert 'import typing_extensions' in dockerfile
 assert 'if not hasattr(typing, _name):' in dockerfile
 assert 'setattr(typing, _name, getattr(typing_extensions, _name))' in dockerfile
+assert 'pip uninstall --yes torchvision torchaudio' in dockerfile
+assert 'DTK vendor Torch has no ABI-compatible vision or audio wheels' in dockerfile
+assert 'tools/dcu/install_torchvision_shim.sh' in dockerfile
+assert 'SP="$(python3 -c' in dockerfile
+assert "torchvision.__version__ == '0.0.0+shim'" in dockerfile
+assert "torchvision.__shim__ is True" in dockerfile
 assert (
     'ENV PYTHONPATH=/opt/gpustack-python-compat:/opt/triton-gfx906:'
     '/opt/gpustack-z100-vllm'
@@ -451,6 +465,9 @@ assert 'test "$(command -v vllm)" = /usr/local/bin/vllm' in audit
 assert 'vllm --help > /artifacts/vllm-help.txt' in audit
 assert "names = ('Never', 'Self', 'Required', 'NotRequired', 'assert_never')" in audit
 assert 'typing compatibility identity drifted' in audit
+assert 'text-only torchvision shim identity drifted' in audit
+assert 'binary Torch extension distribution remains installed' in audit
+assert 'text-only torchvision shim enabled a multimodal operation' in audit
 assert "importlib.metadata.distribution('vllm')" in audit
 assert "metadata_root != source_root" in audit
 plan_source = open(

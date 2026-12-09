@@ -35,6 +35,9 @@ class Config:
             'tools/dcu/triton-gfx906-3.6.0.patch': (
                 '1a77af76fc6557a4b8039a593416fbee20b6eb6985c60305111bc99528294e28'
             ),
+            'tools/dcu/install_torchvision_shim.sh': (
+                '8d83b6ab30c529fdeeadd63c9dc6f921731ce9ac64f4e548ad21bf05412ded74'
+            ),
             'tools/dcu/env.sh': (
                 '22f9a0ff3d4aec31dbf998d5e4326c1061ad8489f6e199dbb06afe5193545a88'
             ),
