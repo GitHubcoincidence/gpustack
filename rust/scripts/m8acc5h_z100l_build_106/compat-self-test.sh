@@ -158,6 +158,10 @@ assert str(config.remote_docker_data) not in programs['cleanup-remove'].split(
 assert 'accelerator_gate=not-required-build-has-zero-device-mappings' in programs[
     'preflight'
 ]
+for index, digest in enumerate(config.accepted_source_artifact_hashes.values()):
+    command = f"printf 'accepted_artifact_hash_{index}={digest}\\n'"
+    position = programs['preflight'].index(command) + len(command)
+    assert programs['preflight'][position] == '\n'
 PY
 
 printf '[5/5] authorization and evidence binding\n'

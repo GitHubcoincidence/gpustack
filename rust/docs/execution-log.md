@@ -10293,3 +10293,11 @@
 - 本机Black、flake8、Python编译、shell入口语法、生成的六段远程Bash语法和Python契约测试均通过；
   当前尚未同步106、运行最终HEAD self-test或只读preflight，也未启动daemon、下载wheel、创建镜像或
   访问DCU。停止点为`z100l_numpy_compat_tooling_commit_pending`。
+- 首个工具提交`f0c4b711`已通过106上的五段Linux self-test。只读preflight a1随后以
+  `STOP/remote_host`封存，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy-compat-preflight-20261210-a1`，
+  manifest文件SHA-256为`4d5e50de90e58c536227c575eaf80729500c958737e3c3b9e8fcdda1f7a1544a`。
+  实际源树、四个制品哈希、基础镜像身份、100,029,583,360字节可用空间、约130.20 GB可用内存、两个
+  wheel HTTP 200、零目标进程和零主Docker目标容器均通过；失败只因生成器未在相邻制品事实命令间
+  插入shell命令换行，使第2～4个键被输出为`testaccepted_artifact_hash_*`。修复将事实片段显式用换行
+  连接并增加逐键回归断言；a1不改写、不作为授权依据，新HEAD必须重新运行a2。

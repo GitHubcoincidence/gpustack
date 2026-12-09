@@ -38,6 +38,7 @@ def remote_script(config: CompatConfig) -> str:
   --retry-all-errors --retry-delay 3 --output /dev/null \\
   --write-out '%{{http_code}}' {shlex.quote(str(wheel['url']))})"'''
         )
+    artifact_check_script = '\n'.join(artifact_checks)
     return f'''set -o errexit -o nounset -o pipefail
 printf 'hostname=%s\n' "$(hostname)"
 printf 'architecture=%s\n' "$(uname -m)"
@@ -52,7 +53,7 @@ printf 'opencv_requirement_lines=%s\n' "$(grep -c '^opencv-python-headless >= 4.
 test -d {shlex.quote(accepted)} && test ! -L {shlex.quote(accepted)}
 test "$(readlink -f {shlex.quote(accepted)})" = {shlex.quote(accepted)}
 test -f {shlex.quote(accepted + '/.complete')}
-{''.join(artifact_checks)}
+{artifact_check_script}
 printf 'accepted_image_identity=%s\n' "$(tr -d '\\r\\n' < {shlex.quote(accepted + '/image-identity.txt')})"
 
 for path in {shlex.quote(str(config.remote_root))} {shlex.quote(str(config.remote_run_root))}; do
