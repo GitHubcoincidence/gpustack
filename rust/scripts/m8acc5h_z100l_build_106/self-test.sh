@@ -55,7 +55,7 @@ assert config.base_image_digest.endswith(
 )
 assert config.base_image_compressed_bytes == 19_074_775_146
 assert config.minimum_data_available_bytes == 220_000_000_000
-assert config.minimum_post_lock_available_bytes == 140_000_000_000
+assert config.minimum_post_lock_available_bytes == 120_000_000_000
 assert config.minimum_post_build_available_bytes == 40_000_000_000
 assert config.source_build_authorization_stage == (
     'M8-ACC.5H-Z100L-gfx906-offline-source-build'
@@ -101,6 +101,9 @@ assert plan['docker_build_network'] == 'none'
 assert plan['triton_codegen_backends'] == ['nvidia', 'amd']
 assert plan['vllm_build_shell'] == '/bin/bash -c'
 assert plan['rocm_smi_library_path'] == '/opt/dtk/.hyhal/rocm_smi/lib'
+assert plan['hsa_header_path'] == '/opt/dtk/.hyhal/include'
+assert 'test -f /opt/dtk/.hyhal/include/hsa/hsa.h' in dockerfile
+assert 'export CMAKE_ARGS="-DHSA_HEADER=/opt/dtk/.hyhal/include"' in dockerfile
 assert plan['triton_kernels_commit'] == config.triton_kernels_commit
 assert plan['triton_kernels_archive']['sha256'] == (
     config.triton_kernels_archive_sha256

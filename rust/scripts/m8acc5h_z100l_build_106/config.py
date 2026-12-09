@@ -128,7 +128,7 @@ class Config:
         self.remote_build_artifacts = self.remote_build_temp / 'artifacts'
         self.lock_container_name = 'gpustack-z100l-source-lock'
         self.build_container_name = 'gpustack-z100l-source-audit'
-        self.minimum_post_lock_available_bytes = 140_000_000_000
+        self.minimum_post_lock_available_bytes = 120_000_000_000
         self.minimum_post_build_available_bytes = 40_000_000_000
         self.authorization_stage = 'M8-ACC.5H-Z100L-gfx906-dependency-lock'
         self.source_build_authorization_stage = (

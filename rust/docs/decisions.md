@@ -1641,3 +1641,9 @@ M8-A.1现有行为特征测试；不得跳到统一入口、CLI删除、Dockerfi
 | ID | 决策项 | 已接受方案 | 理由 |
 |---|---|---|---|
 | D394 | 冻结并本地注入vLLM所需的ROCm triton_kernels源码 | 固定`ROCm/triton@669b31acc1dd1b3fd93286afd5db67f65d9f7557`的官方codeload归档，冻结长度7,713,147字节和SHA-256 `81849d1a06ae9c6ed272cbf5fbc7857f6be943b229f72440150217d50ed49d7f`。宿主在Docker build前下载、验证并解包，生成独立context清单和许可证据；Dockerfile在已缓存Triton构建层之后复制该源码，并把`TRITON_KERNELS_SRC_DIR`设为其`python/triton_kernels/triton_kernels`目录。Docker build继续`--network=none`、零设备映射并使用独立dockerd。 | formal attempt 7证明D393有效：Torch和DTK运行库正常，vLLM进入CMake配置且识别ROCm/gfx906；随后上游`triton_kernels.cmake`按固定提交尝试从GitHub克隆ROCm/triton，离线门按设计阻止访问。该CMake文件原生支持`TRITON_KERNELS_SRC_DIR`本地覆盖，因此无需修改冻结vLLM源码或放开构建网络。把COPY放在Triton层后保留已验证重型缓存，同时把新的远程输入纳入长度、哈希、清单和许可证据。attempt 7保持FAIL并完整回滚；formal attempt 8仍需新HEAD、新preflight和新的明确授权。 |
+
+## 2026-12-09 M8-ACC.5H DTK HSA头文件发现
+
+| ID | 决策项 | 已接受方案 | 理由 |
+|---|---|---|---|
+| D395 | 显式绑定DTK镜像内的HSA头文件根目录 | 在vLLM构建层source `/opt/dtk/env.sh`后，先要求`/opt/dtk/.hyhal/include/hsa/hsa.h`存在，再通过上游setup.py已支持的`CMAKE_ARGS=-DHSA_HEADER=/opt/dtk/.hyhal/include`把头文件根传给CMake。不得修改厂商`hip-lang-config.cmake`、创建系统级软链接或放开Docker网络；`TRITON_KERNELS_SRC_DIR`、零设备映射和独立dockerd边界保持不变。保留已验证的约119.7 GB隔离Docker缓存，把构建前可用空间门从140 GB调整为120 GB，构建后40 GB门不变。 | formal attempt 8证明D394有效：本地`triton_kernels`源码被CMake接受，固定Triton重建并成功链接；随后DTK的`hip-lang::device`导入目标因`HSA_HEADER-NOTFOUND`停止。基础镜像的`/opt/dtk/include/hsa`最终指向空的`/opt/hyhal`，真实头文件位于`/opt/dtk/.hyhal/include/hsa`。显式CMake cache变量直接满足厂商配置的查找结果，又不改变冻结源码。当前`/data`可用130,559,819,776字节，120 GB门仍保留约10.6 GB即时余量，并与40 GB构建后门形成80 GB最大新增占用预算；删除缓存会丢失已验证的重型Triton层并显著增加重编译风险。attempt 8保持FAIL且完整回滚；formal attempt 9仍需新HEAD、新preflight和新的明确授权。 |

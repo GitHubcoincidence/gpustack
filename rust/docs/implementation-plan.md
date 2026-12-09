@@ -2402,3 +2402,19 @@ D394把该提交的官方codeload归档纳入冻结输入：长度7,713,147字�
 在最终HEAD执行全新的正式只读preflight。只有该门PASS且用户再次明确授权固定stage
 `M8-ACC.5H-Z100L-gfx906-offline-source-build`，才能启动formal attempt 8；attempt 7授权已消费且不得
 复用，本步骤仍不授权DCU运行或后续四级推理诊断。
+
+D394提交`955d8c80`同步106并通过最终只读preflight a11后，formal attempt 8成功使用本地
+`triton_kernels`源码，完成269个Triton目标并生成`libtriton.so`，证明离线源码修复有效。vLLM随后在
+ROCm/gfx906 CMake生成阶段因DTK导入目标`hip-lang::device`引用`HSA_HEADER-NOTFOUND`停止。只读盘点
+确认镜像公开的`/opt/dtk/include/hsa`链路落到空的`/opt/hyhal`，而真实头文件位于
+`/opt/dtk/.hyhal/include/hsa`。
+
+D395在vLLM构建层显式验证真实`hsa.h`，并通过setup.py原生支持的
+`CMAKE_ARGS=-DHSA_HEADER=/opt/dtk/.hyhal/include`绑定CMake cache，不修改厂商配置或冻结源码。已验证
+隔离Docker缓存约119.7 GB且`/data`可用130,559,819,776字节，因此构建前门从140 GB调整为120 GB，
+构建后40 GB门保持不变，以复用重型Triton层并限制最多80 GB新增占用。
+
+当前状态为`source_build_fix_validation_pending`。先完成格式、生成计划和六段self-test，再提交、推送并
+同步106；最终治理HEAD必须运行新的正式只读preflight。只有该门PASS并取得同一固定stage的新一次性
+明确授权后，才能执行formal attempt 9。attempt 8授权已经消费且不得复用，本步骤仍不授权DCU运行或
+后续四级推理诊断。

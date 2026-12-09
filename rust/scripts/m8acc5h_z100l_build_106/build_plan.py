@@ -60,6 +60,8 @@ ENV TRITON_KERNELS_SRC_DIR=/opt/triton-kernels-source/python/triton_kernels/trit
 SHELL ["/bin/bash", "-c"]
 
 RUN . /opt/dtk/env.sh >/dev/null 2>&1 && \\
+    test -f /opt/dtk/.hyhal/include/hsa/hsa.h && \\
+    export CMAKE_ARGS="-DHSA_HEADER=/opt/dtk/.hyhal/include" && \\
     python3 setup.py build_ext --inplace && \\
     python3 -m pip install --no-build-isolation --no-deps .
 
@@ -96,6 +98,7 @@ def plan_value(config: Config) -> Dict[str, Any]:
         'triton_codegen_backends': ['nvidia', 'amd'],
         'vllm_build_shell': '/bin/bash -c',
         'rocm_smi_library_path': '/opt/dtk/.hyhal/rocm_smi/lib',
+        'hsa_header_path': '/opt/dtk/.hyhal/include',
         'max_jobs': config.max_jobs,
         'build_memory_bytes': config.build_memory_bytes,
         'source_acquisition_network': (

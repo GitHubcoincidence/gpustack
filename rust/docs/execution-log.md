@@ -10031,3 +10031,34 @@
   `81849d1a06ae9c6ed272cbf5fbc7857f6be943b229f72440150217d50ed49d7f`，在宿主侧校验和解包；
   Dockerfile在Triton缓存层后复制源码并设置上游原生支持的`TRITON_KERNELS_SRC_DIR`。当前停止点为
   `source_build_fix_validation_pending`；formal attempt 8不得自动启动。
+
+### 2026-12-09：D395 source-build formal attempt 8 DTK HSA头文件路径
+
+- 正式入口：D394提交`955d8c80121254aa28be9e978e9182f9bae29d83`通过六段self-test；preflight a11
+  证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-preflight-20261209-a11`，
+  manifest文件SHA-256为`2506b908e400af8c21fc830cbf0e0a066d2a5ccc3f13637713d9e759e60e54e3`。
+  用户批准attempt 8后，一次性授权绑定该HEAD、stage和a11身份并在写窗口入口消费。
+- 已验证路径：vLLM日志明确记录从
+  `/opt/triton-kernels-source/python/triton_kernels/triton_kernels`读取本地源码，未再访问GitHub；固定Triton
+  完成269个目标并生成`libtriton.so`。这证明D394已经修复attempt 7的离线源码缺口，Docker build仍为
+  `--network=none`、零设备映射和独立dockerd。
+- 失败裁决：vLLM进入ROCm/gfx906 CMake生成阶段后，导入目标`hip-lang::device`包含不存在的
+  `HSA_HEADER-NOTFOUND`路径。只读镜像盘点确认`/opt/dtk/include/hsa`最终指向空的`/opt/hyhal`，真实
+  `hsa.h`位于`/opt/dtk/.hyhal/include/hsa/hsa.h`，大小188,823字节、SHA-256为
+  `7d589f1d66643ad9c69b65b97cacc924f87b6c503cc7ddc01e0ebf460ecf951d`；同目录
+  `hsa_ext_amd.h`大小90,565字节、SHA-256为
+  `0fd4ca1973709de7926b74a328fcc473906211da10ec436e49eaf9620049240b`。结果为
+  `FAIL/offline_source_build/window_entered=true`，不是网络、Triton源码或DCU故障。
+- 证据与恢复：formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-20261209-a8`，manifest
+  文件SHA-256为`c4e8d805e0e7704ab9177c44b1aba99f0b2ebb99503390ed603d610d23d1b269`；
+  `source-build.exit=1`，cleanup、post-audit和post-main-docker均为0。独立watchdog PASS，证据目录
+  `z100l-offline-source-build-watchdog-20261209-a8`的manifest文件SHA-256为
+  `6f621dff461bcab99f72e1855b54cc76d8868cd7c6e8a54743b62901c2de8d63`。主Docker前后快照逐字相等；
+  海光临时context、run root和最终build目录均不存在，相关进程及mount为0，`/data`可用
+  130,559,819,776字节。
+- D395修复：vLLM构建前显式检查DTK真实HSA头文件并通过
+  `CMAKE_ARGS=-DHSA_HEADER=/opt/dtk/.hyhal/include`传给CMake；不修改厂商配置或冻结源码。保留约
+  119.7 GB的已验证隔离缓存，将构建前空间门调整为120 GB，构建后40 GB门保持不变。当前停止点为
+  `source_build_fix_validation_pending`；formal attempt 9不得自动启动。
