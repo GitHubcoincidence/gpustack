@@ -1647,3 +1647,9 @@ M8-A.1现有行为特征测试；不得跳到统一入口、CLI删除、Dockerfi
 | ID | 决策项 | 已接受方案 | 理由 |
 |---|---|---|---|
 | D395 | 显式绑定DTK镜像内的HSA头文件根目录 | 在vLLM构建层source `/opt/dtk/env.sh`后，先要求`/opt/dtk/.hyhal/include/hsa/hsa.h`存在，再通过上游setup.py已支持的`CMAKE_ARGS=-DHSA_HEADER=/opt/dtk/.hyhal/include`把头文件根传给CMake。不得修改厂商`hip-lang-config.cmake`、创建系统级软链接或放开Docker网络；`TRITON_KERNELS_SRC_DIR`、零设备映射和独立dockerd边界保持不变。保留已验证的约119.7 GB隔离Docker缓存，把构建前可用空间门从140 GB调整为120 GB，构建后40 GB门不变。 | formal attempt 8证明D394有效：本地`triton_kernels`源码被CMake接受，固定Triton重建并成功链接；随后DTK的`hip-lang::device`导入目标因`HSA_HEADER-NOTFOUND`停止。基础镜像的`/opt/dtk/include/hsa`最终指向空的`/opt/hyhal`，真实头文件位于`/opt/dtk/.hyhal/include/hsa`。显式CMake cache变量直接满足厂商配置的查找结果，又不改变冻结源码。当前`/data`可用130,559,819,776字节，120 GB门仍保留约10.6 GB即时余量，并与40 GB构建后门形成80 GB最大新增占用预算；删除缓存会丢失已验证的重型Triton层并显著增加重编译风险。attempt 8保持FAIL且完整回滚；formal attempt 9仍需新HEAD、新preflight和新的明确授权。 |
+
+## 2026-12-09 M8-ACC.5H Python 3.10源码运行布局
+
+| ID | 决策项 | 已接受方案 | 理由 |
+|---|---|---|---|
+| D396 | 编译后的vLLM按源码树运行而不执行wheel安装 | 保留`python3 setup.py build_ext --inplace`，随后仅用`python3 setup.py egg_info --egg-base .`生成CLI版本查询所需的本地元数据；不得使用`pip install .`、`--ignore-requires-python`或修改冻结源码的`pyproject.toml`。镜像继续把`/opt/gpustack-z100-vllm`置于`PYTHONPATH`，并以`/usr/local/bin/vllm`包装标准`python3 -m vllm.entrypoints.cli.main`入口。构建层及最终审计必须验证`vllm --help`成功、模块文件和分发元数据均来自冻结源码根。cleanup在删除临时目录前最多等待30秒让精确source-build进程自然收敛，超时仍失败关闭，不新增杀进程范围。 | formal attempt 9证明D395有效：HSA头目录进入真实编译参数，vLLM全部55个目标完成编译和链接；失败发生在之后的`pip install .`，因为冻结分支的`pyproject.toml`声明Python `>=3.11,<3.15`，而同一分支的README、BUILD及DTK cp310轮子明确要求Python 3.10并推荐`build_ext --inplace + PYTHONPATH`生产运行。源码树方案遵循该分支实际部署契约，避免绕过元数据约束。attempt 9的首次正式post-audit因进程收敛时序返回FAIL，稍后执行完全相同的只读审计已PASS；增加有界等待可消除竞态而不减弱最终零残留门。attempt 9保持FAIL，formal attempt 10仍需新HEAD、新preflight和新的明确授权。 |

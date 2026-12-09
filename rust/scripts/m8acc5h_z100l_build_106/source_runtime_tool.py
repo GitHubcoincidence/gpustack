@@ -27,6 +27,8 @@ def audit_command(config: Config) -> str:
     return f'''set -o errexit -o nounset -o pipefail
 command -v file >/dev/null
 command -v readelf >/dev/null
+test "$(command -v vllm)" = /usr/local/bin/vllm
+vllm --help > /artifacts/vllm-help.txt
 python3 -m pip list --format=json > /artifacts/python-packages.json
 python3 - <<'PY' > /artifacts/sbom.spdx.json
 import importlib.metadata
@@ -76,10 +78,22 @@ document = {{
 print(json.dumps(document, indent=2, sort_keys=True))
 PY
 python3 - <<'PY' > /artifacts/runtime-versions.json
+import importlib.metadata
 import json
+from pathlib import Path
+
 import torch
 import triton
 import vllm
+
+source_root = Path('/opt/gpustack-z100-vllm')
+module_path = Path(vllm.__file__).resolve()
+distribution = importlib.metadata.distribution('vllm')
+metadata_root = Path(distribution.locate_file('')).resolve()
+if source_root not in module_path.parents:
+    raise SystemExit(f'vLLM module escapes source root: {{module_path}}')
+if metadata_root != source_root:
+    raise SystemExit(f'vLLM metadata escapes source root: {{metadata_root}}')
 
 print(
     json.dumps(
@@ -87,6 +101,9 @@ print(
             'torch': torch.__version__,
             'triton': triton.__version__,
             'vllm': vllm.__version__,
+            'vllm_distribution': distribution.version,
+            'vllm_metadata_root': str(metadata_root),
+            'vllm_module_path': str(module_path),
         }},
         indent=2,
         sort_keys=True,
@@ -420,6 +437,16 @@ def cleanup_script(config: Config) -> str:
     build = shlex.quote(str(config.remote_build))
     build_temp = shlex.quote(str(config.remote_build_temp))
     return f'''{base_cleanup}
+for _ in $(seq 1 30); do
+  if ! pgrep -af '[d]ocker build.*z100l-source-build|[s]etup.py build_ext.*gfx906|[t]riton-gfx906-src' >/dev/null; then
+    break
+  fi
+  sleep 1
+done
+if pgrep -af '[d]ocker build.*z100l-source-build|[s]etup.py build_ext.*gfx906|[t]riton-gfx906-src' >/dev/null; then
+  printf 'STOP: source-build processes did not converge\\n' >&2
+  exit 1
+fi
 for path in {build_temp}; do
   if [ -e "$path" ] || [ -L "$path" ]; then
     test -d "$path" && test ! -L "$path"

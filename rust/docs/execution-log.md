@@ -10062,3 +10062,33 @@
   `CMAKE_ARGS=-DHSA_HEADER=/opt/dtk/.hyhal/include`传给CMake；不修改厂商配置或冻结源码。保留约
   119.7 GB的已验证隔离缓存，将构建前空间门调整为120 GB，构建后40 GB门保持不变。当前停止点为
   `source_build_fix_validation_pending`；formal attempt 9不得自动启动。
+
+### 2026-12-09：D396 source-build formal attempt 9 Python 3.10源码布局
+
+- 正式入口：D395提交`a1b6de92aa80e2b091347c1d120dc7f4e499ec56`通过六段self-test；preflight a12
+  证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-preflight-20261209-a12`，
+  manifest文件SHA-256为`fe741ea2a1b071ee7b97fb5de403a67beb4acbed2f70acc8ac833d282768396f`。
+  用户批准attempt 9后，一次性授权绑定该HEAD、stage和a12身份并在写窗口入口消费。
+- 已验证路径：构建日志包含`CMAKE_ARGS=-DHSA_HEADER=/opt/dtk/.hyhal/include`及真实
+  `-I/opt/dtk/.hyhal/include`编译参数，完整越过attempt 8的`HSA_HEADER-NOTFOUND`。vLLM的55个目标
+  全部完成编译和链接，生成`_C.abi3.so`、`_C_stable_libtorch.abi3.so`、
+  `_moe_C_stable_libtorch.abi3.so`、`_rocm_C.abi3.so`和cumem allocator，并安装本地
+  `triton_kernels`。这证明D395、固定Triton/LLVM、DTK运行库路径及离线源码链路共同有效。
+- 失败裁决：扩展编译成功后的`python3 -m pip install --no-build-isolation --no-deps .`拒绝Python
+  3.10.12，错误为`Package 'vllm' requires a different Python: 3.10.12 not in '<3.15,>=3.11'`。冻结源码
+  `pyproject.toml`确实声明Python 3.11以上，但同一提交的README和BUILD明确规定DTK 26.04轮子只有
+  cp310，并给出`setup.py build_ext --inplace + PYTHONPATH`生产方案；因此本次不是编译、网络、
+  HSA、Triton或DCU故障。
+- 证据与恢复：formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-20261209-a9`，manifest
+  文件SHA-256为`383f747dc9340b4f5cd9d7fe3492b9f93b5f618a3a46f8fca1141af9c8fa751d`；
+  `source-build.exit=1`、cleanup为0，但首次正式post-audit因进程收敛时序返回1，因此最终裁决为
+  `FAIL/post_audit/window_entered=true`。独立watchdog PASS，其manifest文件SHA-256为
+  `6f621dff461bcab99f72e1855b54cc76d8868cd7c6e8a54743b62901c2de8d63`。主Docker前后快照逐字相等，
+  SHA-256均为`da9ca2d7dd745581978072ad20d44d57fed70c4e1bebb1ceb72250d57a1f24ff`。稍后重跑完全相同的只读
+  post-audit返回0，确认依赖锁哈希通过、最终build/temp/run目录均不存在、相关进程和mount为0，
+  `/data`可用130,559,819,776字节；该重检证明恢复完成，但不改变formal FAIL裁决。
+- D396修复：删除vLLM源码的pip安装步骤，改为源码树、`egg-info`和标准CLI包装入口，并在构建及最终
+  artifact审计中固定验证命令、模块与元数据来源；cleanup新增30秒有界自然收敛等待，超时仍失败关闭。
+  当前停止点为`source_build_fix_validation_pending`；formal attempt 10不得自动启动。

@@ -2418,3 +2418,19 @@ D395在vLLM构建层显式验证真实`hsa.h`，并通过setup.py原生支持的
 同步106；最终治理HEAD必须运行新的正式只读preflight。只有该门PASS并取得同一固定stage的新一次性
 明确授权后，才能执行formal attempt 9。attempt 8授权已经消费且不得复用，本步骤仍不授权DCU运行或
 后续四级推理诊断。
+
+D395提交`a1b6de92`同步106并通过最终只读preflight a12后，formal attempt 9把真实HSA头目录传入
+vLLM CMake，成功编译并链接全部55个gfx906扩展目标，证明DTK HSA发现问题已经解决。随后额外的
+`pip install .`因冻结源码`pyproject.toml`要求Python 3.11以上而拒绝基础镜像的Python 3.10；同一源码
+分支的README、BUILD和DTK cp310轮子却明确把Python 3.10与源码树运行定义为生产路径。
+
+D396保留已成功的`setup.py build_ext --inplace`，用`setup.py egg_info`提供本地版本元数据，并通过
+`PYTHONPATH`和`/usr/local/bin/vllm`标准包装入口运行冻结源码；构建和最终审计都必须证明CLI可用、
+模块路径与元数据根没有逃逸。不得使用`--ignore-requires-python`或修改第三方源码。attempt 9首次正式
+post-audit还暴露了cleanup之后的短暂进程收敛竞态；cleanup增加最多30秒的精确等待，但不扩大停止或
+删除范围，最终零残留审计保持不变。
+
+当前状态为`source_build_fix_validation_pending`。先完成格式、生成计划和六段self-test，再提交、推送并
+同步106；最终治理HEAD必须运行全新的正式只读preflight。只有该门PASS并取得固定stage
+`M8-ACC.5H-Z100L-gfx906-offline-source-build`的新一次性明确授权后，才能执行formal attempt 10。
+attempt 9授权已消费且不得复用，本步骤仍不授权DCU运行或后续四级推理诊断。

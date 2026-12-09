@@ -63,10 +63,19 @@ RUN . /opt/dtk/env.sh >/dev/null 2>&1 && \\
     test -f /opt/dtk/.hyhal/include/hsa/hsa.h && \\
     export CMAKE_ARGS="-DHSA_HEADER=/opt/dtk/.hyhal/include" && \\
     python3 setup.py build_ext --inplace && \\
-    python3 -m pip install --no-build-isolation --no-deps .
+    python3 setup.py egg_info --egg-base .
+
+RUN printf '%s\\n' \\
+      '#!/usr/bin/env bash' \\
+      'set -o errexit -o nounset -o pipefail' \\
+      'exec python3 -m vllm.entrypoints.cli.main "$@"' \\
+      > /usr/local/bin/vllm && \\
+    chmod 0755 /usr/local/bin/vllm
 
 RUN . /opt/dtk/env.sh >/dev/null 2>&1 && \\
-    python3 -c "import torch, triton, vllm; print(torch.__version__, triton.__version__, vllm.__version__)" && \\
+    test "$(command -v vllm)" = /usr/local/bin/vllm && \\
+    vllm --help >/dev/null && \\
+    python3 -c "import importlib.metadata as m, pathlib, torch, triton, vllm; root=pathlib.Path('/opt/gpustack-z100-vllm'); module=pathlib.Path(vllm.__file__).resolve(); metadata=pathlib.Path(m.distribution('vllm').locate_file('')).resolve(); assert root in module.parents; assert metadata == root; print(torch.__version__, triton.__version__, vllm.__version__, m.version('vllm'))" && \\
     find vllm -maxdepth 1 -type f -name '*.so' -print -exec sha256sum {{}} \\;
 
 ENTRYPOINT []

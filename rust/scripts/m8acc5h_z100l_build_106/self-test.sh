@@ -104,6 +104,13 @@ assert plan['rocm_smi_library_path'] == '/opt/dtk/.hyhal/rocm_smi/lib'
 assert plan['hsa_header_path'] == '/opt/dtk/.hyhal/include'
 assert 'test -f /opt/dtk/.hyhal/include/hsa/hsa.h' in dockerfile
 assert 'export CMAKE_ARGS="-DHSA_HEADER=/opt/dtk/.hyhal/include"' in dockerfile
+assert 'python3 setup.py egg_info --egg-base .' in dockerfile
+assert 'python3 -m pip install --no-build-isolation --no-deps .' not in dockerfile
+assert '> /usr/local/bin/vllm' in dockerfile
+assert 'exec python3 -m vllm.entrypoints.cli.main "$@"' in dockerfile
+assert 'test "$(command -v vllm)" = /usr/local/bin/vllm' in dockerfile
+assert 'vllm --help >/dev/null' in dockerfile
+assert "m.distribution('vllm').locate_file('')" in dockerfile
 assert plan['triton_kernels_commit'] == config.triton_kernels_commit
 assert plan['triton_kernels_archive']['sha256'] == (
     config.triton_kernels_archive_sha256
@@ -410,6 +417,9 @@ assert 'sbom.spdx.json' in build
 assert 'gfx906-files.txt' in build
 assert 'image.tar.gz' in build
 assert 'rm -rf --one-file-system' in cleanup
+assert 'for _ in $(seq 1 30)' in cleanup
+assert "if ! pgrep -af '[d]ocker build.*z100l-source-build" in cleanup
+assert 'sleep 1' in cleanup
 assert str(config.remote_lock) not in cleanup.split(
     'rm -rf --one-file-system'
 )[-1]
@@ -421,6 +431,11 @@ assert 'triton_llvm_archive_http=' in preflight
 assert 'triton_llvm_archive_bytes=' in preflight
 assert 'triton_kernels_commit_http=' in preflight
 assert 'triton_kernels_archive_http=' in preflight
+audit = source_runtime_tool.audit_command(config)
+assert 'test "$(command -v vllm)" = /usr/local/bin/vllm' in audit
+assert 'vllm --help > /artifacts/vllm-help.txt' in audit
+assert "importlib.metadata.distribution('vllm')" in audit
+assert "metadata_root != source_root" in audit
 plan_source = open(
     f'{sys.argv[1]}/source_build_preflight.py', encoding='utf-8'
 ).read()
