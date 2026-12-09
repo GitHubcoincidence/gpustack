@@ -2465,3 +2465,19 @@ D398在扩展编译完成后卸载公共`torchvision/torchaudio`，从同一冻�
 同步后，必须在最终HEAD运行全新正式只读preflight。只有该门PASS并取得固定stage
 `M8-ACC.5H-Z100L-gfx906-offline-source-build`的新一次性明确授权后，才能执行formal attempt 12。
 attempt 11授权已消费且不得复用，本步骤仍不授权DCU运行或后续四级推理诊断。
+
+D398提交`2fd817be`同步106并通过最终只读preflight a15后，formal attempt 12完整通过。冻结LLVM、
+Triton和vLLM在`--network=none`、零设备映射与独立dockerd边界内构建成功；text-only shim、标准
+`vllm --help`、295包SPDX SBOM和7个gfx906 ELF审计全部通过。镜像身份为
+`sha256:4948dcf6a7682a64ef758b82b32a327bb39a70c03d8548c089736d580b03f892`，压缩归档大小
+28,883,153,937字节，SHA-256为
+`b327f839556cbc2e86d3ae353754a7676901a14695bed020de5a348182a2cdde`。cleanup、post-audit、主Docker
+比较和watchdog均PASS，最终没有目标进程或临时运行目录残留。
+
+当前状态为`z100l_runner_image_accepted_dcu_diagnostic_preflight_pending`。下一阶段不再修改源码构建链，
+而是为已接受制品准备真实Z100L四级诊断：第一级验证归档、镜像元数据与无卡导入；第二级只映射一张
+空闲DCU验证Torch、DTK和Triton；第三级验证RMSNorm及固定自定义算子；第四级用已冻结的小型Qwen文本
+模型验证vLLM readiness、模型列表和最小推理。每一级必须失败即停，固定唯一DCU、容器名、镜像身份、
+watchdog、清理和主Docker比较。NumPy 2.2.6警告是该阶段需要观察的显式风险。新的只读preflight可以
+准备和执行，但镜像导入、DCU映射或推理运行必须绑定新固定stage并取得新的一次性明确授权；不得把
+attempt 12授权复用于设备诊断，也不得在此阶段接入Server或部署正式模型实例。

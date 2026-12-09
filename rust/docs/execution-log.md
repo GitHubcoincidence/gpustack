@@ -10148,3 +10148,40 @@
   `8d83b6ab30c529fdeeadd63c9dc6f921731ce9ac64f4e548ad21bf05412ded74`，在编译完成后移除不兼容
   公共Torch扩展并安装其text-only import surface；最终审计还要求任何真实`torchvision.ops`调用明确
   失败。当前停止点为`source_build_fix_validation_pending`；formal attempt 12不得自动启动。
+
+### 2026-12-09：D399 source-build formal attempt 12完整构建与制品导出
+
+- 正式入口：D398提交`2fd817be86e5229d942c9fd5d52fbdc3bbdba7f0`完成自测并同步106；最终只读
+  preflight a15证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-preflight-20261209-a15`，
+  manifest文件SHA-256为`69147730dd3466c5f65b884fb2b7a460e7f41f1cdef71f9aca239db795117b34`。
+  用户明确批准attempt 12后，一次性授权绑定该HEAD、固定stage和a15身份，并在正式写窗口入口消费。
+- 构建结果：固定LLVM的148个分片通过精确长度和整包SHA-256门，Docker build继续使用
+  `--network=none`、独立dockerd和零设备映射，并复用已验证重型编译缓存。D398的text-only
+  torchvision shim越过attempt 11的ABI失败点；最终镜像身份为
+  `sha256:4948dcf6a7682a64ef758b82b32a327bb39a70c03d8548c089736d580b03f892|amd64|linux`，
+  标准`vllm --help`成功。运行时固定为Torch 2.11.0、Triton 3.6.0及
+  `vllm 0.1.3+dtk2604`，模块与元数据均来自`/opt/gpustack-z100-vllm`；真实
+  `torchvision`和`torchaudio`分发均不存在。
+- 审计结果：最终SPDX SBOM记录295个包，7个ELF包含gfx906目标；shim版本、标记、插值枚举及
+  `torchvision.ops`失败关闭语义全部通过。NumPy 2.2.6兼容警告继续作为真实设备阶段风险记录，未在
+  已冻结依赖之外擅自调整。
+- 交付制品：镜像归档位于
+  `/data/gpustack-rust-worker/z100l-source-build/source-build/image.tar.gz`，大小
+  28,883,153,937字节，SHA-256为
+  `b327f839556cbc2e86d3ae353754a7676901a14695bed020de5a348182a2cdde`。逐文件清单
+  `/data/gpustack-rust-worker/z100l-source-build/source-build/artifact-files.sha256`自身
+  SHA-256为`22bdea5ef0936bf2d93f92ab68a0aad29e996705217219a281b95555c8a8dfee`，并包含相同归档哈希；
+  `.complete`标记存在，制品目录权限为`0700`且所有者为root。
+- 证据与恢复：formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-20261209-a12`，
+  manifest文件SHA-256为`04591c238684a3d4b08161cf14bdbec91987acdcc09187f5e85fb771ae07f6d1`；
+  `formal.exit`、`source-build.exit`、`cleanup.exit`、`post-audit.exit`、
+  `post-main-docker.exit`和`watchdog.exit`均为0。watchdog manifest文件SHA-256为
+  `6f621dff461bcab99f72e1855b54cc76d8868cd7c6e8a54743b62901c2de8d63`。主Docker前后快照逐字
+  相等，临时目录、run root和目标进程归零，最终构建后可用空间为93,810,618,368字节。导出期间空间
+  曾暂时低于最终40 GB门，但临时保存状态在正式cleanup中释放，最终验收值满足门槛。
+- 最终裁决：`PASS/none/window_entered=true`。该结果证明Z100L Runner可以离线构建、审计、归档和
+  完整回滚，不证明真实DCU执行已经通过。当前停止点为
+  `z100l_runner_image_accepted_dcu_diagnostic_preflight_pending`；下一步仅允许准备新的真实Z100L四级
+  诊断计划和只读preflight，未取得新的一次性授权前不得导入镜像、映射DCU或启动模型推理。
