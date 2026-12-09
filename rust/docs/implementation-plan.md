@@ -2434,3 +2434,18 @@ post-audit还暴露了cleanup之后的短暂进程收敛竞态；cleanup增加�
 同步106；最终治理HEAD必须运行全新的正式只读preflight。只有该门PASS并取得固定stage
 `M8-ACC.5H-Z100L-gfx906-offline-source-build`的新一次性明确授权后，才能执行formal attempt 10。
 attempt 9授权已消费且不得复用，本步骤仍不授权DCU运行或后续四级推理诊断。
+
+D396提交`9280ac53`同步106并通过最终只读preflight a13后，formal attempt 10再次完成55个gfx906
+扩展目标，且源码树`egg-info`与标准CLI包装入口都生成成功，证明Python版本元数据安装问题已消除。
+首个`vllm --help`随后在Python 3.10标准库缺少`typing.Never`处失败。全源码扫描确认同一路径还依赖
+`Self`、`Required`、`NotRequired`和`assert_never`，因此不能只修复第一个报错。
+
+D397在独立`PYTHONPATH`首项增加最小`sitecustomize`：只对Python标准库缺失的五个符号，从冻结锁中的
+`typing_extensions 4.16.0`补齐，并在构建和最终镜像审计中逐一校验对象身份。该方案不修改冻结第三方
+源码，不覆盖Python 3.11以上原生实现，也不改变NumPy、Torch、Triton、网络或设备边界。NumPy 2.2.6
+警告保留为后续真实DCU运行门的显式风险，不在本次构建阶段擅自调整。
+
+当前状态为`source_build_fix_validation_pending`。完成格式、生成计划和六段self-test、提交推送及106
+同步后，必须在最终HEAD运行全新正式只读preflight。只有该门PASS并取得固定stage
+`M8-ACC.5H-Z100L-gfx906-offline-source-build`的新一次性明确授权后，才能执行formal attempt 11。
+attempt 10授权已消费且不得复用，本步骤仍不授权DCU运行或后续四级推理诊断。

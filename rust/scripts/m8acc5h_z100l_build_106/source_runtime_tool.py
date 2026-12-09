@@ -28,6 +28,15 @@ def audit_command(config: Config) -> str:
 command -v file >/dev/null
 command -v readelf >/dev/null
 test "$(command -v vllm)" = /usr/local/bin/vllm
+python3 - <<'PY'
+import typing
+import typing_extensions
+
+names = ('Never', 'Self', 'Required', 'NotRequired', 'assert_never')
+for name in names:
+    if getattr(typing, name) is not getattr(typing_extensions, name):
+        raise SystemExit(f'typing compatibility identity drifted: {{name}}')
+PY
 vllm --help > /artifacts/vllm-help.txt
 python3 -m pip list --format=json > /artifacts/python-packages.json
 python3 - <<'PY' > /artifacts/sbom.spdx.json

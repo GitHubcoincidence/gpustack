@@ -1653,3 +1653,9 @@ M8-A.1现有行为特征测试；不得跳到统一入口、CLI删除、Dockerfi
 | ID | 决策项 | 已接受方案 | 理由 |
 |---|---|---|---|
 | D396 | 编译后的vLLM按源码树运行而不执行wheel安装 | 保留`python3 setup.py build_ext --inplace`，随后仅用`python3 setup.py egg_info --egg-base .`生成CLI版本查询所需的本地元数据；不得使用`pip install .`、`--ignore-requires-python`或修改冻结源码的`pyproject.toml`。镜像继续把`/opt/gpustack-z100-vllm`置于`PYTHONPATH`，并以`/usr/local/bin/vllm`包装标准`python3 -m vllm.entrypoints.cli.main`入口。构建层及最终审计必须验证`vllm --help`成功、模块文件和分发元数据均来自冻结源码根。cleanup在删除临时目录前最多等待30秒让精确source-build进程自然收敛，超时仍失败关闭，不新增杀进程范围。 | formal attempt 9证明D395有效：HSA头目录进入真实编译参数，vLLM全部55个目标完成编译和链接；失败发生在之后的`pip install .`，因为冻结分支的`pyproject.toml`声明Python `>=3.11,<3.15`，而同一分支的README、BUILD及DTK cp310轮子明确要求Python 3.10并推荐`build_ext --inplace + PYTHONPATH`生产运行。源码树方案遵循该分支实际部署契约，避免绕过元数据约束。attempt 9的首次正式post-audit因进程收敛时序返回FAIL，稍后执行完全相同的只读审计已PASS；增加有界等待可消除竞态而不减弱最终零残留门。attempt 9保持FAIL，formal attempt 10仍需新HEAD、新preflight和新的明确授权。 |
+
+## 2026-12-09 M8-ACC.5H Python 3.10 typing兼容层
+
+| ID | 决策项 | 已接受方案 | 理由 |
+|---|---|---|---|
+| D397 | 用最小`sitecustomize`补齐Python 3.10缺失的typing符号 | 在独立目录`/opt/gpustack-python-compat`生成`sitecustomize.py`，仅当标准库缺少符号时，从已锁定且带哈希的`typing_extensions==4.16.0`补入`Never`、`Self`、`Required`、`NotRequired`和`assert_never`；把该目录置于`PYTHONPATH`首位。不得逐文件改写冻结第三方源码，也不得覆盖Python 3.11以上已存在的标准库实现。Docker构建层和最终镜像审计必须验证五个`typing`符号与`typing_extensions`对象逐一同一，并继续要求标准`vllm --help`通过。NumPy 2.2.6警告记录为后续真实DCU运行风险，本决策不改变其已冻结依赖。 | formal attempt 10再次完成全部55个gfx906扩展目标，`egg_info`和标准CLI包装均生成成功；首个`vllm --help`在`vllm/utils/import_utils.py`的`from typing import Never`处失败。源码全量静态扫描确认Python 3.10还缺少`Self`、`Required`、`NotRequired`和`assert_never`，且这些符号在多个CLI/配置模块直接导入；锁中已有`typing_extensions 4.16.0`。集中式只补缺失符号比修改几十个第三方文件更小、更可审计，并保持Python 3.11以上行为不变。attempt 10保持FAIL且cleanup、post-audit、主Docker比较和watchdog均PASS；formal attempt 11仍需新HEAD、新preflight和新的明确授权。 |

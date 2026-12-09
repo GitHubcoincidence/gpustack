@@ -102,12 +102,27 @@ assert plan['triton_codegen_backends'] == ['nvidia', 'amd']
 assert plan['vllm_build_shell'] == '/bin/bash -c'
 assert plan['rocm_smi_library_path'] == '/opt/dtk/.hyhal/rocm_smi/lib'
 assert plan['hsa_header_path'] == '/opt/dtk/.hyhal/include'
+assert plan['python310_typing_compat'] == [
+    'Never',
+    'Self',
+    'Required',
+    'NotRequired',
+    'assert_never',
+]
 assert 'test -f /opt/dtk/.hyhal/include/hsa/hsa.h' in dockerfile
 assert 'export CMAKE_ARGS="-DHSA_HEADER=/opt/dtk/.hyhal/include"' in dockerfile
 assert 'python3 setup.py egg_info --egg-base .' in dockerfile
 assert 'python3 -m pip install --no-build-isolation --no-deps .' not in dockerfile
 assert '> /usr/local/bin/vllm' in dockerfile
 assert 'exec python3 -m vllm.entrypoints.cli.main "$@"' in dockerfile
+assert '> /opt/gpustack-python-compat/sitecustomize.py' in dockerfile
+assert 'import typing_extensions' in dockerfile
+assert 'if not hasattr(typing, _name):' in dockerfile
+assert 'setattr(typing, _name, getattr(typing_extensions, _name))' in dockerfile
+assert (
+    'ENV PYTHONPATH=/opt/gpustack-python-compat:/opt/triton-gfx906:'
+    '/opt/gpustack-z100-vllm'
+) in dockerfile
 assert 'test "$(command -v vllm)" = /usr/local/bin/vllm' in dockerfile
 assert 'vllm --help >/dev/null' in dockerfile
 assert "m.distribution('vllm').locate_file('')" in dockerfile
@@ -434,6 +449,8 @@ assert 'triton_kernels_archive_http=' in preflight
 audit = source_runtime_tool.audit_command(config)
 assert 'test "$(command -v vllm)" = /usr/local/bin/vllm' in audit
 assert 'vllm --help > /artifacts/vllm-help.txt' in audit
+assert "names = ('Never', 'Self', 'Required', 'NotRequired', 'assert_never')" in audit
+assert 'typing compatibility identity drifted' in audit
 assert "importlib.metadata.distribution('vllm')" in audit
 assert "metadata_root != source_root" in audit
 plan_source = open(

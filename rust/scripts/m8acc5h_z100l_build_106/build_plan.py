@@ -54,7 +54,18 @@ RUN cd /opt/triton-gfx906-src && \\
 
 COPY triton-kernels-source/ /opt/triton-kernels-source/
 
-ENV PYTHONPATH=/opt/triton-gfx906:/opt/gpustack-z100-vllm
+RUN install -d -m 0755 /opt/gpustack-python-compat && \\
+    printf '%s\\n' \\
+      'import typing' \\
+      'import typing_extensions' \\
+      '' \\
+      'for _name in ("Never", "Self", "Required", "NotRequired", "assert_never"):' \\
+      '    if not hasattr(typing, _name):' \\
+      '        setattr(typing, _name, getattr(typing_extensions, _name))' \\
+      'del _name' \\
+      > /opt/gpustack-python-compat/sitecustomize.py
+
+ENV PYTHONPATH=/opt/gpustack-python-compat:/opt/triton-gfx906:/opt/gpustack-z100-vllm
 ENV LD_LIBRARY_PATH=/opt/dtk/.hyhal/rocm_smi/lib:$LD_LIBRARY_PATH
 ENV TRITON_KERNELS_SRC_DIR=/opt/triton-kernels-source/python/triton_kernels/triton_kernels
 SHELL ["/bin/bash", "-c"]
@@ -74,6 +85,7 @@ RUN printf '%s\\n' \\
 
 RUN . /opt/dtk/env.sh >/dev/null 2>&1 && \\
     test "$(command -v vllm)" = /usr/local/bin/vllm && \\
+    python3 -c "import typing, typing_extensions; names=('Never','Self','Required','NotRequired','assert_never'); assert all(getattr(typing, name) is getattr(typing_extensions, name) for name in names)" && \\
     vllm --help >/dev/null && \\
     python3 -c "import importlib.metadata as m, pathlib, torch, triton, vllm; root=pathlib.Path('/opt/gpustack-z100-vllm'); module=pathlib.Path(vllm.__file__).resolve(); metadata=pathlib.Path(m.distribution('vllm').locate_file('')).resolve(); assert root in module.parents; assert metadata == root; print(torch.__version__, triton.__version__, vllm.__version__, m.version('vllm'))" && \\
     find vllm -maxdepth 1 -type f -name '*.so' -print -exec sha256sum {{}} \\;
@@ -108,6 +120,13 @@ def plan_value(config: Config) -> Dict[str, Any]:
         'vllm_build_shell': '/bin/bash -c',
         'rocm_smi_library_path': '/opt/dtk/.hyhal/rocm_smi/lib',
         'hsa_header_path': '/opt/dtk/.hyhal/include',
+        'python310_typing_compat': [
+            'Never',
+            'Self',
+            'Required',
+            'NotRequired',
+            'assert_never',
+        ],
         'max_jobs': config.max_jobs,
         'build_memory_bytes': config.build_memory_bytes,
         'source_acquisition_network': (

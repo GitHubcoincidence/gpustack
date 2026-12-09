@@ -10092,3 +10092,31 @@
 - D396修复：删除vLLM源码的pip安装步骤，改为源码树、`egg-info`和标准CLI包装入口，并在构建及最终
   artifact审计中固定验证命令、模块与元数据来源；cleanup新增30秒有界自然收敛等待，超时仍失败关闭。
   当前停止点为`source_build_fix_validation_pending`；formal attempt 10不得自动启动。
+
+### 2026-12-09：D397 source-build formal attempt 10 Python 3.10 typing兼容
+
+- 正式入口：D396提交`9280ac531df8e7b29beb59c85cdab3575341ef52`通过六段self-test；preflight a13
+  证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-preflight-20261209-a13`，
+  manifest文件SHA-256为`f3daa6f5874dd43965dd92986ca537d48859ea6da992fb8cece1108969a78949`。
+  用户批准attempt 10后，一次性授权绑定该HEAD、stage和a13身份并在写窗口入口消费。
+- 已验证路径：固定LLVM归档的148个分片完成精确长度和整包SHA-256门；Docker build保持
+  `--network=none`、12 GiB内存、`MAX_JOBS=4`和零设备映射。D396删除源码pip安装后，vLLM再次完成
+  全部55个gfx906目标并复制四个主扩展、cumem allocator及本地`triton_kernels`；随后
+  `setup.py egg_info --egg-base .`成功生成本地元数据，`/usr/local/bin/vllm`包装入口也成功生成。
+- 失败裁决：镜像构建的首个`vllm --help`导入`vllm/utils/import_utils.py`时，Python 3.10.12无法从
+  标准库`typing`导入Python 3.11才提供的`Never`。冻结源码全量扫描进一步发现`Self`、`Required`、
+  `NotRequired`和`assert_never`也被多个运行模块直接从`typing`导入，而Python 3.10同样不提供。
+  结果为`FAIL/offline_source_build/window_entered=true`，不是gfx906编译、HSA、Triton、网络或DCU故障。
+  Torch同时打印“NumPy 1.x编译模块运行于NumPy 2.2.6”的警告，但没有导致本次退出；源码ROCm测试锁
+  本身也选择NumPy 2.2.6，因此暂不改变依赖，留待真实设备运行门判断。
+- 证据与恢复：formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-offline-source-build-20261209-a10`，manifest
+  文件SHA-256为`7255983333fca06f24daa13341d5d9ee4e33bac4c4c384c4f67b603c9baf9749`；
+  `source-build.exit=1`，cleanup、post-audit和post-main-docker均为0。独立watchdog PASS，manifest
+  文件SHA-256为`6f621dff461bcab99f72e1855b54cc76d8868cd7c6e8a54743b62901c2de8d63`。
+  主Docker前后快照逐字相等；海光相关进程、临时context、run root和最终build目录均归零，`/data`
+  可用129,741,950,976字节。
+- D397修复：增加只补Python 3.10缺失符号的集中`sitecustomize`兼容层，来源固定为锁中的
+  `typing_extensions==4.16.0`；构建与最终镜像审计逐一验证五个符号的对象身份。当前停止点为
+  `source_build_fix_validation_pending`；formal attempt 11不得自动启动。
