@@ -2501,3 +2501,15 @@ data-root。复用前必须证明没有任何dockerd或mount占用它；daemon�
 随后只运行最终HEAD只读preflight；它会重新哈希约28.88 GB归档但不会启动daemon、导入镜像或使用
 DCU。只有preflight PASS并取得固定stage
 `M8-ACC.5H-Z100L-gfx906-runner-diagnostic-window`的新一次性明确授权后，才可运行四级正式诊断。
+
+D400提交`0b008a49`同步106并通过只读preflight a1后，formal attempt 1完整导入源码Runner归档。
+无卡元数据门和仅DCU0的Torch/Triton门通过；后者识别单张`Z100L`、HIP `6.3.26113`并得到固定
+向量和`33152.0`。RMSNorm阶段在构造CustomOp时因当前`VllmConfig`未设置而退出，尚未执行kernel，
+所以该结果只证明诊断探针不符合冻结fork的直接算子测试契约，不证明RMSNorm或镜像不兼容。Qwen阶段
+按失败即停规则未执行。cleanup、独立post-audit、DCU空闲和主Docker前后比较均PASS，一次性授权已退休。
+
+D401把RMSNorm构造与调用放入默认`VllmConfig`的`set_current_vllm_config`上下文，保持输入、参考实现、
+误差门、设备与模型均不变；self-test从禁止上下文改为强制验证该公开契约。当前状态为
+`z100l_source_diagnostic_probe_fix_validation_pending`。必须先完成格式、自测、提交推送、106同步和新
+只读preflight；formal attempt 2仍须用户对新HEAD和新preflight给出新的明确一次性授权，attempt 1授权
+不得复用。

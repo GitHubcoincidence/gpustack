@@ -1672,3 +1672,9 @@ M8-A.1现有行为特征测试；不得跳到统一入口、CLI删除、Dockerfi
 | ID | 决策项 | 已接受方案 | 理由 |
 |---|---|---|---|
 | D400 | 复用受保护源码构建缓存验证镜像归档并执行四级单DCU诊断 | 将现有`m8acc5h_z100l_106`诊断工具从公共vLLM 0.8.5候选改为D399接受的源码镜像。preflight同时冻结归档大小与SHA-256、制品清单、镜像ID/架构/展开大小、Qwen模型清单、DCU节点、主Docker基线和80 GB可用空间门；不得访问Registry。正式窗口复用`dtk26.04-z100l-source-build`隔离Docker data-root，要求精确镜像配置已存在且没有使用该data-root的dockerd或挂载，再流式执行`gzip -cd image.tar.gz | docker image load`验证归档可导入。随后依次运行无卡元数据、仅DCU0的Torch/Triton、RMSNorm数值对照及Qwen健康/模型列表/三次推理；前一级失败不得进入后一级。DCU1必须不可见且持续空闲，主Docker只读，cleanup保留构建缓存但删除精确容器和临时run root。 | 当前`/data`仅有约100.03 GB可用，而镜像展开大小为87.26 GB；另起空data-root会把空间压到不可接受水平。源码构建缓存仍占约122.96 GB并包含精确镜像配置，因此复用它既避免第二份展开层，又能通过重新读取完整28.88 GB归档验证交付物。若缓存镜像不存在则失败关闭，不以低空间重建。独立socket、exec-root、容器标签、端口23260和watchdog仍与主Docker隔离；缓存并发进程和mount均纳入前置及恢复门。 |
+
+## 2026-12-09 M8-ACC.5H Z100L直接CustomOp测试上下文
+
+| ID | 决策项 | 已接受方案 | 理由 |
+|---|---|---|---|
+| D401 | RMSNorm直接探针按冻结vLLM配置契约初始化 | 在RMSNorm探针中创建默认`VllmConfig`，通过`set_current_vllm_config`覆盖层构造、权重设置和一次前向调用；保留原确定性输入、Torch参考公式、误差容限、DCU0独占映射、DCU1拒绝注入及失败即停语义。该修复只纠正测试夹具，不修改Runner镜像或冻结第三方源码，也不把attempt 1提升为算子失败。 | formal attempt 1的Torch/Triton门通过，RMSNorm容器随后在`CustomOp.__init__`读取编译配置时因没有当前`VllmConfig`退出，kernel尚未执行。冻结fork的异常文本和`tests/conftest.py`都把默认配置上下文定义为直接测试CustomOp的必要条件。旧self-test反而禁止该上下文，与真实版本契约冲突；将其改为强制检查上下文既消除假阴性，又不改变数值验收标准。attempt 1保持FAIL且完整回滚；修复后仍需新HEAD、新preflight和新的一次性授权。 |

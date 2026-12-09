@@ -10209,3 +10209,30 @@
   主Docker漂移拒绝、设备隔离、cleanup生成脚本及推理响应语义。当前停止点为
   `z100l_source_diagnostic_final_head_preflight_pending`；先提交并同步106，再在最终HEAD执行全新只读
   preflight。该步骤仍不授权启动隔离dockerd、导入归档或使用DCU。
+
+### 2026-12-09：D401 Z100L源码Runner formal attempt 1探针初始化契约
+
+- 正式入口：D400提交`0b008a491c50eb6938af98feb129fdbaedf4a6f0`同步106；最终只读preflight
+  证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-source-diagnostic-preflight-20261209-a1`，
+  manifest文件SHA-256为`b2e897c62205ea37dbe3a7e66c5b68c1ceff5479ad10cbf2e50e153923113f02`。
+  用户明确批准后，一次性授权绑定该HEAD、固定stage和preflight身份，并在正式写窗口入口消费。
+- 已验证路径：完整读取28,883,153,937字节归档并通过隔离Docker恢复精确镜像ID；无卡元数据门固定
+  Torch `2.11.0`、Triton `3.6.0`、`vllm 0.1.3+dtk2604`及源码模块根。单DCU0
+  Torch/Triton门通过，设备计数为1、名称为`Z100L`、HIP为`6.3.26113`，确定性向量和为
+  `33152.0`。DCU1未注入且保持空闲。
+- 失败裁决：RMSNorm探针在构造`RMSNorm`时退出，错误为`Current vLLM config is not set`；尚未执行
+  RMSNorm kernel，也未进入Qwen服务阶段，因此不能据此裁决镜像、算子数值或模型推理不兼容。冻结
+  `sibadaaa/z100-vllm`源码的`CustomOp.dispatch_forward`在构造期读取当前`VllmConfig`，其自带
+  `default_vllm_config`测试夹具也用`VllmConfig()`和`set_current_vllm_config(...)`包裹直接算子测试。
+- 证据与恢复：formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-source-diagnostic-formal-20261209-a1`；
+  监督器记录formal退出1、post-audit退出0，一次性授权已退休。独立cleanup和post-audit均PASS，临时
+  运行树不存在，两张DCU均为0%/Normal，主Docker前后清单一致。formal manifest文件SHA-256为
+  `ccd28157e8e4e8dc8e101234211f69a7fd246141cdbbe7b6ba1f8b8fdbb5eaab`，watchdog cleanup manifest
+  文件SHA-256为`0b09ae5ce9ad000d85bdb8d0955d884cfc67409fc436db20f5e30905ddb05131`，
+  post-audit manifest文件SHA-256为`acc93dcc7d2fa8109860f9d6d35a52499e22eb8a3fc2cffefa54d4b170854af5`。
+- D401修复：探针在同一进程内按冻结源码公开契约创建默认`VllmConfig`上下文，并把RMSNorm构造、
+  权重设置和调用全部放在该上下文内；数值输入、参考公式、容差、设备隔离和四级顺序不变。当前停止点
+  为`z100l_source_diagnostic_probe_fix_validation_pending`；完成自测、提交、106同步和新只读preflight
+  后，formal attempt 2仍需新的明确一次性授权，不得复用attempt 1授权。

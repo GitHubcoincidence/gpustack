@@ -4,6 +4,7 @@
 import json
 
 import torch
+from vllm.config import VllmConfig, set_current_vllm_config
 from vllm.model_executor.layers.layernorm import RMSNorm
 
 
@@ -24,14 +25,14 @@ def main() -> None:
     torch.manual_seed(368)
     eps = 1e-6
     value = torch.randn(4, 128, device='cuda', dtype=torch.bfloat16)
-    layer = RMSNorm(128, eps=eps).to(device='cuda', dtype=torch.bfloat16)
-    with torch.no_grad():
-        layer.weight.copy_(
-            torch.linspace(
-                0.75, 1.25, 128, device='cuda', dtype=torch.bfloat16
+    # Direct CustomOp tests need the configuration context used by model loading.
+    with set_current_vllm_config(VllmConfig()):
+        layer = RMSNorm(128, eps=eps).to(device='cuda', dtype=torch.bfloat16)
+        with torch.no_grad():
+            layer.weight.copy_(
+                torch.linspace(0.75, 1.25, 128, device='cuda', dtype=torch.bfloat16)
             )
-        )
-        output = layer(value)
+            output = layer(value)
     torch.cuda.synchronize()
 
     if isinstance(output, tuple):

@@ -304,7 +304,8 @@ embedded_python = cleanup_script.split("python3 - <<'PY'\n", 1)[1].rsplit(
 compile(embedded_python, '<generated-cleanup>', 'exec')
 
 rmsnorm_source = config.probe_files()[1].read_text(encoding='utf-8')
-assert 'set_current_vllm_config' not in rmsnorm_source
+assert 'from vllm.config import VllmConfig, set_current_vllm_config' in rmsnorm_source
+assert 'with set_current_vllm_config(VllmConfig()):' in rmsnorm_source
 assert 'output = layer(value)' in rmsnorm_source
 PY
 
