@@ -28,16 +28,21 @@ from pathlib import Path, PurePosixPath
 sys.path.insert(0, sys.argv[1])
 from config import Config
 from cpu_reference_config import CpuReferenceConfig
+from differential_config import DifferentialConfig
 import cpu_reference_probe
 import cpu_reference_tool
+import differential_tool
+import natural_prompt_probe
 import preflight
 import runtime_tool
 import support
 
 config = Config()
 cpu_config = CpuReferenceConfig()
+diff_config = DifferentialConfig()
 plan = runtime_tool.plan_value(config)
 cpu_plan = cpu_reference_tool.plan_value(cpu_config)
+diff_plan = differential_tool.plan_value(diff_config)
 manifest = support.parse_manifest(config.model_manifest)
 assert len(manifest) == config.model_file_count
 assert config.image_id == (
@@ -75,6 +80,36 @@ assert '--device' not in cpu_plan['container_arguments']
 assert f'type=bind,src={cpu_config.model_path},dst=/models/qwen25,readonly' in (
     cpu_plan['container_arguments']
 )
+assert diff_config.vllm_port == 23264
+assert diff_config.preflight_stage.endswith('natural-differential-preflight')
+assert diff_config.authorization_stage.endswith('natural-differential-window')
+assert diff_config.result_stage.endswith('natural-differential')
+assert diff_plan['phases'] == [
+    'cpu-fp32-transformers-baseline',
+    'single-dcu-bf16-transformers-comparison',
+    'single-dcu-bf16-vllm-comparison',
+    'exact-cleanup-and-post-audit',
+]
+assert '--device' not in diff_plan['cpu_arguments']
+for path in diff_config.device_paths:
+    assert f'{path}:{path}:rwm' in diff_plan['dcu_arguments']
+natural_prompt_probe.validate_cases(
+    [
+        {'id': 'arithmetic', 'content': '4'},
+        {'id': 'capital', 'content': 'Paris'},
+    ]
+)
+try:
+    natural_prompt_probe.validate_cases(
+        [
+            {'id': 'arithmetic', 'content': '4'},
+            {'id': 'capital', 'content': 'London'},
+        ]
+    )
+except RuntimeError:
+    pass
+else:
+    raise SystemExit('natural prompt probe accepted a wrong answer')
 assert cpu_reference_probe.validate_content(' HYGON_OK\n') == 'HYGON_OK'
 try:
     cpu_reference_probe.validate_content('unrelated')
@@ -86,7 +121,11 @@ for wrapper in Path(sys.argv[1]).glob('*.sh'):
     source = wrapper.read_text(encoding='utf-8')
     if wrapper.name != 'self-test.sh':
         assert 'Z100L_V085' not in source
-        assert 'Z100L_SOURCE' in source or 'Z100L_CPU' in source
+        assert (
+            'Z100L_SOURCE' in source
+            or 'Z100L_CPU' in source
+            or 'Z100L_DIFF' in source
+        )
 preflight_source = (Path(sys.argv[1]) / 'preflight.py').read_text(encoding='utf-8')
 assert "stat -c '%F:%a:%u" not in preflight_source
 assert 'docker manifest inspect' not in preflight_source
@@ -342,7 +381,9 @@ python3 - "$SCRIPT_DIR" <<'PY'
 import sys
 
 sys.path.insert(0, sys.argv[1])
+import differential_tool
 import inference_probe
+import natural_prompt_probe
 
 calls = []
 
@@ -382,6 +423,46 @@ except RuntimeError as error:
     assert 'content mismatch' in str(error)
 else:
     raise SystemExit('semantic inference probe accepted unrelated text')
+
+cpu = {
+    'backend': 'transformers-cpu',
+    'cases': [
+        {
+            'content': '4',
+            'generated_token_ids': [19],
+            'id': 'arithmetic',
+        },
+        {
+            'content': 'Paris',
+            'generated_token_ids': [59604],
+            'id': 'capital',
+        },
+    ],
+}
+dcu = {
+    'backend': 'transformers-cuda',
+    'cases': [dict(case) for case in cpu['cases']],
+}
+http = {
+    'backend': 'vllm-http',
+    'cases': [
+        {'content': case['content'], 'id': case['id']}
+        for case in cpu['cases']
+    ],
+}
+differential_tool.compare_transformers_records(cpu, dcu)
+differential_tool.compare_http_record(cpu, http)
+record = differential_tool.parse_probe_record(
+    'diagnostic\n' + __import__('json').dumps(cpu) + '\n'
+)
+assert record == cpu
+dcu['cases'][1]['generated_token_ids'] = [1]
+try:
+    differential_tool.compare_transformers_records(cpu, dcu)
+except differential_tool.support.GateError as error:
+    assert 'token IDs diverged' in str(error)
+else:
+    raise SystemExit('differential accepted token drift')
 PY
 
 printf 'z100l_numpy1_self_test=PASS\n'
