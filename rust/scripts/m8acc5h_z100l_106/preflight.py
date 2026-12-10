@@ -4,7 +4,7 @@
 import argparse
 import re
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
 
 from config import Config
 import support
@@ -188,9 +188,14 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
     )
 
 
-def run_preflight(expected_head: str, evidence_path: Path) -> int:
+def run_preflight(
+    expected_head: str,
+    evidence_path: Path,
+    config: Optional[Config] = None,
+) -> int:
     """Validate read-only prerequisites and seal the evidence."""
-    config = Config()
+    if config is None:
+        config = Config()
     evidence = support.Evidence(evidence_path)
     status = 'STOP'
     failed_step = 'initialization'

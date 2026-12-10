@@ -27,12 +27,17 @@ from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, sys.argv[1])
 from config import Config
+from cpu_reference_config import CpuReferenceConfig
+import cpu_reference_probe
+import cpu_reference_tool
 import preflight
 import runtime_tool
 import support
 
 config = Config()
+cpu_config = CpuReferenceConfig()
 plan = runtime_tool.plan_value(config)
+cpu_plan = cpu_reference_tool.plan_value(cpu_config)
 manifest = support.parse_manifest(config.model_manifest)
 assert len(manifest) == config.model_file_count
 assert config.image_id == (
@@ -61,11 +66,27 @@ assert plan['vllm_environment'] == {
 assert config.preflight_stage.endswith('numpy1-bf16-semantic-diagnostic-preflight')
 assert config.authorization_stage.endswith('numpy1-bf16-semantic-diagnostic-window')
 assert config.result_stage.endswith('numpy1-bf16-semantic-diagnostic')
+assert cpu_config.preflight_stage.endswith('numpy1-cpu-reference-preflight')
+assert cpu_config.authorization_stage.endswith('numpy1-cpu-reference-window')
+assert cpu_config.result_stage.endswith('numpy1-cpu-reference')
+assert cpu_plan['devices'] == []
+assert cpu_plan['network'] == 'none'
+assert '--device' not in cpu_plan['container_arguments']
+assert f'type=bind,src={cpu_config.model_path},dst=/models/qwen25,readonly' in (
+    cpu_plan['container_arguments']
+)
+assert cpu_reference_probe.validate_content(' HYGON_OK\n') == 'HYGON_OK'
+try:
+    cpu_reference_probe.validate_content('unrelated')
+except RuntimeError:
+    pass
+else:
+    raise SystemExit('CPU reference accepted unrelated text')
 for wrapper in Path(sys.argv[1]).glob('*.sh'):
     source = wrapper.read_text(encoding='utf-8')
     if wrapper.name != 'self-test.sh':
         assert 'Z100L_V085' not in source
-        assert 'Z100L_SOURCE' in source
+        assert 'Z100L_SOURCE' in source or 'Z100L_CPU' in source
 preflight_source = (Path(sys.argv[1]) / 'preflight.py').read_text(encoding='utf-8')
 assert "stat -c '%F:%a:%u" not in preflight_source
 assert 'docker manifest inspect' not in preflight_source

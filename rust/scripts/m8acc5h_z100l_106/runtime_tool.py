@@ -9,7 +9,7 @@ import re
 import shlex
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from config import Config
 import support
@@ -776,9 +776,12 @@ def execute(args: argparse.Namespace) -> int:
     return exit_code
 
 
-def cleanup_command(args: argparse.Namespace) -> int:
+def cleanup_command(
+    args: argparse.Namespace, config: Optional[Config] = None
+) -> int:
     """Run an idempotent exact cleanup with its own evidence chain."""
-    config = Config()
+    if config is None:
+        config = Config()
     evidence = support.Evidence(args.evidence)
     status = 'FAIL'
     try:
@@ -800,9 +803,12 @@ def cleanup_command(args: argparse.Namespace) -> int:
     return return_code
 
 
-def post_audit(args: argparse.Namespace) -> int:
+def post_audit(
+    args: argparse.Namespace, config: Optional[Config] = None
+) -> int:
     """Prove temporary resources are gone and both DCUs are idle."""
-    config = Config()
+    if config is None:
+        config = Config()
     evidence = support.Evidence(args.evidence)
     status = 'FAIL'
     try:
