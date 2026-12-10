@@ -2740,3 +2740,24 @@ Server或Worker代理。D424收窄旧“可运行”结论，并冻结只增加`
 当前状态为`z100l_bf16_semantic_diagnostic_tool_verification_pending`。下一步提交a6名称和BF16诊断工具，
 同步106后运行完整离线质量门和全新只读preflight；preflight通过后仍须用户对独立BF16诊断stage明确
 授权。正式Managed attempt 6在语义根因修复前不得运行。
+
+实现HEAD`247f4627f6d2785bc76b7dea7789cf6ae3119e3d`通过完整Rust质量门和两套工具self-test；BF16语义
+preflight a1随后PASS，manifest文件SHA-256为
+`e50ba51034e1950b8099dcd8f85f846fac8ed6f1e563decd45a2fd2426ecff56`。用户确认独立窗口范围后，
+formal a1只启动隔离Docker和DCU0诊断容器，不创建任何Server资源。元数据、Torch/Triton、BF16 RMSNorm和
+vLLM readiness均通过；RMSNorm最大绝对/相对误差分别为0.015625/0.0078125，容器命令明确导出
+`VLLM_DCU_BF16=1`，引擎dtype保持`torch.bfloat16`。
+
+首个固定chat仍返回乱码`Polygon oceptar肥亭十条 QDialog出*tzieเก�ackle2iosing`，精确语义门正确拒绝，
+formal固定为`FAIL/vllm`，manifest文件SHA-256为
+`8f2307690db7fadb97fb389018c86e5d94569e2a80dc574e87e4ef2c3e35a2f0`。watchdog cleanup与独立
+post-audit均PASS，manifest文件SHA-256分别为
+`448612696020ff0232406827d034688c2e872275d87dccfb0d3889477d5e9514`和
+`a7125aa97baabbdd593aa1cc48944f9fef8245bd42c74157f40c68c7bba49dd5`；授权退休，进程、端口、容器、
+mount和临时目录归零，主Docker与两张DCU恢复基线。
+
+该结果排除“默认BF16转FP16是乱码充分根因”，但尚不能在Triton导入错误、rocBLASLt gfx906 code object、
+模型文件或chat模板之间归因。下一步提议使用同一镜像/模型做零设备CPU/FP32参考；工具只允许network none、
+零设备映射和只读模型挂载，精确`HYGON_OK`仍为门禁。当前状态为
+`z100l_cpu_reference_proposal_pending_review`；工具可先完成离线验证，但在用户确认、新最终HEAD preflight和
+一次性授权前不得启动CPU容器，也不得修改Runner计算栈或运行Managed attempt 6。

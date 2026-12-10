@@ -128,3 +128,13 @@ FP32 Torch参考实现比较。最大误差必须满足`atol=0.03`、`rtol=0.03`
 `VLLM_DCU_BF16=1`，并使用3.4的精确chat标记。容器、端口、目录、owner label和授权stage使用独立
 BF16语义诊断身份，不创建Server Cluster、Worker或Model。该结果只区分“默认BF16转FP16”是否为乱码
 必要条件；通过后仍须把相同环境纳入Rust Worker Managed门，失败则继续隔离Triton和BLAS路径。
+
+该单变量诊断已经以正式FAIL封存：vLLM明确保持`torch.bfloat16`，BF16 RMSNorm数值门通过，但首个chat
+仍返回乱码。因此默认BF16转FP16不是乱码的充分根因，不能通过把`VLLM_DCU_BF16=1`注入Worker来宣称
+修复。Triton目标API不匹配和rocBLASLt缺少gfx906 code object继续作为候选，但在改动计算栈前应先用
+同一镜像和模型执行零设备CPU/FP32参考，排除模型文件及chat模板问题。
+
+CPU参考草案使用独立容器、owner label、端口保留位、运行目录和授权stage；容器网络为`none`，不得映射
+任何KFD、MKFD或DRM节点，只读挂载同一模型并用Transformers 5.19.0加载FP32权重。固定提示仍须精确生成
+`HYGON_OK`。该工具的实现与只读验证不授权启动容器；实际运行必须在方案获用户确认后重新绑定最终HEAD、
+preflight清单和一次性授权。

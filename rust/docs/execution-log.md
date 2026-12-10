@@ -10764,3 +10764,26 @@
   `HYGON_OK`；使用独立端口23262、容器、目录、stage和证据链，不创建Server资源。
 - 当前停止点为`z100l_bf16_semantic_diagnostic_tool_verification_pending`。下一步完成离线自测、提交、同步
   和全新只读preflight；真实Docker/DCU诊断仍须新的明确一次性授权，Managed attempt 6暂不运行。
+
+### 2026-12-10：BF16语义单变量诊断失败并完整恢复
+
+- a6资源名与BF16工具提交`cbd5aca0`、`4995bee8`及治理提交`247f4627`同步106后，完整质量门通过。
+  BF16语义preflight a1为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-bf16-semantic-preflight-20261210-a1`，
+  manifest文件SHA-256为`e50ba51034e1950b8099dcd8f85f846fac8ed6f1e563decd45a2fd2426ecff56`。
+- 用户确认只使用DCU0、不创建Server资源并由watchdog完整回滚的范围后运行formal a1。无卡元数据、
+  Torch/Triton、BF16 RMSNorm及vLLM readiness均通过；RMSNorm最大绝对误差0.015625、最大相对误差
+  0.0078125。容器命令在`exec vllm`前导出`VLLM_DCU_BF16=1`和skinny GEMM开关，引擎日志确认dtype为
+  `torch.bfloat16`，没有再发生BF16转FP16。
+- 首个chat响应为乱码`Polygon oceptar肥亭十条 QDialog出*tzieเก�ackle2iosing`，精确`HYGON_OK`门在
+  `vllm-inference`拒绝。formal保持`FAIL/vllm`，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-bf16-semantic-formal-20261210-a1`，
+  manifest文件SHA-256为`8f2307690db7fadb97fb389018c86e5d94569e2a80dc574e87e4ef2c3e35a2f0`。
+- 自动cleanup后watchdog幂等cleanup与独立post-audit均PASS，manifest文件SHA-256分别为
+  `448612696020ff0232406827d034688c2e872275d87dccfb0d3889477d5e9514`和
+  `a7125aa97baabbdd593aa1cc48944f9fef8245bd42c74157f40c68c7bba49dd5`。三份清单独立复算通过，授权文件
+  已退休；目标进程、23262监听、容器、mount及临时目录归零，主Docker未变，两张DCU恢复Normal/0%。
+- 该结果排除默认BF16转FP16是充分根因。Triton仍因缺少`is_hip_gfx1250`导入失败，rocBLASLt仍找不到
+  gfx906 code object；但修改计算栈前先提议同镜像、同模型的零设备CPU/FP32参考，以区分模型/tokenizer与
+  DCU计算路径。CPU工具只做离线实现，实际容器仍须用户确认方案、最终HEAD preflight和新授权。
+- 当前停止点为`z100l_cpu_reference_proposal_pending_review`；Managed attempt 6继续禁止运行。
