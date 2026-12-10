@@ -2584,3 +2584,10 @@ formal attempt 7已完整通过零设备兼容层构建。候选镜像ID为
 self-test，再提交并同步106，在最终HEAD上运行新的只读preflight。只有preflight PASS且用户对该HEAD、
 manifest和`M8-ACC.5H-Z100L-numpy1-runner-diagnostic-window`给出新的一次性明确授权后，才能启动隔离
 Docker、映射DCU0或运行模型；该授权不包含Managed部署。
+
+formal attempt 1已通过无卡元数据、单DCU0 Torch/Triton和RMSNorm数值门。Qwen权重完整加载后，首次
+dummy forward在通用ROCm skinny GEMM条件求值时因未绑定`on_gfx950()`失败；源码同时证明gfx906并不
+属于该优化支持范围。D409不改镜像和源码，只在Z100 vLLM启动环境显式设置
+`VLLM_ROCM_USE_SKINNY_GEMM=0`，让运行继续使用已验证的gfx906路径。当前状态为
+`z100l_numpy1_skinny_gemm_runtime_fix_validation_pending`；完成工具验证、提交、106同步和新只读preflight
+后，formal attempt 2仍须绑定新HEAD和manifest的新一次性明确授权。

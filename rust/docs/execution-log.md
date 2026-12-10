@@ -10429,3 +10429,30 @@
   最终HEAD只读preflight、启动隔离Docker或访问DCU。
 - 当前停止点为`z100l_numpy1_diagnostic_tooling_commit_pending`。下一步仅允许提交精确文件、同步106并
   执行只读preflight；真实诊断须等待绑定最终HEAD与preflight manifest的新一次性明确授权。
+
+### 2026-12-10：NumPy1四级诊断formal attempt 1定位skinny GEMM启动缺陷
+
+- 工具提交`bfb8b6e1`同步106并通过Linux五段self-test；只读preflight a1为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-diagnostic-preflight-20261210-a1`，
+  manifest文件SHA-256为`40ae5e1ee1cefee8d485266644428a130ae79cf6040f80a89a0060eb8596b3f2`。两张
+  DCU均为0%/Normal，候选artifact、隔离缓存镜像、模型、主Docker和零残留门全部通过。用户确认上一条
+  完整授权范围后，一次性授权绑定该HEAD、manifest和固定stage并在正式入口消费。
+- 无卡元数据、单DCU0 Torch/Triton和RMSNorm门通过。Torch识别唯一Z100L、HIP `6.3.26113`、Triton
+  `3.6.0`并得到向量和`33152.0`；RMSNorm BF16最大绝对/相对误差为`0.015625`/`0.0078125`。Qwen
+  safetensors权重完整加载，模型占用约0.93 GiB，说明NumPy ABI、权重文件、基础DCU执行和CustomOp
+  不再是当前阻断。
+- vLLM在首次dummy forward进入`rocm_unquantized_gemm_impl`时以
+  `NameError: name 'on_gfx950' is not defined`退出，健康接口未就绪，模型列表和三次推理按失败即停未执行。
+  只读overlay源码审计确认实际`utils.py` SHA-256为
+  `b8b113e75a4ad575fcc217eb90be733150e37152cece9dd54229d282be2ae390`：默认
+  `VLLM_ROCM_USE_SKINNY_GEMM=True`，实际函数引用`on_gfx950/on_gfx1x/on_gfx11`，但相关导入只存在于
+  另一个函数的局部作用域。gfx906对这些架构判断均应为false。
+- formal结果为`FAIL/vllm/window_entered=true`，证据manifest文件SHA-256为
+  `6dab552e959700d1d8564fb84d63a0a92b64320fb5d70164445b16efb066c9b8`。自动cleanup无错误；watchdog
+  幂等cleanup PASS，manifest文件SHA-256为`3fe0418c911426e7682afb7cd4fc601b2b90b089e9ed5d8c2faa202fda6ecffe`；
+  独立post-audit PASS，manifest文件SHA-256为
+  `ee6b42a85a9e47b0e5f0697f19b7df7f74456838cc26b0282c188307c819e561`。授权已退休，主Docker、两张DCU、
+  端口、进程、mount和临时目录均恢复。
+- D409把Z100诊断的vLLM环境固定为`VLLM_ROCM_USE_SKINNY_GEMM=0`，不改候选镜像、源码或验收门。
+  当前停止点为`z100l_numpy1_skinny_gemm_runtime_fix_validation_pending`；完成验证、提交、106同步和新
+  preflight前不得重试真实DCU诊断。

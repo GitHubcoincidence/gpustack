@@ -137,6 +137,7 @@ def plan_value(config: Config) -> Dict[str, Any]:
             'path': str(config.model_path),
             'served_name': config.served_model_name,
         },
+        'vllm_environment': config.vllm_environment,
         'phases': [
             'numpy1-image-metadata-without-DCU',
             'single-DCU-Torch-and-Triton',
@@ -502,8 +503,13 @@ def rmsnorm_phase(config: Config, evidence: support.Evidence) -> None:
 def vllm_phase(config: Config, evidence: support.Evidence) -> None:
     """Start vLLM, prove readiness, and issue three deterministic completions."""
     name = f'{config.container_prefix}-vllm'
+    environment = ' '.join(
+        f'{key}={shlex.quote(value)}'
+        for key, value in sorted(config.vllm_environment.items())
+    )
     command = (
         device_contract(config)
+        + f'\nexport {environment}'
         + '\nexec vllm serve /models/qwen25 '
         + f'--host 127.0.0.1 --port {config.vllm_port} '
         + f'--served-model-name {config.served_model_name} '

@@ -54,6 +54,7 @@ assert plan['candidate_image']['id'] == config.image_id
 assert plan['candidate_image']['source'] == (
     'verified persistent isolated Docker cache'
 )
+assert plan['vllm_environment'] == {'VLLM_ROCM_USE_SKINNY_GEMM': '0'}
 assert config.preflight_stage.endswith('numpy1-runner-diagnostic-preflight')
 assert config.authorization_stage.endswith('numpy1-runner-diagnostic-window')
 assert config.result_stage.endswith('numpy1-runner-diagnostic')
@@ -212,6 +213,9 @@ for invariant in (
     'target_port_listeners',
 ):
     assert invariant in gate_source
+vllm_source = inspect.getsource(runtime_tool.vllm_phase)
+assert 'config.vllm_environment.items()' in vllm_source
+assert "f'\\nexport {environment}'" in vllm_source
 
 facts = (
     f'hostname={config.hygon_hostname}\n'

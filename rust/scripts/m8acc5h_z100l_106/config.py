@@ -34,6 +34,7 @@ class Config:
         self.model_file_count = 10
         self.model_total_bytes = 999602609
         self.served_model_name = 'z100l-numpy1-qwen25-05b'
+        self.vllm_environment = {'VLLM_ROCM_USE_SKINNY_GEMM': '0'}
 
         self.accelerator_index = 0
         self.accelerator_stable_id = 'GPU-6f0cb08eb50618c1'
