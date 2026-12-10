@@ -2566,3 +2566,10 @@ build，候选镜像成功生成；随后零设备制品提取仍执行D403遗�
 尚未复制成最终制品。D406要求把冻结比较器保存在镜像审计目录、复制进artifact，并让制品提取与成功
 post-audit复用同一脚本；两处不得再使用`cmp`。完成新HEAD和新preflight后，formal attempt 7仍须新的
 明确一次性授权。
+
+formal attempt 7已完整通过零设备兼容层构建。候选镜像ID为
+`sha256:dd361e36a4744a1804ee78341fd3a77446cf8f1b28f4959352f4b4581147dbe2`；artifact清单、运行时版本、
+294包SPDX SBOM、三处冻结差分、Torch/NumPy往返、OpenCV与标准CLI均通过。正常cleanup保留候选镜像
+和`/data/gpustack-rust-worker/z100l-numpy-compat/build`，同时停止隔离daemon并移除run root；主Docker、
+进程和mount无漂移。当前为`z100l_numpy_compat_ready_for_review`。用户验收后下一阶段只能冻结该镜像的
+新四级真实DCU诊断，不直接进入Managed部署，也不继承旧镜像的设备门结论。

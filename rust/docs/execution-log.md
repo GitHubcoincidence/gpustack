@@ -10394,3 +10394,23 @@
   `73c69367c0b776650d82df9bb198904918065cdbaeffad105bac86970c5cd0e7`，候选镜像和临时制品已删除，授权已消费。
 - D406让Docker构建、制品提取和成功post-audit复用同一冻结比较器，并把脚本纳入artifact清单；self-test
   禁止后两阶段残留`cmp`。新HEAD、106 self-test和新只读preflight前不得请求attempt 7授权。
+- D406提交`a369612e`同步106并通过本地及Linux五段self-test；只读preflight a9为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy-compat-preflight-20261210-a9`，
+  manifest文件SHA-256为`b68df0c35b13526d2d234befeedf44feff298935941df076c97c567f1ea81488`。
+  用户确认attempt 7授权后，正式窗口完成全部构建、审计、制品封存、正常cleanup和成功post-audit。
+- formal结果为`PASS/failed_step=none/window_entered=true`，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy-compat-formal-20261210-a7`，manifest
+  文件SHA-256为`881bb24707f00e5ee42dec1d94632b2ec1f4b3d46f23dff2d86147f2fc33ac5a`。四个正式子步骤
+  `compatibility-build`、cleanup、post-audit和主Dockerpost比较均为0；一次性授权已消费。
+- 候选镜像ID为`sha256:dd361e36a4744a1804ee78341fd3a77446cf8f1b28f4959352f4b4581147dbe2`。运行时审计记录
+  NumPy 1.26.4、OpenCV 4.11.0.86、Torch 2.11.0、Triton 3.6.0、vLLM分发版0.1.3+dtk2604和
+  Torch/NumPy往返PASS；基础/候选`pip check`分别为19/17条，精确消除D405两条；SPDX含294个包。
+- 成功artifact目录为`/data/gpustack-rust-worker/z100l-numpy-compat/build`，23个普通文件、873,884字节、
+  root:root/0700。`artifact-files.sha256`、`runtime-versions.json`、`sbom.spdx.json`和`image-identity.txt`
+  的SHA-256分别为`9993d83464f63f3a4f9f1311edf58057476d1995039d57326ec8080977226c0c`、
+  `77a3f8af96de6ff8451766195cbd8869dee3ef0d7175cb746e13e7eeda929e45`、
+  `1a3dd650dd271d35029e0a29506df2bb61c5627e49b6f958fa93798ab24d0fd4`和
+  `099f06e9f73f0f7b8bcbc7936f035e90a25c34637f9e08515ee1979e65a8168d`；清单独立复算PASS。
+- 正常cleanup保留成功镜像和artifact但停止隔离daemon；post-audit确认run root不存在、owned process为0、
+  owned mount为0且主Docker前后逐字相同。失败态watchdog会删除成功候选，因此本次按D407不执行。
+  当前状态为`z100l_numpy_compat_ready_for_review`，用户验收前不得启动真实DCU诊断。
