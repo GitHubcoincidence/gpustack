@@ -10839,3 +10839,7 @@
   `VLLM_GFX906_ATTN_EAGER_FALLBACK=1`。下一步实现同镜像、BF16、DCU0和自然问题的vLLM-only单变量工具；
   不先切换会同时改变KV cache布局的ROCM_ATTN。当前停止点为
   `z100l_eager_attention_fallback_tooling_pending`；Managed attempt 6继续禁止运行。
+- 产品提交`56906a71`新增独立eager-attention配置和完整执行/恢复包装。计划、自测与配置差分证明镜像、模型、
+  dtype、DCU0、自然问题和vLLM参数不变，唯一新增变量为`VLLM_GFX906_ATTN_EAGER_FALLBACK=1`；106五段离线
+  self-test为PASS，未启动Docker或访问DCU。当前停止点为`z100l_eager_attention_final_checkpoint_pending`；
+  下一步提交本记录、同步106、运行新最终HEAD完整质量门及只读preflight，formal仍须新授权。

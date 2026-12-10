@@ -2800,3 +2800,8 @@ post-audit均PASS，manifest文件SHA-256分别为
 unified-attention prefill/decode的`VLLM_GFX906_ATTN_EAGER_FALLBACK=1`。下一候选冻结为同镜像、模型、
 BF16、DCU0和自然问题，只增加该变量的vLLM-only诊断；暂不切换`ROCM_ATTN`，因为后者还会改变KV cache布局
 和更多kernel。当前状态为`z100l_eager_attention_fallback_tooling_pending`；正式Managed attempt 6继续禁止。
+
+产品提交`56906a71`已实现独立eager-attention配置、vLLM-only executor、watchdog、cleanup、post-audit和自测。
+计划断言固定镜像/模型/DCU0，环境相对失败基线只增加`VLLM_GFX906_ATTN_EAGER_FALLBACK=1`；106五段离线
+self-test为PASS，未启动容器或访问DCU。当前状态为`z100l_eager_attention_final_checkpoint_pending`；治理
+提交后须在新最终HEAD运行完整质量门和只读preflight，真实vLLM/DCU0窗口仍需新的明确一次性授权。
