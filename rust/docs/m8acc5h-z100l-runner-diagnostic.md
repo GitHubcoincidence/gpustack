@@ -158,3 +158,13 @@ chat模板和首段生成倾向，而DCU路径在后续token发生明显分歧�
 完整输入token数、输出token ID、原始去空白文本、dtype和可见设备数；直接DCU不仅要分别通过自然答案门，还须
 逐项匹配CPU文本和token ID。vLLM阶段使用相同提示、temperature 0、固定seed和16 token上限，并须匹配CPU
 文本。工具按CPU、直接DCU、vLLM顺序失败关闭，任何前置差异都会阻止进入下一层。
+
+formal a1证明前两段完全一致：两条路径的输出分别为`4`和`Paris`，token ID分别为`[19, 151645]`和
+`[59604, 151645]`。第三段vLLM返回以正确答案开头、随后继续混合乱码的文本，因此失败发生在vLLM层而不是
+DCU上的基础Transformers计算。
+
+固定源码的`TritonAttentionImpl.forward`为gfx906提供`VLLM_GFX906_ATTN_EAGER_FALLBACK`：开启后，prefill
+调用`_unified_attention_eager`，decode调用`_unified_attention_decode_eager`，随后立即返回相同output；模型
+加载、KV cache、其余vLLM算子和HTTP路径保持不变。下一诊断仅增加该变量并复用两项自然问题。如果通过，说明
+Triton unified-attention路径是差异的必要条件；如果仍失败，再检查sampling/logits或其他vLLM算子。直接切换
+`ROCM_ATTN`会改变KV cache布局，保留为后续独立诊断而不是本轮变量。

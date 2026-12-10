@@ -10816,3 +10816,26 @@
   本地Python编译、Black、Flake8、计划/语义单测及106五段离线self-test均PASS，未访问海光主机、Docker或
   DCU。当前停止点为`z100l_natural_prompt_differential_final_checkpoint_pending`；下一步提交治理记录、同步
   106并运行新最终HEAD质量门与只读preflight。
+
+### 2026-12-11：自然问题差分将乱码收敛到vLLM路径
+
+- 最终HEAD`4539443826ac7c03cc19c3d3b4f6a6cc36c3eb9e`通过216项Worker单测、3项characterization、
+  6项package contract、格式、Clippy、离线workspace check和两套工具self-test。只读preflight a1为PASS，
+  证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-natural-differential-preflight-20261211-a1`，
+  manifest文件SHA-256为`49e3279da86fb02410c8c815658b00293da2acf9faa0b43c954541d95d9450c1`。
+- 用户确认CPU零设备、DCU阶段只映射DCU0、无Server资源及watchdog回滚后执行formal a1。CPU/FP32输出
+  `4`/`Paris`，token ID为`[19,151645]`/`[59604,151645]`；直接Transformers BF16/DCU0输出、token ID和
+  结束token逐项相同，可见设备数为1。两段均PASS。
+- vLLM BF16/DCU0完成加载和health，但两题分别返回以`4`和`Paris`开头、后续为混合语言乱码的16-token文本。
+  实际JSON在判定前写入`natural-vllm-record.json`，formal固定为`FAIL/vllm`；证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-natural-differential-formal-20261211-a1`，
+  manifest文件SHA-256为`8ee8a5bac964680fb62307d2be3ec6dcc43af214506ee8c9ff8de96c9a29ead9`。
+- watchdog cleanup与独立post-audit均PASS，manifest文件SHA-256分别为
+  `c10ee03b04df78ae894bead72d9a4939d2212e4d2b22d633772af41213886cb2`和
+  `61642541b76c5a7dc5ffd44d91a5c4ad3d143bfc5829e549411f7628a51061c6`。四份清单复算通过，授权退休，
+  进程/容器为0，23264端口空闲，两张DCU恢复0%/Normal，主Docker未变。
+- 只读源码复核确认固定commit`ea1623ed`在gfx906上优先TRITON_ATTN，并提供仅替换unified-attention的
+  `VLLM_GFX906_ATTN_EAGER_FALLBACK=1`。下一步实现同镜像、BF16、DCU0和自然问题的vLLM-only单变量工具；
+  不先切换会同时改变KV cache布局的ROCM_ATTN。当前停止点为
+  `z100l_eager_attention_fallback_tooling_pending`；Managed attempt 6继续禁止运行。

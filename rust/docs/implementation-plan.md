@@ -2784,3 +2784,19 @@ DCU0的Transformers BF16生成并比较文本与token ID，只有两者完全一
 106上的五段离线self-test已PASS，未连接海光主机或启动容器。当前状态为
 `z100l_natural_prompt_differential_final_checkpoint_pending`；提交本记录后须在新最终HEAD运行完整质量门和只读
 preflight，真实CPU或DCU容器仍未授权。
+
+最终HEAD`4539443826ac7c03cc19c3d3b4f6a6cc36c3eb9e`通过完整质量门；自然差分preflight a1为PASS，
+manifest文件SHA-256为`49e3279da86fb02410c8c815658b00293da2acf9faa0b43c954541d95d9450c1`。用户确认
+只用DCU0、无Server资源及watchdog回滚后运行formal a1：CPU/FP32和直接Transformers BF16/DCU0都分别
+精确返回`4`、`Paris`，输出token ID逐项一致；vLLM BF16/DCU0则在相同两题上保留正确首答案后继续生成混合
+乱码，formal固定为`FAIL/vllm`，manifest文件SHA-256为
+`8ee8a5bac964680fb62307d2be3ec6dcc43af214506ee8c9ff8de96c9a29ead9`。watchdog cleanup和独立
+post-audit均PASS，manifest文件SHA-256分别为
+`c10ee03b04df78ae894bead72d9a4939d2212e4d2b22d633772af41213886cb2`和
+`61642541b76c5a7dc5ffd44d91a5c4ad3d143bfc5829e549411f7628a51061c6`；授权退休且现场零残留。
+
+该结果排除模型、tokenizer、chat模板、基础Transformers BF16、DTK设备执行和DCU0硬件本身作为充分根因，
+把差异收敛到vLLM执行路径。固定源码`ea1623ed`在gfx906上优先`TRITON_ATTN`，并提供仅以树内eager参考替换
+unified-attention prefill/decode的`VLLM_GFX906_ATTN_EAGER_FALLBACK=1`。下一候选冻结为同镜像、模型、
+BF16、DCU0和自然问题，只增加该变量的vLLM-only诊断；暂不切换`ROCM_ATTN`，因为后者还会改变KV cache布局
+和更多kernel。当前状态为`z100l_eager_attention_fallback_tooling_pending`；正式Managed attempt 6继续禁止。
