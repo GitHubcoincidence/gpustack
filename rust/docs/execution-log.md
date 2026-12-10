@@ -10810,3 +10810,9 @@
   问题的CPU/FP32、直接Transformers BF16/DCU0和vLLM BF16/DCU0三段差分，冻结文本、token ID和首个分歧
   位置后再决定是否修改Triton或rocBLASLt。当前停止点为
   `z100l_natural_prompt_differential_tooling_pending`；Managed attempt 6仍不运行。
+- 产品提交`d38c6a0f`新增独立配置、自然问题探针、三段executor、watchdog、cleanup、post-audit及回归测试。
+  CPU阶段无设备映射；直接Transformers和vLLM阶段仅映射DCU0并拒绝DCU1；两项自然问题分别固定答案`4`和
+  `Paris`。直接DCU必须与CPU文本及token ID完全一致，vLLM必须与CPU文本一致，前一级失败不得进入后一级。
+  本地Python编译、Black、Flake8、计划/语义单测及106五段离线self-test均PASS，未访问海光主机、Docker或
+  DCU。当前停止点为`z100l_natural_prompt_differential_final_checkpoint_pending`；下一步提交治理记录、同步
+  106并运行新最终HEAD质量门与只读preflight。

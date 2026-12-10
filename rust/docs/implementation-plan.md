@@ -2777,3 +2777,10 @@ post-audit均PASS，manifest文件SHA-256分别为
 Transformers BF16/DCU0随后比较，最后才进入vLLM BF16/DCU0。当前状态为
 `z100l_natural_prompt_differential_tooling_pending`；新工具完成、质量门和只读preflight通过前不得访问DCU，
 正式运行仍需绑定新最终HEAD、manifest和stage的一次性授权，Managed attempt 6继续禁止运行。
+
+三段差分工具已在产品提交`d38c6a0f`实现：两项自然问题先由零设备CPU/FP32 Transformers生成，再由只映射
+DCU0的Transformers BF16生成并比较文本与token ID，只有两者完全一致才启动vLLM BF16/DCU0并比较文本。
+探针在判定前先输出实际JSON，失败也保留文本和token；三段共享冻结chat模板、greedy解码和16 token上限。
+106上的五段离线self-test已PASS，未连接海光主机或启动容器。当前状态为
+`z100l_natural_prompt_differential_final_checkpoint_pending`；提交本记录后须在新最终HEAD运行完整质量门和只读
+preflight，真实CPU或DCU容器仍未授权。
