@@ -138,3 +138,18 @@ CPU参考草案使用独立容器、owner label、端口保留位、运行目录
 任何KFD、MKFD或DRM节点，只读挂载同一模型并用Transformers 5.19.0加载FP32权重。固定提示仍须精确生成
 `HYGON_OK`。该工具的实现与只读验证不授权启动容器；实际运行必须在方案获用户确认后重新绑定最终HEAD、
 preflight清单和一次性授权。
+
+CPU参考formal a1成功加载同一模型，但greedy输出为`Polygon_OK`，因此按上述冻结门禁记录为FAIL。该文本不是
+随机乱码，也不能证明CPU或模型文件损坏；更准确的结论是0.5B模型没有逐字复制任意标记`HYGON_OK`，所以该
+标记不能作为独立语义oracle。CPU结果与BF16 vLLM乱码都以`Polygon`开头，表明两条路径至少共享了相同的
+chat模板和首段生成倾向，而DCU路径在后续token发生明显分歧。
+
+下一诊断使用简单自然问题，并按以下三段顺序执行：
+
+1. 零设备CPU/FP32 Transformers运行相同chat模板和greedy解码，冻结实际文本、输出token ID和输入token数；
+2. 只映射DCU0的Transformers BF16直接运行相同输入，比较文本、token ID及首个分歧位置；
+3. 只有直接DCU路径通过后，才用vLLM BF16/DCU0执行相同自然问题，判断差异是否来自vLLM自定义kernel。
+
+自然问题必须具有单一、短小且不依赖未登录专有字符串的答案；工具自测应同时拒绝空响应、附加解释和错误答案。
+三段使用独立身份、证据目录和授权stage，不创建Server资源，不访问DCU1，也不得把CPU实际输出动态改写成无条件
+通过的期望值。

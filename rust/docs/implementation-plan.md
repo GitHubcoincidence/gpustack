@@ -2761,3 +2761,19 @@ mount和临时目录归零，主Docker与两张DCU恢复基线。
 零设备映射和只读模型挂载，精确`HYGON_OK`仍为门禁。当前状态为
 `z100l_cpu_reference_proposal_pending_review`；工具可先完成离线验证，但在用户确认、新最终HEAD preflight和
 一次性授权前不得启动CPU容器，也不得修改Runner计算栈或运行Managed attempt 6。
+
+用户确认后，最终HEAD`0b06c9426311a6e02e94651cab9ae5c41d0e2b7c`的CPU参考preflight a1通过，manifest
+文件SHA-256为`f92425fe0a74ebe456909a3fbe0f08fca391d3ec0d5562032b6a4251053eecaf`。formal a1在
+`network none`、零设备映射、只读模型和FP32 Transformers下成功加载全部权重，但固定提示生成
+`Polygon_OK`而不是`HYGON_OK`，因此按冻结门禁记录为`FAIL/cpu_reference`；formal manifest文件SHA-256为
+`067bd71511121e7a73c53d2815b572b921e95c39d431efd1ee7d71a035a57c88`。watchdog cleanup和独立
+post-audit均PASS，manifest文件SHA-256分别为
+`0bc871dbe566bb2bf2c9f88b7fe75329300905cc1820de078f528a31b429096b`和
+`6b6a7412ebc0b15c646e5323756f1b5939ba32033cf992f9d12a326a3795a568`；授权退休且无进程、容器、端口或
+目录残留。
+
+该结果证明任意未登录标记不适合作为0.5B模型的唯一语义oracle，但CPU输出本身具有可读结构，并与BF16 vLLM乱码
+共享首词`Polygon`。D426把下一门改为自然问题三段差分：CPU/FP32先冻结文本和token基线，直接
+Transformers BF16/DCU0随后比较，最后才进入vLLM BF16/DCU0。当前状态为
+`z100l_natural_prompt_differential_tooling_pending`；新工具完成、质量门和只读preflight通过前不得访问DCU，
+正式运行仍需绑定新最终HEAD、manifest和stage的一次性授权，Managed attempt 6继续禁止运行。

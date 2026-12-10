@@ -10787,3 +10787,26 @@
   gfx906 code object；但修改计算栈前先提议同镜像、同模型的零设备CPU/FP32参考，以区分模型/tokenizer与
   DCU计算路径。CPU工具只做离线实现，实际容器仍须用户确认方案、最终HEAD preflight和新授权。
 - 当前停止点为`z100l_cpu_reference_proposal_pending_review`；Managed attempt 6继续禁止运行。
+
+### 2026-12-11：零设备CPU参考暴露任意标记门禁偏差
+
+- 最终HEAD`0b06c9426311a6e02e94651cab9ae5c41d0e2b7c`重新通过格式、1项SMI测试、216项Worker单测、
+  3项characterization、6项package contract、Clippy、离线workspace check和两套工具self-test。CPU参考
+  preflight a1为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-cpu-reference-preflight-20261210-a1`，
+  manifest文件SHA-256为`f92425fe0a74ebe456909a3fbe0f08fca391d3ec0d5562032b6a4251053eecaf`。
+- 用户确认零设备、无Server资源和watchdog回滚边界后执行formal a1。隔离容器使用`network none`、不映射
+  KFD/MKFD/DRM、只读挂载同一Qwen2.5-0.5B模型，并用Transformers 5.19.0和FP32加载全部290个权重分片。
+  固定greedy提示没有生成`HYGON_OK`，实际返回`Polygon_OK`，因此formal按冻结语义门记录为
+  `FAIL/cpu_reference`；证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-cpu-reference-formal-20261210-a1`，
+  manifest文件SHA-256为`067bd71511121e7a73c53d2815b572b921e95c39d431efd1ee7d71a035a57c88`。
+- 自动清理、watchdog cleanup和独立post-audit均完成；cleanup证据manifest文件SHA-256为
+  `0bc871dbe566bb2bf2c9f88b7fe75329300905cc1820de078f528a31b429096b`，post-audit证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-cpu-reference-post-audit-20261211-a1`，
+  manifest文件SHA-256为`6b6a7412ebc0b15c646e5323756f1b5939ba32033cf992f9d12a326a3795a568`。四份清单复算
+  通过；授权已退休，目标进程、容器和23263监听均无残留。
+- D426不把`Polygon_OK`解释为CPU乱码，而是撤销任意`HYGON_OK`作为唯一语义oracle的假设。下一步实现自然
+  问题的CPU/FP32、直接Transformers BF16/DCU0和vLLM BF16/DCU0三段差分，冻结文本、token ID和首个分歧
+  位置后再决定是否修改Triton或rocBLASLt。当前停止点为
+  `z100l_natural_prompt_differential_tooling_pending`；Managed attempt 6仍不运行。
