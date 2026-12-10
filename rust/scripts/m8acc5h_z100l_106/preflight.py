@@ -68,7 +68,7 @@ PY
 printf 'model_total_bytes=%s\n' "$(du -sb {config.model_path} | awk '{{print $1}}')"
 printf 'model_file_count=%s\n' "$(find {config.model_path} -maxdepth 1 -type f | wc -l)"
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
-printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-numpy1-diagnostic|[v]llm.*{config.served_model_name}' | wc -l)"
+printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*{config.remote_run_root.name}|[v]llm.*{config.served_model_name}' | wc -l)"
 printf 'target_port_listeners=%s\n' "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2 | wc -l)"
 printf 'cache_dockerd_processes=%s\n' "$(pgrep -af '[d]ockerd.*dtk26.04-z100l-source-build/docker-data' | wc -l)"
 printf 'cache_mounts=%s\n' "$(awk -v p='{config.remote_docker_data}' '$5 == p || index($5, p "/") == 1 {{ count++ }} END {{ print count + 0 }}' /proc/self/mountinfo)"

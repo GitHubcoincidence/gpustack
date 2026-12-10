@@ -33,8 +33,11 @@ class Config:
         self.model_manifest = self.repo / 'rust/fixtures/m8acc5h/qwen25-05b.sha256'
         self.model_file_count = 10
         self.model_total_bytes = 999602609
-        self.served_model_name = 'z100l-numpy1-qwen25-05b'
-        self.vllm_environment = {'VLLM_ROCM_USE_SKINNY_GEMM': '0'}
+        self.served_model_name = 'z100l-numpy1-bf16-qwen25-05b'
+        self.vllm_environment = {
+            'VLLM_DCU_BF16': '1',
+            'VLLM_ROCM_USE_SKINNY_GEMM': '0',
+        }
 
         self.accelerator_index = 0
         self.accelerator_stable_id = 'GPU-6f0cb08eb50618c1'
@@ -50,15 +53,15 @@ class Config:
         ]
         self.hyhal_path = PurePosixPath('/usr/local/hyhal')
 
-        self.container_prefix = 'gpustack-rust-z100l-numpy1'
-        self.owner_label = 'io.gpustack.z100l-numpy1-owner'
-        self.owner_value = 'm8acc5h-z100l-numpy1'
-        self.vllm_port = 23261
+        self.container_prefix = 'gpustack-rust-z100l-numpy1-bf16'
+        self.owner_label = 'io.gpustack.z100l-numpy1-bf16-owner'
+        self.owner_value = 'm8acc5h-z100l-numpy1-bf16'
+        self.vllm_port = 23262
         self.remote_root = PurePosixPath(
-            '/data/gpustack-rust-worker/z100l-numpy1-diagnostic'
+            '/data/gpustack-rust-worker/z100l-numpy1-bf16-diagnostic'
         )
         self.remote_run_root = PurePosixPath(
-            '/run/gpustack-rust-z100l-numpy1-diagnostic'
+            '/run/gpustack-rust-z100l-numpy1-bf16-diagnostic'
         )
         self.remote_cache = PurePosixPath(
             '/data/gpustack-rust-worker/image-cache/dtk26.04-z100l-source-build'
@@ -68,9 +71,13 @@ class Config:
         self.remote_docker_socket = self.remote_run_root / 'docker.sock'
         self.remote_docker_pid = self.remote_run_root / 'dockerd.pid'
         self.minimum_data_available_bytes = 80_000_000_000
-        self.preflight_stage = 'M8-ACC.5H-Z100L-numpy1-runner-diagnostic-preflight'
-        self.authorization_stage = 'M8-ACC.5H-Z100L-numpy1-runner-diagnostic-window'
-        self.result_stage = 'M8-ACC.5H-Z100L-numpy1-runner-diagnostic'
+        self.preflight_stage = (
+            'M8-ACC.5H-Z100L-numpy1-bf16-semantic-diagnostic-preflight'
+        )
+        self.authorization_stage = (
+            'M8-ACC.5H-Z100L-numpy1-bf16-semantic-diagnostic-window'
+        )
+        self.result_stage = 'M8-ACC.5H-Z100L-numpy1-bf16-semantic-diagnostic'
 
     def probe_files(self) -> List[Path]:
         """Return the local probe files copied into the protected run root."""

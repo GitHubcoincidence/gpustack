@@ -54,10 +54,13 @@ assert plan['candidate_image']['id'] == config.image_id
 assert plan['candidate_image']['source'] == (
     'verified persistent isolated Docker cache'
 )
-assert plan['vllm_environment'] == {'VLLM_ROCM_USE_SKINNY_GEMM': '0'}
-assert config.preflight_stage.endswith('numpy1-runner-diagnostic-preflight')
-assert config.authorization_stage.endswith('numpy1-runner-diagnostic-window')
-assert config.result_stage.endswith('numpy1-runner-diagnostic')
+assert plan['vllm_environment'] == {
+    'VLLM_DCU_BF16': '1',
+    'VLLM_ROCM_USE_SKINNY_GEMM': '0',
+}
+assert config.preflight_stage.endswith('numpy1-bf16-semantic-diagnostic-preflight')
+assert config.authorization_stage.endswith('numpy1-bf16-semantic-diagnostic-window')
+assert config.result_stage.endswith('numpy1-bf16-semantic-diagnostic')
 for wrapper in Path(sys.argv[1]).glob('*.sh'):
     source = wrapper.read_text(encoding='utf-8')
     if wrapper.name != 'self-test.sh':
@@ -326,20 +329,38 @@ calls = []
 def fake_request(url, body=None):
     calls.append((url, body))
     if url.endswith('/v1/models'):
-        return 200, {'data': [{'id': 'z100l-numpy1-qwen25-05b'}]}
-    return 200, {'choices': [{'text': ' B'}]}
+        return 200, {'data': [{'id': 'z100l-numpy1-bf16-qwen25-05b'}]}
+    return 200, {
+        'choices': [{'message': {'role': 'assistant', 'content': 'HYGON_OK'}}]
+    }
 
 
 inference_probe.request_json = fake_request
 sys.argv = [
     'inference_probe.py',
     '--base-url',
-    'http://127.0.0.1:23261',
+    'http://127.0.0.1:23262',
     '--model',
-    'z100l-numpy1-qwen25-05b',
+    'z100l-numpy1-bf16-qwen25-05b',
 ]
 inference_probe.main()
 assert len(calls) == 4
+assert all(
+    call[1]['messages'][0]['content'] == 'Reply with exactly: HYGON_OK'
+    for call in calls[1:]
+)
+
+inference_probe.request_json = lambda url, body=None: (
+    (200, {'data': [{'id': 'z100l-numpy1-bf16-qwen25-05b'}]})
+    if url.endswith('/v1/models')
+    else (200, {'choices': [{'message': {'content': 'not the marker'}}]})
+)
+try:
+    inference_probe.main()
+except RuntimeError as error:
+    assert 'content mismatch' in str(error)
+else:
+    raise SystemExit('semantic inference probe accepted unrelated text')
 PY
 
 printf 'z100l_numpy1_self_test=PASS\n'

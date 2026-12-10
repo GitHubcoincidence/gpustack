@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Verify deterministic OpenAI-compatible completion responses."""
+"""Verify deterministic and semantically exact chat responses."""
 
 import argparse
 import json
 import urllib.request
 from typing import Any, Optional, Tuple
+
+
+EXPECTED_CHAT_CONTENT = 'HYGON_OK'
 
 
 def request_json(
@@ -26,7 +29,7 @@ def request_json(
 
 
 def main() -> None:
-    """Require model discovery and three identical non-empty completions."""
+    """Require model discovery and three semantically exact chat responses."""
     parser = argparse.ArgumentParser()
     parser.add_argument('--base-url', required=True)
     parser.add_argument('--model', required=True)
@@ -42,28 +45,44 @@ def main() -> None:
 
     payload = {
         'model': args.model,
-        'prompt': 'The next token after A is',
-        'max_tokens': 8,
+        'messages': [
+            {
+                'role': 'user',
+                'content': f'Reply with exactly: {EXPECTED_CHAT_CONTENT}',
+            }
+        ],
+        'max_tokens': 16,
         'temperature': 0,
         'seed': 368,
     }
     responses = []
     for _ in range(3):
-        status, value = request_json(base_url + '/v1/completions', payload)
+        status, value = request_json(base_url + '/v1/chat/completions', payload)
         if status != 200:
-            raise RuntimeError(f'completion returned HTTP {status}')
-        text = value.get('choices', [{}])[0].get('text')
-        if not isinstance(text, str) or not text:
-            raise RuntimeError('completion text is empty')
-        responses.append(text)
+            raise RuntimeError(f'chat completion returned HTTP {status}')
+        choices = value.get('choices')
+        if not isinstance(choices, list) or len(choices) != 1:
+            raise RuntimeError('chat completion must contain one choice')
+        message = choices[0].get('message')
+        if not isinstance(message, dict):
+            raise RuntimeError('chat completion message is missing')
+        content = message.get('content')
+        if not isinstance(content, str):
+            raise RuntimeError('chat completion content is missing')
+        normalized = content.strip()
+        if normalized != EXPECTED_CHAT_CONTENT:
+            raise RuntimeError(
+                f'chat completion content mismatch: {normalized!r}'
+            )
+        responses.append(normalized)
     if len(set(responses)) != 1:
-        raise RuntimeError('temperature-zero completions are not deterministic')
+        raise RuntimeError('temperature-zero chat responses are not deterministic')
 
     print(
         json.dumps(
             {
-                'completion_count': len(responses),
-                'completion_text': responses[0],
+                'chat_count': len(responses),
+                'chat_content': responses[0],
                 'model': args.model,
                 'model_ids': model_ids,
             },

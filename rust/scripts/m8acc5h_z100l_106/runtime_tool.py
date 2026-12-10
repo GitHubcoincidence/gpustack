@@ -142,7 +142,7 @@ def plan_value(config: Config) -> Dict[str, Any]:
             'numpy1-image-metadata-without-DCU',
             'single-DCU-Torch-and-Triton',
             'single-DCU-vLLM-RMSNorm-reference-comparison',
-            'single-DCU-vLLM-health-models-and-three-completions',
+            'single-DCU-vLLM-health-models-and-three-semantic-chats',
             'exact-cleanup-and-post-audit',
         ],
         'persistent_cache': str(config.remote_cache),
@@ -195,7 +195,7 @@ printf 'artifact_manifest_sha256=%s\n' "$(sha256sum {config.artifact_manifest} |
 printf 'model_total_bytes=%s\n' "$(du -sb {config.model_path} | awk '{{print $1}}')"
 printf 'model_file_count=%s\n' "$(find {config.model_path} -maxdepth 1 -type f | wc -l)"
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
-printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-numpy1-diagnostic|[v]llm.*{config.served_model_name}' | wc -l)"
+printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*{config.remote_run_root.name}|[v]llm.*{config.served_model_name}' | wc -l)"
 printf 'target_port_listeners=%s\n' "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2 | wc -l)"
 printf 'cache_dockerd_processes=%s\n' "$(pgrep -af '[d]ockerd.*dtk26.04-z100l-source-build/docker-data' | wc -l)"
 printf 'cache_mounts=%s\n' "$(awk -v p='{config.remote_docker_data}' '$5 == p || index($5, p "/") == 1 {{ count++ }} END {{ print count + 0 }}' /proc/self/mountinfo)"
@@ -501,7 +501,7 @@ def rmsnorm_phase(config: Config, evidence: support.Evidence) -> None:
 
 
 def vllm_phase(config: Config, evidence: support.Evidence) -> None:
-    """Start vLLM, prove readiness, and issue three deterministic completions."""
+    """Start vLLM and require three semantically exact chat responses."""
     name = f'{config.container_prefix}-vllm'
     environment = ' '.join(
         f'{key}={shlex.quote(value)}'
@@ -811,7 +811,7 @@ def post_audit(args: argparse.Namespace) -> int:
 test ! -e {config.remote_root} && test ! -L {config.remote_root}
 test ! -e {config.remote_run_root} && test ! -L {config.remote_run_root}
 test -z "$(docker ps -aq --filter label={config.owner_label}={config.owner_value})"
-test -z "$(pgrep -af '[d]ockerd.*z100l-numpy1-diagnostic|[v]llm.*{config.served_model_name}')"
+test -z "$(pgrep -af '[d]ockerd.*{config.remote_run_root.name}|[v]llm.*{config.served_model_name}')"
 test -z "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2)"
 test -z "$(pgrep -af '[d]ockerd.*dtk26.04-z100l-source-build/docker-data')"
 test "$(awk -v p='{config.remote_docker_data}' '$5 == p || index($5, p "/") == 1 {{ count++ }} END {{ print count + 0 }}' /proc/self/mountinfo)" = 0
