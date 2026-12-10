@@ -10669,3 +10669,25 @@
 - D420保持Worker格式不变，只让工具分别验证顶层recovery envelope与嵌套workload spec，并增加正确双层结构
   通过、扁平结构拒绝的回归测试。当前停止点为`z100l_managed_manifest_gate_fix_commit_pending`；下一步
   提交、同步、重跑质量门和全新a5只读preflight，formal attempt 4仍需新授权。
+
+### 2026-12-10：Z100L Managed formal attempt 4确认软删除名称不可复用
+
+- D420工具提交`9451d380`和治理提交`cc66f682`同步106后通过完整质量门。只读preflight a5为PASS，证据
+  目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-preflight-20261210-a5`，
+  manifest文件SHA-256为`bb94abad1bca8c97a0738f53415d4e3311bfadce4e3516290e9e4e3293e345cc`，release
+  二进制SHA-256为`07fbfc6ad28716bd16269b12e9963f8285d07c4103f1dbc6d599ede0ecdc7607`。
+- 用户授权绑定最终HEAD、a5 manifest和固定stage后执行formal attempt 4。5次SSH稳定采样及远端写入前门
+  通过，两张DCU为Normal/0%；首个`POST /v2/clusters`却返回409，说明attempt 3创建后软删除的
+  `m8acc5h-z100l-cluster-a3`仍占用名称。流程固定为`FAIL/create_cluster`，本次没有创建Cluster、Worker、
+  Model、ModelInstance、容器或DCU负载，也没有进入D420 manifest复验。formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-formal-20261210-a4`，
+  manifest文件SHA-256为`6e4d10cb667894575c653e578439275a03544ce5e292361ffe60827bbfaa631d`。
+- 正常cleanup PASS，manifest文件SHA-256为
+  `dc50200aeb27c02d570403223f9ce4940aae464645e1cd657717165bae835273`；watchdog幂等cleanup PASS，
+  manifest文件SHA-256为`6f50a2c4202c3fab8090f4ab65760a5a50dc3629fe524314436d85e81cb270c1`；独立post-audit
+  PASS，manifest文件SHA-256为`d210d69ba4b3f64ea5c75fe2b9933cb588d60df616fa37cc1463b932f3b158b1`。
+  授权退休且全部实验边界零残留。
+- D421把成功创建过的正式资源后缀视为永久消费，下一次统一使用从未创建过的a5；不通过删除软删除记录来
+  规避Server语义。当前停止点为`z100l_managed_a5_name_change_commit_pending`；下一步提交、同步、重跑
+  质量门和全新a6只读preflight，formal attempt 5仍需新授权。

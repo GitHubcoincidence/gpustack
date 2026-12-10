@@ -2696,3 +2696,11 @@ D420只修正formal工具的JSON层级：顶层schema 1及Instance/Worker身份�
 deployment、DTK、DCU0和Runner全部继续严格校验。当前状态为
 `z100l_managed_manifest_gate_fix_commit_pending`；完成提交、同步、质量门和全新a5只读preflight后，formal
 attempt 4仍须绑定新HEAD和manifest的独立授权。
+
+D420提交同步并通过质量门与只读preflight a5后，formal attempt 4在首个Cluster写入再次得到409。a3名称
+虽然不在活动列表，但已被attempt 3创建并软删除，Rust Server仍保留其唯一约束；因此manifest修复没有进入
+真实复验。cleanup、watchdog幂等cleanup和post-audit均PASS，未创建本次Worker、Model、容器或DCU负载。
+
+D421将Server资源名定义为formal-attempt单次身份：下一次固定a5，任何已经成功创建过Cluster的后缀都不再
+复用。当前状态为`z100l_managed_a5_name_change_commit_pending`；完成配置/self-test、提交同步、质量门和
+全新a6只读preflight后，formal attempt 5仍须新授权。该变更不修改manifest、Runner、模型、DCU0或成功门。
