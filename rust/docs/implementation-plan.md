@@ -2573,3 +2573,14 @@ formal attempt 7已完整通过零设备兼容层构建。候选镜像ID为
 和`/data/gpustack-rust-worker/z100l-numpy-compat/build`，同时停止隔离daemon并移除run root；主Docker、
 进程和mount无漂移。当前为`z100l_numpy_compat_ready_for_review`。用户验收后下一阶段只能冻结该镜像的
 新四级真实DCU诊断，不直接进入Managed部署，也不继承旧镜像的设备门结论。
+
+用户已接受D407，D408将下一门冻结为NumPy1候选的全新四级真实DCU诊断。诊断工具继续复用既有
+无卡元数据、DCU0 Torch/Triton、RMSNorm和Qwen三次推理探针，但所有镜像、artifact、容器标签、端口、
+运行目录和stage身份均切换到NumPy1候选。候选已存在于受保护的源码构建隔离Docker缓存，因此不再读取
+或导入旧基础镜像归档；独立daemon启动后必须先验证精确镜像ID、标签、架构和展开大小。DCU1继续拒绝
+映射并要求全程空闲，任一级失败不得进入下一级。
+
+当前状态为`z100l_numpy1_diagnostic_tooling_validation_pending`。工具须先通过本机格式、静态检查和五段
+self-test，再提交并同步106，在最终HEAD上运行新的只读preflight。只有preflight PASS且用户对该HEAD、
+manifest和`M8-ACC.5H-Z100L-numpy1-runner-diagnostic-window`给出新的一次性明确授权后，才能启动隔离
+Docker、映射DCU0或运行模型；该授权不包含Managed部署。

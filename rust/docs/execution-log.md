@@ -10414,3 +10414,18 @@
 - 正常cleanup保留成功镜像和artifact但停止隔离daemon；post-audit确认run root不存在、owned process为0、
   owned mount为0且主Docker前后逐字相同。失败态watchdog会删除成功候选，因此本次按D407不执行。
   当前状态为`z100l_numpy_compat_ready_for_review`，用户验收前不得启动真实DCU诊断。
+
+### 2026-12-10：接受NumPy1候选并准备四级真实DCU诊断
+
+- 用户接受D407。D408冻结新的诊断对象为镜像
+  `sha256:dd361e36a4744a1804ee78341fd3a77446cf8f1b28f4959352f4b4581147dbe2`及artifact清单SHA-256
+  `9993d83464f63f3a4f9f1311edf58057476d1995039d57326ec8080977226c0c`；零设备构建PASS不继承旧镜像的
+  真实DCU结论，也不授权Managed部署。
+- `m8acc5h_z100l_106`工具已切换到NumPy1专用标签、容器ownership、端口23261、运行目录和三个stage。
+  preflight与正式入口验证受保护artifact和隔离缓存中的精确镜像，不再依赖或加载旧28.88 GB归档；四级
+  探针、只允许DCU0、拒绝DCU1、失败即停、精确cleanup和主Docker恒等门保持不变。
+- 本机对变更Python文件的Black、全目录Python编译、flake8、`git diff --check`及五段self-test均PASS；
+  self-test覆盖候选身份、无归档加载、授权绑定、容器隔离/清理和三次推理响应语义。尚未同步106、运行
+  最终HEAD只读preflight、启动隔离Docker或访问DCU。
+- 当前停止点为`z100l_numpy1_diagnostic_tooling_commit_pending`。下一步仅允许提交精确文件、同步106并
+  执行只读preflight；真实诊断须等待绑定最终HEAD与preflight manifest的新一次性明确授权。

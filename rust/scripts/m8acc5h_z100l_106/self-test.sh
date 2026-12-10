@@ -36,12 +36,11 @@ plan = runtime_tool.plan_value(config)
 manifest = support.parse_manifest(config.model_manifest)
 assert len(manifest) == config.model_file_count
 assert config.image_id == (
-    'sha256:4948dcf6a7682a64ef758b82b32a327bb39a70c03d8548c089736d580b03f892'
+    'sha256:dd361e36a4744a1804ee78341fd3a77446cf8f1b28f4959352f4b4581147dbe2'
 )
-assert config.image_archive_bytes == 28_883_153_937
-assert config.image_size_bytes == 87_257_615_965
+assert config.image_size_bytes == 87_540_247_473
 assert config.artifact_manifest_sha256 == (
-    '22bdea5ef0936bf2d93f92ab68a0aad29e996705217219a281b95555c8a8dfee'
+    '9993d83464f63f3a4f9f1311edf58057476d1995039d57326ec8080977226c0c'
 )
 assert config.remote_cache.parent == PurePosixPath(
     '/data/gpustack-rust-worker/image-cache'
@@ -52,6 +51,12 @@ assert plan['devices'] == [str(path) for path in config.device_paths]
 assert plan['denied_devices'] == [str(path) for path in config.denied_device_paths]
 assert plan['phases'][-1] == 'exact-cleanup-and-post-audit'
 assert plan['candidate_image']['id'] == config.image_id
+assert plan['candidate_image']['source'] == (
+    'verified persistent isolated Docker cache'
+)
+assert config.preflight_stage.endswith('numpy1-runner-diagnostic-preflight')
+assert config.authorization_stage.endswith('numpy1-runner-diagnostic-window')
+assert config.result_stage.endswith('numpy1-runner-diagnostic')
 for wrapper in Path(sys.argv[1]).glob('*.sh'):
     source = wrapper.read_text(encoding='utf-8')
     if wrapper.name != 'self-test.sh':
@@ -65,8 +70,6 @@ facts = {
     'architecture': 'x86_64',
     'data_available_bytes': str(config.minimum_data_available_bytes),
     'artifact_metadata': '700:0:1',
-    'archive_bytes': str(config.image_archive_bytes),
-    'archive_sha256': config.image_archive_sha256,
     'artifact_manifest_sha256': config.artifact_manifest_sha256,
     'image_id': config.image_id,
     'image_architecture': 'amd64',
@@ -94,7 +97,6 @@ for tool in (
     'dockerd',
     'find',
     'grep',
-    'gzip',
     'mountpoint',
     'python3',
     'readlink',
@@ -105,13 +107,13 @@ for tool in (
 ):
     facts[f'tool_{tool}'] = 'present'
 preflight.validate_remote_facts(config, facts)
-facts['archive_sha256'] = '0' * 64
+facts['artifact_manifest_sha256'] = '0' * 64
 try:
     preflight.validate_remote_facts(config, facts)
 except support.GateError:
     pass
 else:
-    raise SystemExit('preflight accepted a drifted image archive')
+    raise SystemExit('preflight accepted a drifted artifact manifest')
 PY
 
 printf '[3/5] authorization and evidence binding\n'
@@ -189,8 +191,8 @@ assert f'type=bind,src={config.model_path},dst=/models/qwen25,readonly' in vllm
 source = inspect.getsource(runtime_tool)
 assert 'image pull' not in source
 assert 'docker manifest inspect' not in source
-assert 'image load' in source
-assert 'gzip -cd {config.image_archive}' in source
+assert 'image load' not in source
+assert 'gzip -cd' not in source
 assert 'docker image save' not in source
 assert "stat -c '%F:%a:%u'" not in source
 assert "['umount', '--', str(namespace_mount)]" in source
@@ -215,8 +217,6 @@ facts = (
     f'hostname={config.hygon_hostname}\n'
     'data_available_bytes=100000000000\n'
     'artifact_metadata=700:0:1\n'
-    f'archive_bytes={config.image_archive_bytes}\n'
-    f'archive_sha256={config.image_archive_sha256}\n'
     f'artifact_manifest_sha256={config.artifact_manifest_sha256}\n'
     f'model_total_bytes={config.model_total_bytes}\n'
     f'model_file_count={config.model_file_count}\n'
@@ -322,7 +322,7 @@ calls = []
 def fake_request(url, body=None):
     calls.append((url, body))
     if url.endswith('/v1/models'):
-        return 200, {'data': [{'id': 'z100l-source-qwen25-05b'}]}
+        return 200, {'data': [{'id': 'z100l-numpy1-qwen25-05b'}]}
     return 200, {'choices': [{'text': ' B'}]}
 
 
@@ -330,12 +330,12 @@ inference_probe.request_json = fake_request
 sys.argv = [
     'inference_probe.py',
     '--base-url',
-    'http://127.0.0.1:23260',
+    'http://127.0.0.1:23261',
     '--model',
-    'z100l-source-qwen25-05b',
+    'z100l-numpy1-qwen25-05b',
 ]
 inference_probe.main()
 assert len(calls) == 4
 PY
 
-printf 'z100l_source_self_test=PASS\n'
+printf 'z100l_numpy1_self_test=PASS\n'

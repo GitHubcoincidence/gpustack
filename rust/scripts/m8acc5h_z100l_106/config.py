@@ -16,29 +16,24 @@ class Config:
         self.hygon_host = 'root@192.168.10.15'
         self.hygon_hostname = 'openeuler-dcu'
 
-        self.image_tag = 'gpustack/z100l-vllm:gfx906-ea1623ed'
+        self.image_tag = 'gpustack/z100l-vllm:gfx906-ea1623ed-numpy1'
         self.image_id = (
-            'sha256:4948dcf6a7682a64ef758b82b32a327bb39a70c03d8548c089736d580b03f892'
+            'sha256:dd361e36a4744a1804ee78341fd3a77446cf8f1b28f4959352f4b4581147dbe2'
         )
-        self.image_size_bytes = 87_257_615_965
+        self.image_size_bytes = 87_540_247_473
         self.artifact_root = PurePosixPath(
-            '/data/gpustack-rust-worker/z100l-source-build/source-build'
-        )
-        self.image_archive = self.artifact_root / 'image.tar.gz'
-        self.image_archive_bytes = 28_883_153_937
-        self.image_archive_sha256 = (
-            'b327f839556cbc2e86d3ae353754a7676901a14695bed020de5a348182a2cdde'
+            '/data/gpustack-rust-worker/z100l-numpy-compat/build'
         )
         self.artifact_manifest = self.artifact_root / 'artifact-files.sha256'
         self.artifact_manifest_sha256 = (
-            '22bdea5ef0936bf2d93f92ab68a0aad29e996705217219a281b95555c8a8dfee'
+            '9993d83464f63f3a4f9f1311edf58057476d1995039d57326ec8080977226c0c'
         )
 
         self.model_path = PurePosixPath('/data/models/gpupilot-qwen25-05b')
         self.model_manifest = self.repo / 'rust/fixtures/m8acc5h/qwen25-05b.sha256'
         self.model_file_count = 10
         self.model_total_bytes = 999602609
-        self.served_model_name = 'z100l-source-qwen25-05b'
+        self.served_model_name = 'z100l-numpy1-qwen25-05b'
 
         self.accelerator_index = 0
         self.accelerator_stable_id = 'GPU-6f0cb08eb50618c1'
@@ -54,15 +49,15 @@ class Config:
         ]
         self.hyhal_path = PurePosixPath('/usr/local/hyhal')
 
-        self.container_prefix = 'gpustack-rust-z100l-source'
-        self.owner_label = 'io.gpustack.z100l-source-owner'
-        self.owner_value = 'm8acc5h-z100l-source'
-        self.vllm_port = 23260
+        self.container_prefix = 'gpustack-rust-z100l-numpy1'
+        self.owner_label = 'io.gpustack.z100l-numpy1-owner'
+        self.owner_value = 'm8acc5h-z100l-numpy1'
+        self.vllm_port = 23261
         self.remote_root = PurePosixPath(
-            '/data/gpustack-rust-worker/z100l-source-diagnostic'
+            '/data/gpustack-rust-worker/z100l-numpy1-diagnostic'
         )
         self.remote_run_root = PurePosixPath(
-            '/run/gpustack-rust-z100l-source-diagnostic'
+            '/run/gpustack-rust-z100l-numpy1-diagnostic'
         )
         self.remote_cache = PurePosixPath(
             '/data/gpustack-rust-worker/image-cache/dtk26.04-z100l-source-build'
@@ -72,7 +67,9 @@ class Config:
         self.remote_docker_socket = self.remote_run_root / 'docker.sock'
         self.remote_docker_pid = self.remote_run_root / 'dockerd.pid'
         self.minimum_data_available_bytes = 80_000_000_000
-        self.authorization_stage = 'M8-ACC.5H-Z100L-gfx906-runner-diagnostic-window'
+        self.preflight_stage = 'M8-ACC.5H-Z100L-numpy1-runner-diagnostic-preflight'
+        self.authorization_stage = 'M8-ACC.5H-Z100L-numpy1-runner-diagnostic-window'
+        self.result_stage = 'M8-ACC.5H-Z100L-numpy1-runner-diagnostic'
 
     def probe_files(self) -> List[Path]:
         """Return the local probe files copied into the protected run root."""

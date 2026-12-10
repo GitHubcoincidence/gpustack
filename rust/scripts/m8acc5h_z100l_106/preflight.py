@@ -2,7 +2,6 @@
 """Read-only preflight for the Z100L Runner compatibility diagnostic."""
 
 import argparse
-import json
 import re
 from pathlib import Path
 from typing import Dict
@@ -50,15 +49,10 @@ printf 'data_available_bytes=%s\n' "$(df -B1 --output=avail /data | tail -n 1 | 
 printf 'docker_version=%s\n' "$(docker version --format '{{{{.Server.Version}}}}')"
 test -d {config.artifact_root} && test ! -L {config.artifact_root}
 test "$(readlink -f {config.artifact_root})" = {config.artifact_root}
-test -f {config.image_archive} && test ! -L {config.image_archive}
 test -f {config.artifact_manifest} && test ! -L {config.artifact_manifest}
 test "$(cat {config.artifact_root}/.complete)" = complete
 (cd {config.artifact_root} && sha256sum -c artifact-files.sha256 >&2)
-archive_sha="$(sha256sum {config.image_archive} | cut -d' ' -f1)"
-grep -Fqx "$archive_sha  image.tar.gz" {config.artifact_manifest}
 printf 'artifact_metadata=%s\n' "$(stat -c '%a:%u:%h' {config.artifact_root})"
-printf 'archive_bytes=%s\n' "$(stat -c '%s' {config.image_archive})"
-printf 'archive_sha256=%s\n' "$archive_sha"
 printf 'artifact_manifest_sha256=%s\n' "$(sha256sum {config.artifact_manifest} | cut -d' ' -f1)"
 python3 - {config.artifact_root}/image-inspect.json <<'PY'
 import json
@@ -74,11 +68,11 @@ PY
 printf 'model_total_bytes=%s\n' "$(du -sb {config.model_path} | awk '{{print $1}}')"
 printf 'model_file_count=%s\n' "$(find {config.model_path} -maxdepth 1 -type f | wc -l)"
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
-printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-source-diagnostic|[v]llm.*{config.served_model_name}' | wc -l)"
+printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-numpy1-diagnostic|[v]llm.*{config.served_model_name}' | wc -l)"
 printf 'target_port_listeners=%s\n' "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2 | wc -l)"
 printf 'cache_dockerd_processes=%s\n' "$(pgrep -af '[d]ockerd.*dtk26.04-z100l-source-build/docker-data' | wc -l)"
 printf 'cache_mounts=%s\n' "$(awk -v p='{config.remote_docker_data}' '$5 == p || index($5, p "/") == 1 {{ count++ }} END {{ print count + 0 }}' /proc/self/mountinfo)"
-for tool in bash curl docker dockerd find grep gzip mountpoint python3 readlink sha256sum ss stat umount; do
+for tool in bash curl docker dockerd find grep mountpoint python3 readlink sha256sum ss stat umount; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf 'tool_%s=present\n' "$tool"
   else
@@ -122,14 +116,6 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
     support.require(
         facts.get('artifact_metadata', '').startswith('700:0:'),
         'artifact metadata drifted',
-    )
-    support.require(
-        facts.get('archive_bytes') == str(config.image_archive_bytes),
-        'candidate archive size drifted',
-    )
-    support.require(
-        facts.get('archive_sha256') == config.image_archive_sha256,
-        'candidate archive digest drifted',
     )
     support.require(
         facts.get('artifact_manifest_sha256') == config.artifact_manifest_sha256,
@@ -176,7 +162,6 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
         'dockerd',
         'find',
         'grep',
-        'gzip',
         'mountpoint',
         'python3',
         'readlink',
@@ -308,7 +293,7 @@ find {config.model_path} -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256
         evidence.text(
             'result.txt',
             f'status={status}\n'
-            'stage=M8-ACC.5H-Z100L-gfx906-runner-diagnostic-preflight\n'
+            f'stage={config.preflight_stage}\n'
             f'failed_step={failed_step}\nexpected_head={expected_head}\n',
         )
         manifest_sha = evidence.seal()

@@ -120,9 +120,7 @@ def plan_value(config: Config) -> Dict[str, Any]:
     return {
         'authorization_stage': config.authorization_stage,
         'candidate_image': {
-            'archive': str(config.image_archive),
-            'archive_bytes': config.image_archive_bytes,
-            'archive_sha256': config.image_archive_sha256,
+            'source': 'verified persistent isolated Docker cache',
             'id': config.image_id,
             'size_bytes': config.image_size_bytes,
             'tag': config.image_tag,
@@ -140,7 +138,7 @@ def plan_value(config: Config) -> Dict[str, Any]:
             'served_name': config.served_model_name,
         },
         'phases': [
-            'source-image-metadata-without-DCU',
+            'numpy1-image-metadata-without-DCU',
             'single-DCU-Torch-and-Triton',
             'single-DCU-vLLM-RMSNorm-reference-comparison',
             'single-DCU-vLLM-health-models-and-three-completions',
@@ -188,20 +186,15 @@ printf 'hostname=%s\n' "$(hostname)"
 printf 'data_available_bytes=%s\n' "$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')"
 test -d {config.artifact_root} && test ! -L {config.artifact_root}
 test "$(readlink -f {config.artifact_root})" = {config.artifact_root}
-test -f {config.image_archive} && test ! -L {config.image_archive}
 test -f {config.artifact_manifest} && test ! -L {config.artifact_manifest}
 test "$(cat {config.artifact_root}/.complete)" = complete
 (cd {config.artifact_root} && sha256sum -c artifact-files.sha256 >&2)
-archive_sha="$(sha256sum {config.image_archive} | cut -d' ' -f1)"
-grep -Fqx "$archive_sha  image.tar.gz" {config.artifact_manifest}
 printf 'artifact_metadata=%s\n' "$(stat -c '%a:%u:%h' {config.artifact_root})"
-printf 'archive_bytes=%s\n' "$(stat -c '%s' {config.image_archive})"
-printf 'archive_sha256=%s\n' "$archive_sha"
 printf 'artifact_manifest_sha256=%s\n' "$(sha256sum {config.artifact_manifest} | cut -d' ' -f1)"
 printf 'model_total_bytes=%s\n' "$(du -sb {config.model_path} | awk '{{print $1}}')"
 printf 'model_file_count=%s\n' "$(find {config.model_path} -maxdepth 1 -type f | wc -l)"
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
-printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-source-diagnostic|[v]llm.*{config.served_model_name}' | wc -l)"
+printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-numpy1-diagnostic|[v]llm.*{config.served_model_name}' | wc -l)"
 printf 'target_port_listeners=%s\n' "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2 | wc -l)"
 printf 'cache_dockerd_processes=%s\n' "$(pgrep -af '[d]ockerd.*dtk26.04-z100l-source-build/docker-data' | wc -l)"
 printf 'cache_mounts=%s\n' "$(awk -v p='{config.remote_docker_data}' '$5 == p || index($5, p "/") == 1 {{ count++ }} END {{ print count + 0 }}' /proc/self/mountinfo)"
@@ -236,14 +229,6 @@ printf 'device_contract=present\n'
     support.require(
         facts.get('artifact_metadata', '').startswith('700:0:'),
         'artifact metadata drifted',
-    )
-    support.require(
-        facts.get('archive_bytes') == str(config.image_archive_bytes),
-        'candidate archive size drifted',
-    )
-    support.require(
-        facts.get('archive_sha256') == config.image_archive_sha256,
-        'candidate archive digest drifted',
     )
     support.require(
         facts.get('artifact_manifest_sha256') == config.artifact_manifest_sha256,
@@ -353,7 +338,7 @@ printf '{{"probe_identity":"verified"}}\n'
 
 
 def start_docker(config: Config, evidence: support.Evidence) -> None:
-    """Start the bridge-less daemon and verify the archived image can load."""
+    """Start the bridge-less daemon and verify the cached candidate identity."""
     script = f'''set -o errexit -o nounset -o pipefail
 test ! -e {config.remote_docker_socket} && test ! -L {config.remote_docker_socket}
 nohup dockerd \
@@ -373,7 +358,6 @@ for _ in $(seq 1 120); do
   if docker --host unix://{config.remote_docker_socket} info >/dev/null 2>&1; then
     test -z "$(docker --host unix://{config.remote_docker_socket} ps -aq)"
     test "$(docker --host unix://{config.remote_docker_socket} image inspect {config.image_id} --format '{{{{.Id}}}}|{{{{.Architecture}}}}|{{{{.Os}}}}')" = '{config.image_id}|amd64|linux'
-    gzip -cd {config.image_archive} | docker --host unix://{config.remote_docker_socket} image load
     test "$(docker --host unix://{config.remote_docker_socket} image inspect {config.image_tag} --format '{{{{.Id}}}}|{{{{.Architecture}}}}|{{{{.Os}}}}')" = '{config.image_id}|amd64|linux'
     docker --host unix://{config.remote_docker_socket} info --format '{{{{json .}}}}'
     exit 0
@@ -775,7 +759,7 @@ def execute(args: argparse.Namespace) -> int:
         evidence.text(
             'result.txt',
             f'status={status}\n'
-            'stage=M8-ACC.5H-Z100L-gfx906-runner-diagnostic\n'
+            f'stage={config.result_stage}\n'
             f'failed_step={failed_step}\n'
             f'window_entered={int(state["window_entered"])}\n',
         )
@@ -799,7 +783,10 @@ def cleanup_command(args: argparse.Namespace) -> int:
         evidence.text('failure.txt', f'{type(error).__name__}: {error}\n')
         return_code = 1
     finally:
-        evidence.text('result.txt', f'status={status}\nstage=Z100L-source-cleanup\n')
+        evidence.text(
+            'result.txt',
+            f'status={status}\nstage={config.result_stage}-cleanup\n',
+        )
         manifest_sha = evidence.seal()
         print(f'cleanup_status={status}')
         print(f'evidence={evidence.path}')
@@ -818,7 +805,7 @@ def post_audit(args: argparse.Namespace) -> int:
 test ! -e {config.remote_root} && test ! -L {config.remote_root}
 test ! -e {config.remote_run_root} && test ! -L {config.remote_run_root}
 test -z "$(docker ps -aq --filter label={config.owner_label}={config.owner_value})"
-test -z "$(pgrep -af '[d]ockerd.*z100l-source-diagnostic|[v]llm.*{config.served_model_name}')"
+test -z "$(pgrep -af '[d]ockerd.*z100l-numpy1-diagnostic|[v]llm.*{config.served_model_name}')"
 test -z "$(ss -lnt 'sport = :{config.vllm_port}' | tail -n +2)"
 test -z "$(pgrep -af '[d]ockerd.*dtk26.04-z100l-source-build/docker-data')"
 test "$(awk -v p='{config.remote_docker_data}' '$5 == p || index($5, p "/") == 1 {{ count++ }} END {{ print count + 0 }}' /proc/self/mountinfo)" = 0
@@ -858,7 +845,10 @@ docker image ls -q --no-trunc | sort -u
         evidence.text('failure.txt', f'{type(error).__name__}: {error}\n')
         return_code = 1
     finally:
-        evidence.text('result.txt', f'status={status}\nstage=Z100L-source-post-audit\n')
+        evidence.text(
+            'result.txt',
+            f'status={status}\nstage={config.result_stage}-post-audit\n',
+        )
         manifest_sha = evidence.seal()
         print(f'post_audit_status={status}')
         print(f'evidence={evidence.path}')
