@@ -14,30 +14,34 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
   `http://127.0.0.1:28091/`访问，局域网不得出现28091监听。
 - Worker 主机：`openeuler-dcu` / `192.168.10.15` / `enp1s0` / x86_64。
 - 加速卡：只使用 DCU0，backend=`dtk`，稳定身份 `GPU-6f0cb08eb50618c1`；DCU1 禁止注入。
-- Worker：`m8acc5h-dtk-worker-a3`，端口 `22150/22151`。
-- Cluster：`m8acc5h-dtk-cluster-a4`；Model：`m8acc5h-qwen25-05b-a2`。
+- Worker：`m8acc5h-z100l-worker-a1`，端口 `22150/22151`。
+- Cluster：`m8acc5h-z100l-cluster-a1`；Model：`m8acc5h-z100l-qwen25-05b-a1`。
 - 模型：`/data/models/gpupilot-qwen25-05b`，10个文件、999,602,609字节，逐文件哈希由
   `rust/fixtures/m8acc5h/qwen25-05b.sha256`冻结。
-- Runner：`quay.io/gpustack/runner@sha256:e0901159d230171a3091531e35ac7918462ed9c86a895425bf1f92ce50bdd2d4`。
+- Runner：本地不可变镜像ID
+  `sha256:dd361e36a4744a1804ee78341fd3a77446cf8f1b28f4959352f4b4581147dbe2`，标签
+  `gpustack/z100l-vllm:gfx906-ea1623ed-numpy1`，展开大小87,540,247,473字节；artifact清单
+  SHA-256为`9993d83464f63f3a4f9f1311edf58057476d1995039d57326ec8080977226c0c`。
 - Docker：不得写主daemon；唯一实验daemon使用持久且独占的
-  `/data/gpustack-rust-worker/image-cache/dtk26.04-vllm0.18.1-e0901159/docker-data`与临时
-  `/run/gpustack-rust-m8acc5h/docker.sock`。缓存只允许保存上述固定Runner digest和Docker元数据，
-  不得包含残留容器。
+  `/data/gpustack-rust-worker/image-cache/dtk26.04-z100l-source-build/docker-data`与临时
+  `/run/gpustack-rust-m8acc5h-z100l-managed-a1/docker.sock`。缓存可保留构建基础层和缓存，但必须
+  包含上述精确镜像配置，且不得包含残留容器、活动daemon或mount。
 
 ## 分段门禁
 
 1. 离线工具自测：只检查语法、fixture、授权绑定和禁止操作。
-2. 只读preflight：固定源码、Server资源、凭据元数据、SSH、模型哈希、Runner manifest、端口、
+2. 只读preflight：固定源码、Server资源、凭据元数据、SSH、模型哈希、Runner artifact与本地镜像ID、端口、
    保留目录、Docker基线和两张DCU空闲状态；通过Unix Socket读取Server health并证明28091没有TCP
    监听。preflight只持有临时SSH Socket并在106写受保护证据目录，不创建正式代理或业务资源。
 3. 正式授权：授权文件必须为0600单链接文件，绑定最终HEAD、preflight manifest SHA-256、固定
    stage和非空nonce。preflight通过不自动授权真实运行。
 4. 正式执行：106通过物理网络建立唯一SSH master和反向Unix Socket，创建唯一隔离Cluster、获取
-   registration token、启动隔离daemon；若持久缓存已有固定digest则直接复用，否则才拉取Runner。
+   registration token、启动隔离daemon；持久缓存缺少精确本地镜像ID时立即失败，禁止联网拉取或替代Runner。
    随后启动哈希固定、只监听
    `127.0.0.1:28091`的本机代理和最新Rust Worker，创建唯一Model并观察完整Worker拥有状态链。
 5. 运行验收：容器inspect必须只含DCU0节点和只读HYHAL，不含DCU1，不使用privileged；vLLM
-   health、Server推理、Worker直连推理、日志和幂等查询均通过。
+   health、Server推理、Worker直连推理、日志和幂等查询均通过；`DTK + gfx906`容器必须含
+   `VLLM_ROCM_USE_SKINNY_GEMM=0`。
 6. 清理与独立审计：先保存有界Worker、serve和容器日志，再停止Worker、唯一实验容器、隔离daemon
    与代理，随后删除Model及关联资源、Worker、Cluster和临时实验目录。固定Runner缓存保留供后续复用，
    但不得保留容器或运行进程；主daemon的镜像、容器和数据保持逐项不变。post-audit重新核对Server、
@@ -48,7 +52,7 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
 
 ## 立即停止条件
 
-- 最终HEAD、preflight manifest、Runner digest、模型哈希或设备稳定身份不一致；
+- 最终HEAD、preflight manifest、Runner本地镜像ID、artifact清单、模型哈希或设备稳定身份不一致；
 - DCU0或DCU1出现未授权计算进程，目标端口/目录/名称被占用；
 - 主Docker基线发生变化，或隔离daemon无法使用独立socket/data-root；
 - Server省略Worker拥有的核心状态、把DTK改写成CUDA，或容器注入DCU1/privileged；
@@ -79,7 +83,7 @@ root/0600/单链接且不在`/proc/net/unix`活跃的同名残留Socket；其他
 
 ```json
 {
-  "stage": "M8-ACC.5H-hygon-managed-vllm-window",
+  "stage": "M8-ACC.5H-Z100L-numpy1-managed-vllm-window",
   "approved": true,
   "expected_head": "最终40位Git提交",
   "preflight_manifest_sha256": "最终preflight manifest SHA-256",
@@ -104,3 +108,19 @@ KV-cache内存分析的dummy forward中执行`torch.ops.vllm.hcu_rmsnorm_forward
 诊断中验证厂商支持的Z100L Runner，或构建包含正确HCU算子的可审计镜像；任何digest、vLLM/HCU版本
 或启动参数变化都属于冻结输入修订，必须重新评审、提交、preflight并取得新的formal授权。attempt 7
 授权已经消费和退役，不能直接启动attempt 8。
+
+## NumPy1 Managed门修订
+
+D410-D411已经用相同Z100L和DCU0完成NumPy1候选的四级真实设备诊断，因此attempt 7的旧Runner继续
+只作为失败证据，不再是本协议当前运行输入。新的Managed门只复用已验收候选所在的受保护隔离缓存，
+不访问Registry、不把镜像导入主Docker，也不实现自动Runner选择或镜像交付。
+
+Rust Worker的显式Runner解析允许标准`name@sha256:<manifest>`和本地`sha256:<image-id>`两种不可变
+身份；普通tag仍被拒绝。本门使用后一种形式，并由Docker inspect同时核对实际ID、标签、平台和展开
+大小。海光注入器只在实时设备`backend=dtk`且`compute_capability=gfx906`时加入D409变量；其他DTK
+架构不继承该兼容开关。正式Model参数固定为单卡TP=1、max model len 2048、显存利用率0.5、
+`dtype=bfloat16`和enforce eager。
+
+当前只允许完成最终HEAD工具验证、提交、同步106和全新只读preflight。preflight PASS不授权启动隔离
+daemon、Worker、vLLM或DCU负载；正式Managed attempt 1仍须绑定最终HEAD、manifest和新stage的一次性
+明确授权。

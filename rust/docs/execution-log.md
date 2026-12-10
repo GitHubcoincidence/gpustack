@@ -10499,3 +10499,24 @@
   `image.tar`或`image.tar.gz`。后续如需迁移，必须单独导出并冻结归档哈希，不能复制该artifact替代镜像。
 - 当前停止点为`z100l_numpy1_diagnostic_accepted`。下一步先讨论Managed接入、自动Runner选择和镜像交付
   三者的优先级及边界，不直接启动新运行窗口。
+
+### 2026-12-10：实现Z100L显式Runner Managed接入工具
+
+- 用户接受D412-D413：当前阶段只验证显式本地不可变Runner的Rust Worker Managed生命周期，不实现自动
+  镜像选择、镜像导出/交付、多DCU或主Docker导入。正式对象固定为DCU0、已验收NumPy1候选、Qwen
+  2.5-0.5B和`dtype=bfloat16`；缺少精确隔离缓存时失败，不允许临时拉取替代镜像。
+- 产品提交`5a77cc76`让Runner解析器接受完整`sha256:<image-id>`，同时保留标准RepoDigest并继续拒绝tag与
+  短ID；Hygon注入器只在实时`DTK + gfx906`设备上写入`VLLM_ROCM_USE_SKINNY_GEMM=0`。关键注释只说明
+  gfx906为何需要禁用不适用的优化路径，没有加入变更历史式注释。
+- `rust/scripts/m8acc5h_106`已重绑定到Worker `m8acc5h-z100l-worker-a1`、Cluster
+  `m8acc5h-z100l-cluster-a1`、Model `m8acc5h-z100l-qwen25-05b-a1`及独立run/evidence目录。preflight直接
+  核对artifact清单与缓存中镜像ID、标签、linux/amd64、展开大小、镜像配置哈希和零活动daemon/mount；
+  正式工具移除pull分支，只验证并复用既有镜像，同时新增gfx906和skinny GEMM环境门。
+- 106质量门结果：`cargo fmt --all --check` PASS；Runner 3项、Hygon 6项测试PASS；
+  `cargo test --locked --offline --package gpustack-worker`的213项单元测试、3项characterization和6项
+  package contract全部PASS；`cargo check --workspace --locked --offline`及五段工具self-test PASS。首次
+  offline尝试只因未缓存`convert_case 0.10.0`在编译前停止，正常获取开发依赖后离线复验通过，不属于
+  产品失败。106缺少Black、flake8和uv，故没有声称完整`make lint`。
+- 本阶段未启动Hygon隔离daemon或容器，未映射DCU，未创建Server资源，也未修改主Docker。当前停止点为
+  `z100l_managed_final_head_preflight_pending`：治理文档提交、推送和106最终HEAD同步后，才运行全新只读
+  preflight；正式Managed attempt 1必须再绑定最终HEAD、preflight manifest和固定stage取得一次性明确授权。

@@ -2603,3 +2603,21 @@ D409提交`6166d7ec`同步106并通过Linux五段self-test；新只读preflight 
 `docker image ls`不可见，审计artifact也不包含镜像归档。下一阶段在讨论并冻结范围前不得直接把该结果
 提升为Managed、自动Runner选择或可分发镜像；若进入Managed门，应优先复用同一隔离cache并继续固定
 D409启动环境，镜像导出/迁移则作为独立存储与哈希门。
+
+用户已接受D412-D413的Z100L Managed接入方案。产品提交`5a77cc76`实现两条边界：显式Runner解析器
+允许完整本地`sha256:<image-id>`并继续拒绝普通tag/短ID；Hygon容器注入器只对实时`DTK + gfx906`
+设备加入`VLLM_ROCM_USE_SKINNY_GEMM=0`。Managed工具复用既有生命周期编排，但资源名、隔离run root、
+证据目录、候选身份和stage全部改为Z100L专用；正式模型固定`dtype=bfloat16`。preflight和正式入口只接受
+既有受保护缓存中的精确候选，禁止Registry探测、镜像拉取、主Docker导入和空缓存初始化。
+
+提交`5a77cc76`已在106通过`cargo fmt --all --check`、Runner 3项单测、Hygon 6项单测、
+`gpustack-worker`完整213项单元测试、3项characterization、6项package contract、离线workspace check及
+五段Managed工具self-test。第一次离线测试因106尚未缓存`convert_case 0.10.0`而在编译前停止；只进行
+正常Cargo开发依赖获取后，全部正式质量门均在`--locked --offline`下通过。106没有Black、flake8或uv，
+self-test已执行全部Python编译和shell语法检查，但不得把它表述为完整`make lint`。
+
+当前状态为`z100l_managed_final_head_preflight_pending`。下一步只允许提交本治理检查点、推送并同步106，
+然后在最终HEAD重跑Rust/工具质量门和全新只读preflight。preflight PASS只证明源码、凭据元数据、模型、
+镜像缓存、设备、端口和隔离边界满足；启动隔离Docker、创建Server资源、运行Worker、映射DCU0或启动
+vLLM仍须用户对最终HEAD、preflight manifest和`M8-ACC.5H-Z100L-numpy1-managed-vllm-window`给出新的
+一次性明确授权。
