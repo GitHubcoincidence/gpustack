@@ -2597,3 +2597,9 @@ D409提交`6166d7ec`同步106并通过Linux五段self-test；新只读preflight 
 三次确定性completion，独立post-audit确认完整恢复。当前状态为
 `z100l_numpy1_diagnostic_ready_for_review`。用户审阅后可把显式Runner候选的Z100单设备文本vLLM能力
 标记为accepted；Rust Worker Managed生命周期、自动Runner选择和多设备仍属于后续门，不由本结果覆盖。
+
+用户已验收D410，当前状态为`z100l_numpy1_diagnostic_accepted`。规范镜像名为
+`gpustack/z100l-vllm:gfx906-ea1623ed-numpy1`，只存在于海光实验的隔离Docker data-root；主Docker和默认
+`docker image ls`不可见，审计artifact也不包含镜像归档。下一阶段在讨论并冻结范围前不得直接把该结果
+提升为Managed、自动Runner选择或可分发镜像；若进入Managed门，应优先复用同一隔离cache并继续固定
+D409启动环境，镜像导出/迁移则作为独立存储与哈希门。

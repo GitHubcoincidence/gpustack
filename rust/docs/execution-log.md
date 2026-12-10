@@ -10481,3 +10481,21 @@
   残留为0且主Docker与preflight基线一致。成功路径未运行只用于失败恢复的watchdog cleanup。
 - 当前停止点为`z100l_numpy1_diagnostic_ready_for_review`。用户验收前不把结果提升为accepted，也不进入
   Rust Worker Managed或自动Runner选择实现。
+
+### 2026-12-10：验收NumPy1 Z100诊断并盘点镜像存储
+
+- 用户审阅D410详细结果后确认没有问题，显式Runner候选在Z100/DCU0上的单设备文本vLLM诊断更新为
+  `accepted`；Managed生命周期、自动Runner选择、多卡和Worker容器化仍保持未验证。
+- 镜像名为`gpustack/z100l-vllm:gfx906-ea1623ed-numpy1`，ID为
+  `sha256:dd361e36a4744a1804ee78341fd3a77446cf8f1b28f4959352f4b4581147dbe2`，linux/amd64展开大小
+  87,540,247,473字节。镜像层只保存在海光节点
+  `/data/gpustack-rust-worker/image-cache/dtk26.04-z100l-source-build/docker-data`；该data-root当前约115 GiB，
+  同时包含基础层和构建缓存，不能把目录总大小解释为单镜像大小。
+- 当前隔离dockerd精确进程数为0，主Docker对该标签执行inspect为不存在。因此默认连接
+  `/var/run/docker.sock`的`docker image ls`看不到候选；只有在受控窗口启动同一隔离data-root并连接其
+  独立socket时才能用Docker CLI列出。没有把候选导入主Docker。
+- `/data/gpustack-rust-worker/z100l-numpy-compat/build`为root:root/0700的审计artifact，现场约924 KiB，
+  包含23个身份、Dockerfile、依赖差分、包清单、SPDX SBOM、inspect/history和CLI记录；不包含候选
+  `image.tar`或`image.tar.gz`。后续如需迁移，必须单独导出并冻结归档哈希，不能复制该artifact替代镜像。
+- 当前停止点为`z100l_numpy1_diagnostic_accepted`。下一步先讨论Managed接入、自动Runner选择和镜像交付
+  三者的优先级及边界，不直接启动新运行窗口。
