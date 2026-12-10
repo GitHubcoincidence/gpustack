@@ -10691,3 +10691,42 @@
 - D421把成功创建过的正式资源后缀视为永久消费，下一次统一使用从未创建过的a5；不通过删除软删除记录来
   规避Server语义。当前停止点为`z100l_managed_a5_name_change_commit_pending`；下一步提交、同步、重跑
   质量门和全新a6只读preflight，formal attempt 5仍需新授权。
+
+### 2026-12-10：Z100L Managed formal attempt 5通过生命周期但暴露语义乱码
+
+- a5资源名产品提交`0ff0670a`和治理提交`51c9daa3`同步106后通过格式、1项SMI测试、216项Worker单测、
+  3项characterization、6项package contract、Clippy、离线workspace check和五段工具self-test。只读
+  preflight a6为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-preflight-20261210-a6`，
+  manifest文件SHA-256为`8b12569692e245559f107afb7a9d8b84ca46fb48f0a9e084bc18ce0235bf6202`，release
+  二进制SHA-256为`e9e52386bacde1c3bc97fba429b463c63eed261f9860c4e2891935a71b741089`。固定Runner
+  image ID为`sha256:dd361e36a4744a1804ee78341fd3a77446cf8f1b28f4959352f4b4581147dbe2`，两张DCU
+  均为Normal/0%。
+- 用户对绑定最终HEAD、a6 manifest、仅DCU0及watchdog回滚的完整授权范围直接确认后，一次性授权文件通过
+  0600/单链接/HEAD/manifest/stage/nonce门，并在formal证据目录建立后立即退休。attempt 5完成120秒SSH
+  稳定窗，创建Cluster 12、Worker 429、Model 36和Instance 128。Worker上报两张稳定UUID的DTK/gfx906；
+  watch完整观察`pending -> scheduled -> initializing -> starting -> running`，poll观察scheduled到running。
+- 容器`91d1762d7464...`使用固定image ID、host网络、非privileged、仅DCU0的`/dev/kfd`、`/dev/mkfd`、
+  `card1`与`renderD128`，模型和HYHAL只读挂载，`HYGON_VISIBLE_DEVICES=void`、
+  `VLLM_ROCM_USE_SKINNY_GEMM=0`、`no-new-privileges`及schema 3身份均通过。顶层Managed manifest schema 1
+  与嵌套spec schema 3通过D420双层门；容器未重启，三次重复请求保持同一容器ID。
+- Server chat、Worker直连chat和三次Server重复chat均返回HTTP 200、单一assistant choice、16个输出token及
+  正确模型名，故旧工具把结果写为`PASS/inference`。但固定提示明确要求精确返回`HYGON_OK`，五次正文实际
+  都是稳定乱码，且Server首个响应与后四次内容不同。旧`validate_chat`只检查正文非空，故该工具PASS只接受
+  生命周期、路由和容器幂等，不接受语义推理正确；M8-ACC.5H尚未最终完成。
+- 封存日志确认vLLM识别`Qwen2ForCausalLM`并完整加载0.93 GiB权重，同时记录gfx906无原生bfloat16而强制
+  转float16、Triton kernels因缺少`is_hip_gfx1250`导入失败、rocBLASLt找不到gfx906 code object和Python
+  3.10遥测线程的`datetime.UTC`异常。前三项是乱码候选根因，当前证据不能区分；遥测线程异常未阻断服务。
+- formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-formal-20261210-a5`，manifest
+  文件SHA-256为`34d72e2ad3a67172852efb4df2939b6b581f2b4a1875cf18f58ffdd6e5d976a7`。正常cleanup、
+  watchdog幂等cleanup和post-audit均为PASS，manifest文件SHA-256依次为
+  `7be094b6bd2994a6d47f4acbb6a90c87738b0c36010eafa20a0747242f70d813`、
+  `93100258d6e05ba9744110ddaefce08b283ec77891954e933453790af8d9f668`和
+  `b4cbc3d8c4ea2e0e4e11bcd55b3bb6130d5c23c640ecbba0dcf553046857c77a`。Server资源ID均为404，
+  ModelInstance/ModelFile消失，目标进程、端口、Socket、mount和临时目录归零，主Docker清单未变，固定
+  Runner缓存保留，两张DCU恢复Normal/0%/0%。
+- D422将响应正文精确匹配`HYGON_OK`纳入既有固定请求的成功门，并增加精确标记通过、空正文、附加文本和
+  无关文本拒绝的回归测试。当前停止点为`z100l_managed_semantic_chat_gate_fix_commit_pending`；下一步完成
+  本地/106质量门、提交同步及全新只读preflight。formal attempt 6必须取得绑定新HEAD、新manifest和同一
+  stage的新一次性明确授权。

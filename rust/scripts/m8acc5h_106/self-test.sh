@@ -272,6 +272,25 @@ except runtime_tool.support.GateError:
 else:
     raise SystemExit('flattened Managed manifest was accepted')
 
+valid_chat = {
+    'choices': [
+        {'message': {'role': 'assistant', 'content': ' HYGON_OK\n'}},
+    ]
+}
+runtime_tool.validate_chat(valid_chat)
+for invalid_content in ('', 'HYGON_OK extra', 'unrelated output'):
+    invalid_chat = {
+        'choices': [
+            {'message': {'role': 'assistant', 'content': invalid_content}},
+        ]
+    }
+    try:
+        runtime_tool.validate_chat(invalid_chat)
+    except runtime_tool.support.GateError:
+        pass
+    else:
+        raise SystemExit('semantic chat mismatch was accepted')
+
 listener_namespace = {}
 exec(runtime_tool.support.UNIX_LISTENER_COUNTER, listener_namespace)
 count_unix_listeners = listener_namespace['count_unix_listeners']

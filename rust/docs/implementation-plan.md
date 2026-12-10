@@ -2704,3 +2704,16 @@ D420提交同步并通过质量门与只读preflight a5后，formal attempt 4在
 D421将Server资源名定义为formal-attempt单次身份：下一次固定a5，任何已经成功创建过Cluster的后缀都不再
 复用。当前状态为`z100l_managed_a5_name_change_commit_pending`；完成配置/self-test、提交同步、质量门和
 全新a6只读preflight后，formal attempt 5仍须新授权。该变更不修改manifest、Runner、模型、DCU0或成功门。
+
+D421提交同步后，最终HEAD`51c9daa3`通过完整质量门，只读preflight a6也为PASS。获授权的formal
+attempt 5创建Cluster 12、Worker 429、Model 36和Instance 128，完整观察到
+`pending -> scheduled -> initializing -> starting -> running`，并通过双层manifest、固定Runner、仅DCU0
+设备映射、只读HYHAL、非privileged、Server/Worker两条路由、日志和三次容器幂等门。正常cleanup、watchdog
+幂等cleanup和post-audit均PASS，全部资源与两张DCU恢复基线。
+
+该次固定请求要求精确返回`HYGON_OK`，但五个响应均为结构有效的稳定乱码；旧`validate_chat`只要求正文
+非空，因此工具结果虽为PASS，不能提升为语义推理接受。D422把精确标记恢复为正式成功门并增加正反回归。
+封存日志同时记录gfx906把bfloat16转为float16、Triton目标API导入失败和缺少gfx906 rocBLASLt code object；
+这些是后续诊断输入，不预设单一根因。当前状态为`z100l_managed_semantic_chat_gate_fix_commit_pending`。
+下一步提交并同步验证器/治理记录，运行完整质量门和全新只读preflight；formal attempt 6仍需绑定新HEAD与
+新manifest的独立授权，不能复用attempt 5授权。

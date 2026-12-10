@@ -23,6 +23,7 @@ FORMAL_STAGE = 'M8-ACC.5H-Z100L-numpy1-managed-vllm-formal'
 CLEANUP_STAGE = 'M8-ACC.5H-Z100L-numpy1-managed-vllm-cleanup'
 AUDIT_STAGE = 'M8-ACC.5H-Z100L-numpy1-managed-vllm-post-audit'
 WORKER_STATE_SEQUENCE = ['pending', 'scheduled', 'initializing', 'starting', 'running']
+EXPECTED_CHAT_CONTENT = 'HYGON_OK'
 
 
 class ModelInstanceWatch:
@@ -893,7 +894,12 @@ def chat_request(
     """Send the fixed deterministic chat probe through one authenticated route."""
     body = {
         'model': model,
-        'messages': [{'role': 'user', 'content': 'Reply with exactly: HYGON_OK'}],
+        'messages': [
+            {
+                'role': 'user',
+                'content': f'Reply with exactly: {EXPECTED_CHAT_CONTENT}',
+            }
+        ],
         'temperature': 0,
         'max_tokens': 16,
     }
@@ -925,8 +931,10 @@ def validate_chat(value: Any) -> None:
     )
     message = choices[0].get('message') if isinstance(choices[0], dict) else None
     content = message.get('content') if isinstance(message, dict) else None
+    support.require(isinstance(content, str), 'chat content is unavailable')
     support.require(
-        isinstance(content, str) and content.strip(), 'chat content is empty'
+        content.strip() == EXPECTED_CHAT_CONTENT,
+        'chat content does not match the deterministic marker',
     )
 
 
