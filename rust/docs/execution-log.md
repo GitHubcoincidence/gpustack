@@ -10383,3 +10383,14 @@
   `73c69367c0b776650d82df9bb198904918065cdbaeffad105bac86970c5cd0e7`，授权已消费。
 - D405将验收改为基础结果精确删除上述两条冻结文本；两条缺失、新增或其他差异继续失败并输出完整diff。
   完成新HEAD、106 self-test和新只读preflight前不得请求attempt 6授权。
+- D405提交`a4b57618`同步106并通过本地及Linux五段self-test；只读preflight a8为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy-compat-preflight-20261210-a8`，
+  manifest文件SHA-256为`f221cfcdc4074608270079dc142fac784eaa0c9c04c901e7b890be13398399ff`。
+  用户确认attempt 6授权后，正式窗口通过两条冻结旧冲突消失门、Torch/NumPy互转、OpenCV和标准CLI，
+  并成功构建、标记候选镜像；制品提取入口随后因遗留逐字节`cmp`误判失败。
+- attempt 6结果保持`FAIL/offline_compatibility_build/window_entered=true`，formal manifest文件SHA-256为
+  `01b70d11b62d22d502222dfcd5f8b9343a94044e405990ada9375e25154c30da`。cleanup、post-audit、主Docker
+  比较和独立watchdog均PASS，watchdog manifest文件SHA-256为
+  `73c69367c0b776650d82df9bb198904918065cdbaeffad105bac86970c5cd0e7`，候选镜像和临时制品已删除，授权已消费。
+- D406让Docker构建、制品提取和成功post-audit复用同一冻结比较器，并把脚本纳入artifact清单；self-test
+  禁止后两阶段残留`cmp`。新HEAD、106 self-test和新只读preflight前不得请求attempt 7授权。

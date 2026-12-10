@@ -142,6 +142,8 @@ COPY pip-check-snapshot.py /tmp/pip-check-snapshot.py
 COPY pip-check-compare.py /tmp/pip-check-compare.py
 
 RUN install -d -m 0755 /opt/gpustack-numpy-compat-audit && \\
+    cp /tmp/pip-check-compare.py \\
+      /opt/gpustack-numpy-compat-audit/pip-check-compare.py && \\
     python3 /tmp/pip-check-snapshot.py \\
       /opt/gpustack-numpy-compat-audit/pip-check-base.txt \\
       /opt/gpustack-numpy-compat-audit/pip-check-base.exit

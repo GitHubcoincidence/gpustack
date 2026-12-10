@@ -90,6 +90,7 @@ assert "printf '%s\n' 'cupy-cuda12x==14.0.1'" not in dockerfile
 assert 'pip-check-base.txt' in dockerfile
 assert 'pip-check-candidate.txt' in dockerfile
 assert 'python3 /tmp/pip-check-compare.py' in dockerfile
+assert '/opt/gpustack-numpy-compat-audit/pip-check-compare.py' in dockerfile
 assert 'python3 /tmp/image-audit.py' in dockerfile
 assert "numpy.__version__ != '1.26.4'" in image_audit
 assert "cv2.__version__ != '4.11.0'" in image_audit
@@ -259,6 +260,8 @@ assert 'sbom.spdx.json' in build
 assert 'python-packages.json' in build
 assert 'pip-check-base.txt' in build
 assert 'pip-check-candidate.txt' in build
+assert '/artifacts/pip-check-compare.py' in build
+assert 'cmp /opt/gpustack-numpy-compat-audit' not in build
 assert 'removed-distributions.txt' in build
 assert 'runtime-versions.json' in build
 assert 'image.tar.gz' not in build
@@ -266,6 +269,8 @@ assert 'rm -rf --one-file-system' in programs['cleanup-remove']
 assert config.output_image in programs['cleanup-remove']
 assert 'image rm' in programs['cleanup-remove']
 assert 'image rm' not in programs['cleanup-keep']
+assert 'pip-check-compare.py' in programs['post-success']
+assert 'cmp ' not in programs['post-success']
 assert str(config.remote_docker_data) not in programs['cleanup-remove'].split(
     'rm -rf --one-file-system'
 )[-1]

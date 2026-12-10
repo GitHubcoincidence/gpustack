@@ -26,8 +26,12 @@ def audit_command(config: CompatConfig) -> str:
     return f'''set -o errexit -o nounset -o pipefail
 test -f /opt/gpustack-numpy-compat-audit/pip-check-base.txt
 test -f /opt/gpustack-numpy-compat-audit/pip-check-candidate.txt
-cmp /opt/gpustack-numpy-compat-audit/pip-check-base.txt \
+test -f /opt/gpustack-numpy-compat-audit/pip-check-compare.py
+python3 /opt/gpustack-numpy-compat-audit/pip-check-compare.py \
+  /opt/gpustack-numpy-compat-audit/pip-check-base.txt \
   /opt/gpustack-numpy-compat-audit/pip-check-candidate.txt
+cp /opt/gpustack-numpy-compat-audit/pip-check-compare.py \
+  /artifacts/pip-check-compare.py
 cp /opt/gpustack-numpy-compat-audit/pip-check-base.txt \
   /artifacts/pip-check-base.txt
 cp /opt/gpustack-numpy-compat-audit/pip-check-base.exit \
@@ -448,7 +452,9 @@ test -s {build}/sbom.spdx.json
 test -s {build}/runtime-versions.json
 test -f {build}/pip-check-base.txt
 test -f {build}/pip-check-candidate.txt
-cmp {build}/pip-check-base.txt {build}/pip-check-candidate.txt
+test -f {build}/pip-check-compare.py
+python3 {build}/pip-check-compare.py \
+  {build}/pip-check-base.txt {build}/pip-check-candidate.txt
 test -s {build}/pip-check-base.exit
 test -s {build}/pip-check-candidate.exit
 test -s {build}/removed-distributions.txt

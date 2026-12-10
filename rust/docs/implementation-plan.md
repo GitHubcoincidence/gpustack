@@ -2560,3 +2560,9 @@ formal attempt 5的完整unified diff证明候选没有新增或改写依赖问�
 NumPy 1.26.4按兼容层设计满足两项约束，因此D403的字节相等门误把预期修复判为失败。D405把门修正为
 候选必须严格等于基础删除这两条精确文本；任何新增、其他删除、文本或顺序变化仍失败并输出完整diff。
 完成新HEAD和新preflight后，formal attempt 6仍须新的明确一次性授权。
+
+formal attempt 6已通过D405精确差分门、Torch/NumPy互转、OpenCV导入、标准`vllm --help`和完整Docker
+build，候选镜像成功生成；随后零设备制品提取仍执行D403遗留的逐字节`cmp`并误判失败，SBOM与包清单
+尚未复制成最终制品。D406要求把冻结比较器保存在镜像审计目录、复制进artifact，并让制品提取与成功
+post-audit复用同一脚本；两处不得再使用`cmp`。完成新HEAD和新preflight后，formal attempt 7仍须新的
+明确一次性授权。
