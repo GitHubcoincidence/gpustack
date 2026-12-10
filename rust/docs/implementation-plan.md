@@ -2670,3 +2670,13 @@ HSA名称，失败时保留SMI回退；联调工具同时保存比较前Worker�
 记录，同步106后在最终HEAD重跑全套质量门，并使用全新a3目录执行只读preflight。HEAD变化使a2及其授权
 不能复用；formal attempt 2仍须绑定最终HEAD、a3 manifest和固定stage取得新的单次明确授权，不能由本次
 修复或只读探测自动启动。
+
+HSA修复提交和治理记录同步后，最终HEAD`dfdeaf36`通过全部质量门，只读preflight a3也完整PASS。用户
+授权的formal attempt 2完成120秒SSH稳定窗和远端写入前门，但首个Cluster创建请求被Rust Server以409
+拒绝：软删除的旧`m8acc5h-z100l-cluster-a1`仍保留唯一名称。执行器在Worker、Model、容器和DCU负载产生
+之前停止；正常cleanup、watchdog幂等cleanup和独立post-audit均PASS，授权退休且零残留。
+
+当前状态为`z100l_managed_soft_deleted_name_amendment_pending`。建议只把Cluster、Worker和Model冻结名称
+统一改为新的唯一attempt后缀，不删除Server软删除数据，也不改变Runner、模型、DCU0、状态链或成功标准。
+该协议输入变化须先由用户确认；确认后完成配置/self-test修订、提交同步、最终质量门和全新只读preflight，
+formal attempt 3仍需绑定新HEAD和新manifest的独立授权。

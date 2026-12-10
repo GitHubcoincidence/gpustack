@@ -10606,3 +10606,30 @@
 - 当前停止点为`z100l_managed_hsa_identity_fix_commit_pending`。下一步只提交、推送、同步并在最终HEAD重跑
   质量门和全新a3只读preflight；a2和attempt 1授权不能复用。formal attempt 2须等a3 PASS后取得新的精确
   一次性授权。
+
+### 2026-12-10：Z100L Managed formal attempt 2被软删除Cluster名称占用阻断
+
+- HSA修复产品提交`d214f686`和治理提交`dfdeaf36`已推送并同步106；最终HEAD
+  `dfdeaf364e9aa2ceacc29fa9affc7506d84ba7de`通过格式、Clippy、离线workspace check、1项SMI测试、216项
+  Worker单测、3项characterization、6项package contract和五段工具self-test。只读preflight a3为PASS，
+  证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-preflight-20261210-a3`，
+  manifest文件SHA-256为`939b948899f8b319496e89103536bec492331866cd053e0867ac45817c480d10`，release
+  二进制SHA-256为`7f4db368f1716b6847f215229b1ba6b4825abe815d9c0fa443d71759b06ee830`。固定Runner、模型、
+  18091控制面、反向Unix Socket、主Docker基线和两张空闲DCU门均通过。
+- 用户同意上一条完整授权范围后，一次性授权绑定最终HEAD、a3 manifest、固定stage和随机nonce；正式证据
+  目录创建后授权立即退休。formal attempt 2完成5次SSH稳定采样和远端写入前门，两张DCU均为Normal/0%。
+  首个Server写入`POST /v2/clusters`返回HTTP 409：软删除的旧Cluster仍占用冻结名称
+  `m8acc5h-z100l-cluster-a1`，Server明确要求使用新名称。流程固定为`FAIL/create_cluster`，没有创建新Cluster、
+  Worker、Model、ModelInstance、vLLM容器或DCU计算负载。formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-formal-20261210-a2`，
+  manifest文件SHA-256为`a36b5b2ca84858002c91c3d176f13e51d35eb624b4edd98f8ea58b952f867bf4`。
+- 正常cleanup PASS，manifest文件SHA-256为
+  `67f73fbca9fced6d3f7e1948d29cc8ea274c4de68f9d4dcc130503681603d5b7`；watchdog幂等cleanup PASS，
+  manifest文件SHA-256为`96ef0f03e1604f112ea367f4b2b51f0434a8b4edbf3d86b9e45ede771373e978`；独立post-audit
+  PASS，manifest文件SHA-256为`a0a4b1863a98529ca06943dc5708b2e5fc5cb2ee49835d9e5df5670c5feb9206`。
+  实验进程、端口、Socket、mount和临时目录归零，主Docker基线未改变。
+- 当前停止点为`z100l_managed_soft_deleted_name_amendment_pending`。该失败发生在Worker启动之前，既不验证也不
+  否定HSA修复。下一步须先取得用户同意，把Cluster、Worker和Model冻结名称统一换为新的唯一attempt后缀；
+  不直接清理Server数据库中的软删除记录。名称修订须提交、同步、重跑质量门和全新只读preflight，之后
+  formal attempt 3仍需新的精确一次性授权。
