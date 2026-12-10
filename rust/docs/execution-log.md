@@ -10633,3 +10633,13 @@
   否定HSA修复。下一步须先取得用户同意，把Cluster、Worker和Model冻结名称统一换为新的唯一attempt后缀；
   不直接清理Server数据库中的软删除记录。名称修订须提交、同步、重跑质量门和全新只读preflight，之后
   formal attempt 3仍需新的精确一次性授权。
+
+### 2026-12-10：冻结Z100L Managed a3资源身份
+
+- 用户接受D419：Cluster、Worker和Model统一切换到a3后缀，旧a1历史和软删除记录保持不动。该修订只解决
+  Server名称唯一约束，不改变HSA实现、Qwen模型、固定Runner、DCU0、端口、隔离目录、状态链或验收规则。
+- `Config`作为唯一名称来源，既有创建、worker selector、GPU ID、推理和精确清理路径继续从该配置传播；
+  self-test固定三项新名称，防止部分组件继续使用a1。
+- 当前停止点为`z100l_managed_a3_name_change_commit_pending`。下一步提交、推送、同步106并在新最终HEAD重跑
+  质量门和全新a4只读preflight；formal attempt 3须在a4 PASS后取得绑定新HEAD、manifest和stage的一次性
+  明确授权。

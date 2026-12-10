@@ -2680,3 +2680,8 @@ HSA修复提交和治理记录同步后，最终HEAD`dfdeaf36`通过全部质量
 统一改为新的唯一attempt后缀，不删除Server软删除数据，也不改变Runner、模型、DCU0、状态链或成功标准。
 该协议输入变化须先由用户确认；确认后完成配置/self-test修订、提交同步、最终质量门和全新只读preflight，
 formal attempt 3仍需绑定新HEAD和新manifest的独立授权。
+
+用户接受D419，正式资源身份现冻结为a3后缀。实现只更新`Config`中的三项名称和self-test精确断言；运行时
+创建、查询、选择器、GPU ID、推理和清理由既有配置传播，不增加第二套分支。当前状态为
+`z100l_managed_a3_name_change_commit_pending`；完成提交、同步和最终质量门后，必须使用全新a4目录运行只读
+preflight。旧a3 preflight及attempt 2授权均失效，formal attempt 3仍需新授权。
