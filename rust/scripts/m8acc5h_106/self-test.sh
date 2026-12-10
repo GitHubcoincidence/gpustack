@@ -53,9 +53,9 @@ assert config.ssh_master_start_command()[-1] == config.hygon_host
 assert config.hygon_host == 'root@192.168.10.15'
 assert config.worker_ip == '192.168.10.15'
 assert config.worker_ifname == 'enp1s0'
-assert config.cluster_name == 'm8acc5h-z100l-cluster-a1'
-assert config.worker_name == 'm8acc5h-z100l-worker-a1'
-assert config.model_name == 'm8acc5h-z100l-qwen25-05b-a1'
+assert config.cluster_name == 'm8acc5h-z100l-cluster-a3'
+assert config.worker_name == 'm8acc5h-z100l-worker-a3'
+assert config.model_name == 'm8acc5h-z100l-qwen25-05b-a3'
 assert config.remote_docker_data.parent == config.remote_docker_cache
 assert config.remote_docker_cache.parent == Path('/data/gpustack-rust-worker/image-cache')
 assert config.remote_root not in config.remote_docker_data.parents

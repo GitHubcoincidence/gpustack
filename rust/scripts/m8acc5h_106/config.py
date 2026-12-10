@@ -34,12 +34,12 @@ class Config:
         self.hygon_hostname = 'openeuler-dcu'
         self.worker_ip = '192.168.10.15'
         self.worker_ifname = 'enp1s0'
-        self.worker_name = 'm8acc5h-z100l-worker-a1'
+        self.worker_name = 'm8acc5h-z100l-worker-a3'
         self.worker_port = 22150
         self.metrics_port = 22151
-        self.cluster_name = 'm8acc5h-z100l-cluster-a1'
+        self.cluster_name = 'm8acc5h-z100l-cluster-a3'
         self.cluster_description = 'Isolated M8-ACC.5H Z100L managed vLLM gate'
-        self.model_name = 'm8acc5h-z100l-qwen25-05b-a1'
+        self.model_name = 'm8acc5h-z100l-qwen25-05b-a3'
         self.model_path = Path('/data/models/gpupilot-qwen25-05b')
         self.model_file_count = 10
         self.model_total_bytes = 999602609
