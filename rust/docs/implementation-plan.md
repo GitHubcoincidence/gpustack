@@ -2646,3 +2646,8 @@ vLLM仍须用户对最终HEAD、preflight manifest和`M8-ACC.5H-Z100L-numpy1-man
 当前状态为`z100l_managed_server_18091_key_refresh_pending`。下一许可动作是提交并同步最终端口恢复、重跑
 工具质量门，并在18091正式Server新建平台管理Key。Key验证通过后使用全新a2目录运行只读preflight；
 正式Managed授权边界不变。
+
+新Key实际保存在`m8acc5h-management-api-key`，对18091的Cluster管理接口返回200并可见3项；工具配置却
+仍误拼为`m8acc3h-management-api-key`，读取的是2026-12-01旧Key并返回401。D417修正配置并增加文件名
+self-test，不复制秘密到错误名称，也不删除旧文件。修订提交、同步和全套质量门通过后，当前状态转为
+`z100l_managed_read_only_preflight_a2_pending`，可直接使用新Key运行全新a2只读preflight。

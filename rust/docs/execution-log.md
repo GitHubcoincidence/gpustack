@@ -10557,3 +10557,12 @@
 - a1的401重新归因于旧Key过期或Key发行方错误，而非Server端口迁移。当前停止点为
   `z100l_managed_server_18091_key_refresh_pending`：提交、同步并复验工具后，需要由18091正式Server签发
   新平台管理Key，随后才可用全新a2证据目录执行只读preflight。
+
+### 2026-12-10：修正M8-ACC.5H管理Key路径误拼
+
+- 用户把新Key保存到语义正确的`m8acc5h-management-api-key`；该文件为0600、单链接、58字节，访问18091
+  Cluster管理接口返回HTTP 200并可见3项。工具配置仍读取历史误拼的`m8acc3h-management-api-key`；后者
+  修改时间为2026-12-01、59字节且返回401，完整解释此前认证失败。
+- D417让工具直接读取正确阶段文件并在self-test固定名称；不复制秘密、不打印内容，也不删除旧文件。
+  当前停止点为`z100l_managed_key_path_fix_validation_pending`：提交、同步及质量门通过后，可直接运行全新
+  a2只读preflight；正式Managed窗口仍未授权。

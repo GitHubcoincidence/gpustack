@@ -19,7 +19,7 @@ class Config:
             '/run/gpustack-m8acc5h-server-forward.sock'
         )
         self.api_key_file = Path(
-            '/home/wujiaxing/.config/gpustack-rust/m8acc3h-management-api-key'
+            '/home/wujiaxing/.config/gpustack-rust/m8acc5h-management-api-key'
         )
         self.ssh_key_file = Path(
             '/home/wujiaxing/.local/state/gpustack-rust-worker/'

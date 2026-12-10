@@ -67,6 +67,7 @@ assert 'ExitOnForwardFailure=yes' in config.ssh_master_start_command()
 assert 'StreamLocalBindUnlink=no' in config.ssh_master_start_command()
 assert config.server_url == 'http://127.0.0.1:18091/'
 assert f'{config.remote_server_socket}:127.0.0.1:18091' in config.ssh_master_start_command()
+assert config.api_key_file.name == 'm8acc5h-management-api-key'
 assert config.ssh_direct_command()[-3:] == [config.hygon_host, 'bash', '-s']
 assert 'ControlPath=none' in config.ssh_direct_command()
 assert config.ssh_master_command('check')[-2:] == [
