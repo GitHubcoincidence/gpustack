@@ -844,21 +844,47 @@ docker --host "$socket" inspect "$ids"
 cat {config.remote_worker_data}/managed/manifests/{instance_id}.json
 ''',
     )
-    support.require(manifest.get('schema_version') == 3, 'manifest schema drifted')
+    validate_managed_manifest(config, manifest, instance_id, worker_uuid)
+    evidence.json('managed-container-validated.json', container)
+    return container
+
+
+def validate_managed_manifest(
+    config: Config,
+    manifest: Any,
+    instance_id: int,
+    worker_uuid: str,
+) -> None:
+    """Validate the recovery envelope and its nested workload specification."""
+    support.require(isinstance(manifest, dict), 'Managed manifest is not an object')
     support.require(
-        manifest.get('accelerator_backend') == 'dtk', 'manifest backend drifted'
+        manifest.get('schema_version') == 1, 'Managed manifest schema drifted'
     )
     support.require(
-        manifest.get('gpus')
+        manifest.get('instance_id') == instance_id, 'Managed manifest instance drifted'
+    )
+    support.require(
+        manifest.get('worker_uuid') == worker_uuid, 'Managed manifest Worker drifted'
+    )
+    spec = manifest.get('spec')
+    support.require(isinstance(spec, dict), 'Managed workload spec is unavailable')
+    support.require(spec.get('schema_version') == 3, 'workload schema drifted')
+    support.require(spec.get('mode') == 'managed', 'workload mode drifted')
+    support.require(
+        spec.get('deployment_id') == str(instance_id), 'workload instance drifted'
+    )
+    support.require(
+        spec.get('accelerator_backend') == 'dtk', 'manifest backend drifted'
+    )
+    support.require(
+        spec.get('gpus')
         == [{'uuid': config.accelerator_stable_id, 'host_index': 0}],
         'manifest selected device drifted',
     )
     support.require(
-        manifest.get('resolved_image_digest') == config.runner_image,
+        spec.get('resolved_image_digest') == config.runner_image,
         'manifest image drifted',
     )
-    evidence.json('managed-container-validated.json', container)
-    return container
 
 
 def chat_request(

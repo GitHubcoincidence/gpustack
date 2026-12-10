@@ -237,6 +237,41 @@ finally:
     runtime_tool.wait_named_item = original_wait_named_item
 assert stability_summary['worker-observed.json'] == observed_worker
 
+managed_manifest = {
+    'schema_version': 1,
+    'instance_id': 127,
+    'worker_uuid': 'worker-uuid',
+    'spec': {
+        'schema_version': 3,
+        'mode': 'managed',
+        'deployment_id': '127',
+        'accelerator_backend': config.accelerator_backend,
+        'gpus': [
+            {'uuid': config.accelerator_stable_id, 'host_index': 0},
+        ],
+        'resolved_image_digest': config.runner_image,
+    },
+}
+runtime_tool.validate_managed_manifest(config, managed_manifest, 127, 'worker-uuid')
+try:
+    runtime_tool.validate_managed_manifest(
+        config,
+        {
+            'schema_version': 3,
+            'instance_id': 127,
+            'worker_uuid': 'worker-uuid',
+            'accelerator_backend': config.accelerator_backend,
+            'gpus': managed_manifest['spec']['gpus'],
+            'resolved_image_digest': config.runner_image,
+        },
+        127,
+        'worker-uuid',
+    )
+except runtime_tool.support.GateError:
+    pass
+else:
+    raise SystemExit('flattened Managed manifest was accepted')
+
 listener_namespace = {}
 exec(runtime_tool.support.UNIX_LISTENER_COUNTER, listener_namespace)
 count_unix_listeners = listener_namespace['count_unix_listeners']
