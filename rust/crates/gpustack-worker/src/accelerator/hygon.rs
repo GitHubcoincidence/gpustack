@@ -7,7 +7,7 @@ use std::sync::Arc;
 #[cfg(unix)]
 use std::os::unix::fs::FileTypeExt;
 
-use gpustack_accelerator_smi::RocmSmi;
+use gpustack_accelerator_smi::{Hsa, HsaAgent, RocmSmi};
 use gpustack_runtime::docker::{BindMountSpec, ContainerDeviceMapping};
 
 use super::{
@@ -20,6 +20,12 @@ const DEFAULT_LIBRARY_PATHS: &[&str] = &[
     "/opt/hyhal/lib/librocm_smi64.so",
     "/opt/dtk/.hyhal/rocm_smi/lib/librocm_smi64.so",
     "/opt/dtk/rocm_smi/lib/librocm_smi64.so",
+];
+const DEFAULT_HSA_LIBRARY_DIRS: &[&str] = &[
+    "/usr/local/hyhal/lib",
+    "/opt/hyhal/lib",
+    "/opt/dtk/lib",
+    "/opt/dtk/lib64",
 ];
 const COMMON_DEVICE_PATHS: &[&str] = &["/dev/kfd", "/dev/mkfd"];
 const HYGON_VISIBLE_DEVICES: &str = "HYGON_VISIBLE_DEVICES";
@@ -211,6 +217,7 @@ fn unique_drm_path(paths: &[PathBuf], prefix: &str) -> Result<PathBuf, Accelerat
 pub struct HygonProvider {
     backend: AcceleratorBackend,
     smi: RocmSmi,
+    hsa: Option<Hsa>,
     driver_version: Option<String>,
     runtime_version: Option<String>,
     sysfs_root: PathBuf,
@@ -228,9 +235,11 @@ impl HygonProvider {
         let backend = AcceleratorBackend::new(AcceleratorBackend::DTK)?;
         let smi =
             RocmSmi::open(path).map_err(|error| AcceleratorError::provider(&backend, error))?;
+        let hsa = discover_hsa_library_path(path).and_then(|path| Hsa::open(&path).ok());
         Ok(Self {
             backend,
             smi,
+            hsa,
             driver_version: read_first_trimmed(&[
                 Path::new("/sys/module/hycu/version"),
                 Path::new("/sys/module/hydcu/version"),
@@ -251,6 +260,14 @@ impl AcceleratorProvider for HygonProvider {
             .smi
             .snapshot()
             .map_err(|error| AcceleratorError::provider(&self.backend, error))?;
+        // The Python compatibility path prefers the HSA agent architecture and
+        // only falls back to ROCm SMI. Some Hygon drivers expose Z100L as gfx906
+        // through HSA but return the incompatible numeric alias 916 through SMI.
+        let hsa_agents = self
+            .hsa
+            .as_ref()
+            .and_then(|hsa| hsa.agents().ok())
+            .unwrap_or_default();
         snapshot
             .devices
             .into_iter()
@@ -285,7 +302,12 @@ impl AcceleratorProvider for HygonProvider {
                     driver_version: self.driver_version.clone(),
                     runtime_version: self.runtime_version.clone(),
                     arch_family: None,
-                    compute_capability: device.graphics_version.map(format_graphics_version),
+                    compute_capability: preferred_compute_capability(
+                        device.bdf_id,
+                        &format!("GPU-{:x}", device.unique_id),
+                        device.graphics_version,
+                        &hsa_agents,
+                    ),
                     core_total: device.compute_units.map(u64::from),
                     core_utilization_rate: device.utilization_percent.map(f64::from),
                     memory_total: Some(device.memory_total),
@@ -316,6 +338,65 @@ fn discover_library_path() -> Option<PathBuf> {
                 .map(PathBuf::from)
                 .find(|path| path.is_file())
         })
+}
+
+fn discover_hsa_library_path(smi_path: &Path) -> Option<PathBuf> {
+    env::var_os("HSA_RUNTIME_LIB_PATH")
+        .map(PathBuf::from)
+        .and_then(|path| {
+            if path.is_dir() {
+                find_versioned_library(&path, "libhsa-runtime64.so")
+            } else {
+                path.is_file().then_some(path)
+            }
+        })
+        .or_else(|| {
+            smi_path
+                .parent()
+                .and_then(|path| find_versioned_library(path, "libhsa-runtime64.so"))
+        })
+        .or_else(|| {
+            DEFAULT_HSA_LIBRARY_DIRS
+                .iter()
+                .find_map(|path| find_versioned_library(Path::new(path), "libhsa-runtime64.so"))
+        })
+}
+
+fn find_versioned_library(directory: &Path, base_name: &str) -> Option<PathBuf> {
+    let exact = directory.join(base_name);
+    if exact.is_file() {
+        return Some(exact);
+    }
+    let mut candidates: Vec<PathBuf> = fs::read_dir(directory)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(&format!("{base_name}.")))
+        })
+        .collect();
+    candidates.sort();
+    candidates.into_iter().next()
+}
+
+fn preferred_compute_capability(
+    bdf_id: u64,
+    stable_id: &str,
+    smi_graphics_version: Option<u64>,
+    hsa_agents: &[HsaAgent],
+) -> Option<String> {
+    hsa_agents
+        .iter()
+        .find(|agent| agent.bdf_id == Some(bdf_id))
+        .or_else(|| hsa_agents.iter().find(|agent| agent.uuid == stable_id))
+        .map(|agent| agent.name.trim())
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .or_else(|| smi_graphics_version.map(format_graphics_version))
 }
 
 fn read_runtime_version() -> Option<String> {
@@ -464,6 +545,50 @@ mod tests {
         assert_eq!(
             brief_version("6.3.31-V1.5.4 20260815"),
             Some("6.3".to_owned())
+        );
+    }
+
+    #[test]
+    fn hsa_architecture_precedes_the_rocm_smi_alias() {
+        let agents = [HsaAgent {
+            name: "gfx906".to_owned(),
+            uuid: "GPU-6f0cb08eb50618c1".to_owned(),
+            bdf_id: Some(0x500),
+        }];
+
+        assert_eq!(
+            preferred_compute_capability(0x500, "GPU-6f0cb08eb50618c1", Some(916), &agents),
+            Some("gfx906".to_owned())
+        );
+        assert_eq!(
+            preferred_compute_capability(0x600, "GPU-other", Some(916), &agents),
+            Some("gfx916".to_owned())
+        );
+    }
+
+    #[test]
+    fn hsa_architecture_can_match_the_stable_uuid_when_bdf_is_unavailable() {
+        let agents = [HsaAgent {
+            name: "gfx906".to_owned(),
+            uuid: "GPU-6f0cb08eb50618c1".to_owned(),
+            bdf_id: None,
+        }];
+
+        assert_eq!(
+            preferred_compute_capability(0x500, "GPU-6f0cb08eb50618c1", Some(916), &agents),
+            Some("gfx906".to_owned())
+        );
+    }
+
+    #[test]
+    fn versioned_hsa_library_is_discovered_without_an_unversioned_symlink() {
+        let temp = tempfile::tempdir().expect("temporary HSA directory");
+        let versioned = temp.path().join("libhsa-runtime64.so.1.11.0");
+        fs::write(&versioned, b"fixture").expect("versioned HSA fixture");
+
+        assert_eq!(
+            find_versioned_library(temp.path(), "libhsa-runtime64.so"),
+            Some(versioned)
         );
     }
 

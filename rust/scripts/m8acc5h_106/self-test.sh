@@ -205,6 +205,38 @@ assert f'http://{config.worker_ip}:{config.worker_port}/readyz' in worker_start
 assert f'http://{config.worker_ip}:{config.metrics_port}/metrics' in worker_start
 assert f'http://127.0.0.1:{config.worker_port}/healthz' not in worker_start
 
+observed_worker = {
+    'cluster_id': 7,
+    'ip': config.worker_ip,
+    'ifname': config.worker_ifname,
+    'port': config.worker_port,
+    'metrics_port': config.metrics_port,
+    'state': 'ready',
+    'labels': {'implementation': 'rust'},
+    'status': {
+        'gpu_devices': [
+            {
+                'type': config.accelerator_backend,
+                'index': config.accelerator_index,
+                'uuid': config.accelerator_stable_id,
+                'compute_capability': 'gfx916',
+            }
+        ]
+    },
+}
+original_wait_named_item = runtime_tool.wait_named_item
+runtime_tool.wait_named_item = lambda *_args: observed_worker
+worker_evidence = FakeEvidence()
+try:
+    runtime_tool.validate_worker(config, worker_evidence, 7)
+except runtime_tool.support.GateError as error:
+    assert str(error) == "Worker reported graphics version 'gfx916'; expected gfx906"
+else:
+    raise SystemExit('Worker validation accepted an unexpected graphics version')
+finally:
+    runtime_tool.wait_named_item = original_wait_named_item
+assert stability_summary['worker-observed.json'] == observed_worker
+
 listener_namespace = {}
 exec(runtime_tool.support.UNIX_LISTENER_COUNTER, listener_namespace)
 count_unix_listeners = listener_namespace['count_unix_listeners']

@@ -655,6 +655,7 @@ def validate_worker(
         labels.get('implementation') == 'rust', 'Worker implementation drifted'
     )
     devices = (worker.get('status') or {}).get('gpu_devices') or []
+    evidence.json('worker-observed.json', worker)
     matches = [
         device
         for device in devices
@@ -665,9 +666,10 @@ def validate_worker(
     support.require(
         len(matches) == 1, 'Server does not expose the frozen DCU0 identity'
     )
+    graphics_version = matches[0].get('compute_capability')
     support.require(
-        matches[0].get('compute_capability') == 'gfx906',
-        'Server does not expose the frozen Z100L graphics version',
+        graphics_version == 'gfx906',
+        f'Worker reported graphics version {graphics_version!r}; expected gfx906',
     )
     evidence.json('worker-ready.json', worker)
     return worker

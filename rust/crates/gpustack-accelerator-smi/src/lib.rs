@@ -2,12 +2,15 @@
 
 #[allow(unsafe_code)]
 mod ffi;
+#[allow(unsafe_code)]
+mod hsa_ffi;
 
 use std::path::Path;
 
 use thiserror::Error;
 
 use ffi::{Api, RawDevice};
+use hsa_ffi::HsaApi;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RocmSmiDevice {
@@ -32,6 +35,29 @@ pub struct RocmSmiSnapshot {
 
 pub struct RocmSmi {
     api: Api,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HsaAgent {
+    pub name: String,
+    pub uuid: String,
+    pub bdf_id: Option<u64>,
+}
+
+pub struct Hsa {
+    api: HsaApi,
+}
+
+impl Hsa {
+    pub fn open(path: &Path) -> Result<Self, HsaError> {
+        Ok(Self {
+            api: HsaApi::open(path)?,
+        })
+    }
+
+    pub fn agents(&self) -> Result<Vec<HsaAgent>, HsaError> {
+        self.api.agents()
+    }
 }
 
 impl RocmSmi {
@@ -96,6 +122,30 @@ pub enum RocmSmiError {
     },
     #[error("ROCm SMI process inventory changed too quickly to obtain a stable snapshot")]
     ProcessInventoryUnstable,
+}
+
+#[derive(Debug, Error)]
+pub enum HsaError {
+    #[error("failed to load HSA runtime library {path}: {message}")]
+    Library { path: String, message: String },
+    #[error("HSA runtime symbol {name} is unavailable: {message}")]
+    Symbol { name: &'static str, message: String },
+    #[error("HSA runtime call {operation} failed with status {status}")]
+    Status {
+        operation: &'static str,
+        status: i32,
+    },
+    #[error("HSA runtime returned invalid UTF-8 for {field}: {message}")]
+    Utf8 {
+        field: &'static str,
+        message: String,
+    },
+}
+
+impl HsaError {
+    pub(crate) fn status(operation: &'static str, status: i32) -> Self {
+        Self::Status { operation, status }
+    }
 }
 
 impl RocmSmiError {
