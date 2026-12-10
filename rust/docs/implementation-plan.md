@@ -2717,3 +2717,10 @@ attempt 5创建Cluster 12、Worker 429、Model 36和Instance 128，完整观察�
 这些是后续诊断输入，不预设单一根因。当前状态为`z100l_managed_semantic_chat_gate_fix_commit_pending`。
 下一步提交并同步验证器/治理记录，运行完整质量门和全新只读preflight；formal attempt 6仍需绑定新HEAD与
 新manifest的独立授权，不能复用attempt 5授权。
+
+D422实现与attempt 5记录提交`c260ebdf9f9a45b219cd16ebfe08fe4744f56fc3`已推送并同步106；完整Rust质量
+门和五段self-test均PASS。只读preflight a7为PASS，manifest为
+`77183d570c38738f6df5eade912c5e8509c2a3f57f0db34891292540ac2e3398`，release二进制SHA-256为
+`a1462834969daf41ada80d8a76b8647f82d6a6d5b91f3db713faebcf6e0f4a51`，固定Runner身份未变，两张DCU均为
+Normal/0%/0%。本检查点记录会改变治理HEAD；下一步提交同步本记录，在新最终HEAD重跑质量门和只读
+preflight a8。只有a8 PASS后才能申请formal attempt 6新授权。

@@ -10730,3 +10730,18 @@
   无关文本拒绝的回归测试。当前停止点为`z100l_managed_semantic_chat_gate_fix_commit_pending`；下一步完成
   本地/106质量门、提交同步及全新只读preflight。formal attempt 6必须取得绑定新HEAD、新manifest和同一
   stage的新一次性明确授权。
+
+### 2026-12-10：Z100L Managed语义响应门通过只读预检
+
+- D422实现和attempt 5记录提交`c260ebdf9f9a45b219cd16ebfe08fe4744f56fc3`已推送并快进同步106。格式、
+  1项SMI测试、216项Worker单测、3项characterization、6项package contract、Clippy、离线workspace
+  check和五段工具self-test全部PASS；self-test证明只接受去除首尾空白后精确为`HYGON_OK`的响应。
+- 只读preflight a7为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-preflight-20261210-a7`，
+  manifest文件SHA-256为`77183d570c38738f6df5eade912c5e8509c2a3f57f0db34891292540ac2e3398`，release
+  二进制SHA-256为`a1462834969daf41ada80d8a76b8647f82d6a6d5b91f3db713faebcf6e0f4a51`。固定Runner
+  image ID和artifact manifest均未改变，两张DCU为Normal/0%/0%，Server、端口、进程、目录和主Docker
+  基线门均通过。
+- 当前停止点为`z100l_managed_semantic_gate_governance_checkpoint_pending`。本记录提交会产生新HEAD，因此
+  a7只作为语义门实现检查点，不用于下一次formal授权。下一步提交并同步本记录，在最终HEAD重跑完整质量门
+  和全新a8只读preflight；formal attempt 6仍需用户绑定a8 manifest的新一次性明确授权。
