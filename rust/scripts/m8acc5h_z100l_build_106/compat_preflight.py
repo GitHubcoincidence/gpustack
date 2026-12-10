@@ -215,6 +215,7 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
         dependency_patch = compat_plan.patch_script(config)
         image_audit = compat_plan.image_audit_script()
         pip_check_snapshot = compat_plan.pip_check_snapshot_script()
+        pip_check_compare = compat_plan.pip_check_compare_script()
         support.require(plan['device_mappings'] == [], 'build plan maps devices')
         support.require(plan['docker_build_network'] == 'none', 'build is not offline')
         support.require('--network=none' in plan['build_argv'], 'build argv is online')
@@ -234,6 +235,7 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
         evidence.text('patch-runtime-requirements.py', dependency_patch)
         evidence.text('image-audit.py', image_audit)
         evidence.text('pip-check-snapshot.py', pip_check_snapshot)
+        evidence.text('pip-check-compare.py', pip_check_compare)
 
         failed_step = 'credential'
         support.private_file(config.ssh_key_file)

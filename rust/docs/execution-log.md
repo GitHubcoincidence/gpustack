@@ -10355,3 +10355,18 @@
 - attempt 3授权未被程序消费，但只绑定旧HEAD和a5 manifest，已按单次授权规则精确退役。修复只移除
   `CreatedSince`这一非身份字段，保留`CreatedAt`和全部身份比较，并增加跨周快照回归；兼容层工具清单
   同时纳入直接依赖的`support.py`和`config.py`。新HEAD、新preflight和新授权前不得执行attempt 4。
+- Docker快照修复提交`2aea9bcb`同步106并通过五段self-test；只读preflight a6为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy-compat-preflight-20261210-a6`，
+  manifest文件SHA-256为`c852476307df5a73a3ce89e809399a08c6fc31ac9b55da064507f4c973ad5ed4`。
+  用户确认attempt 4授权后，正式窗口越过全部既往工具故障：基础镜像身份、两个wheel、Dockerfile解析、
+  基线`pip check`快照、`cupy-cuda12x 14.0.1`卸载、NumPy/OpenCV兼容对安装和`egg_info`重生成均成功。
+- attempt 4在严格基线比较处返回
+  `pip-check-base.txt pip-check-candidate.txt differ: byte 1, line 1`；旧`cmp`没有输出差异内容，而失败
+  cleanup按设计删除了候选容器和未完成层，因此不能从现有证据裁决是哪一项变化。formal结果为
+  `FAIL/offline_compatibility_build/window_entered=true`，manifest文件SHA-256为
+  `63ffe091b5459dcf1ea8e5bbe36b11cb53b0c42834dff03096ec36d00d0b9b5c`；cleanup、post-audit、主Docker
+  比较和watchdog均PASS，watchdog manifest文件SHA-256仍为
+  `73c69367c0b776650d82df9bb198904918065cdbaeffad105bac86970c5cd0e7`，授权已退休。
+- 比较器改为Python unified diff：完全相同才继续；不同则把完整差异输出到正式日志后失败，不设置允许
+  列表。新增不同输入必须失败的回归测试，并把比较器本身纳入preflight工具哈希。新HEAD、新preflight
+  和新授权前不得执行attempt 5。

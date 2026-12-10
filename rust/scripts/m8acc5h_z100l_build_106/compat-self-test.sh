@@ -52,6 +52,8 @@ PY
 
 printf '[3/5] exact dependency patch and offline Dockerfile\n'
 python3 - "$SCRIPT_DIR" <<'PY'
+import contextlib
+import io
 import sys
 import tempfile
 from pathlib import Path
@@ -65,6 +67,7 @@ dockerfile = compat_plan.dockerfile(config)
 patch = compat_plan.patch_script(config)
 image_audit = compat_plan.image_audit_script()
 pip_check_snapshot = compat_plan.pip_check_snapshot_script()
+pip_check_compare = compat_plan.pip_check_compare_script()
 plan = compat_plan.plan_value(config)
 build = compat_plan.build_command(config)
 assert dockerfile.startswith(f'FROM {config.accepted_base_image}\n')
@@ -76,12 +79,13 @@ assert "printf '%s\\n' 'cupy-cuda12x==14.0.1'" in dockerfile
 assert "printf '%s\n' 'cupy-cuda12x==14.0.1'" not in dockerfile
 assert 'pip-check-base.txt' in dockerfile
 assert 'pip-check-candidate.txt' in dockerfile
-assert 'cmp /opt/gpustack-numpy-compat-audit/pip-check-base.txt' in dockerfile
+assert 'python3 /tmp/pip-check-compare.py' in dockerfile
 assert 'python3 /tmp/image-audit.py' in dockerfile
 assert "numpy.__version__ != '1.26.4'" in image_audit
 assert "cv2.__version__ != '4.11.0'" in image_audit
 assert 'torch.from_numpy(array)' in image_audit
 assert "[sys.executable, '-m', 'pip', 'check']" in pip_check_snapshot
+assert 'difflib.unified_diff' in pip_check_compare
 assert 'vllm --help >/dev/null' in dockerfile
 assert '--device' not in dockerfile
 assert '/dev/kfd' not in dockerfile
@@ -132,6 +136,30 @@ with tempfile.TemporaryDirectory() as directory:
         sys.argv = original_argv
     assert output.read_text(encoding='utf-8') == 'a issue\nz issue\n'
     assert status.read_text(encoding='utf-8') == '1\n'
+
+with tempfile.TemporaryDirectory() as directory:
+    base = Path(directory) / 'base.txt'
+    candidate = Path(directory) / 'candidate.txt'
+    base.write_text('a issue\n', encoding='utf-8')
+    candidate.write_text('b issue\n', encoding='utf-8')
+    original_argv = sys.argv
+    output = io.StringIO()
+    try:
+        sys.argv = ['pip-check-compare', str(base), str(candidate)]
+        try:
+            with contextlib.redirect_stdout(output):
+                exec(compile(pip_check_compare, '<pip-check-compare>', 'exec'), {})
+        except SystemExit as error:
+            assert 'differs from accepted base' in str(error)
+        else:
+            raise AssertionError('dependency comparator accepted different inputs')
+    finally:
+        sys.argv = original_argv
+    difference = output.getvalue()
+    assert '--- pip-check-base.txt' in difference
+    assert '+++ pip-check-candidate.txt' in difference
+    assert '-a issue' in difference
+    assert '+b issue' in difference
 PY
 
 printf '[4/5] generated remote program contracts\n'

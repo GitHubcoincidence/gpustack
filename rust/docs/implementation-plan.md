@@ -2548,3 +2548,9 @@ formal attempt 3在消费授权前的主Docker恒等门停止。唯一差异是�
 修复必须只忽略该展示字段，继续比较绝对`CreatedAt`及全部身份字段，并增加跨周回归测试；同时把兼容
 工具直接依赖的`support.py`和基础`config.py`纳入preflight工具哈希。旧授权绑定旧HEAD，已精确退役；
 新HEAD和新preflight完成后，formal attempt 4仍须新的明确一次性授权。
+
+formal attempt 4已越过Dockerfile解析、基线快照、CuPy移除、NumPy/OpenCV替换和`egg_info`重生成，
+在基线/候选`pip check`比较处停止。原比较器只用`cmp`，日志仅显示第1字节不同，清理后候选层按设计
+不可恢复，现有证据不足以判定具体差异。修复必须保持“有差异即失败”，但改用Python unified diff把
+完整基线与候选差异写入正式日志；不得预设允许项或放宽门。完成新HEAD和新preflight后，formal
+attempt 5仍须新的明确一次性授权。

@@ -157,6 +157,7 @@ def build_script(config: CompatConfig) -> str:
     dependency_patch = compat_plan.patch_script(config)
     image_audit = compat_plan.image_audit_script()
     pip_check_snapshot = compat_plan.pip_check_snapshot_script()
+    pip_check_compare = compat_plan.pip_check_compare_script()
     dockerd = shell_join(compat_plan.isolated_dockerd_command(config))
     build_argv = shell_join(compat_plan.build_command(config))
     inspect_base = shell_join(
@@ -265,6 +266,8 @@ cat > {shlex.quote(context + '/image-audit.py')} <<'AUDIT_EOF'
 {image_audit}AUDIT_EOF
 cat > {shlex.quote(context + '/pip-check-snapshot.py')} <<'PIP_CHECK_EOF'
 {pip_check_snapshot}PIP_CHECK_EOF
+cat > {shlex.quote(context + '/pip-check-compare.py')} <<'PIP_COMPARE_EOF'
+{pip_check_compare}PIP_COMPARE_EOF
 cp -- {shlex.quote(context + '/Dockerfile')} {shlex.quote(artifacts + '/Dockerfile')}
 cp -- {shlex.quote(context + '/patch-runtime-requirements.py')} \
   {shlex.quote(artifacts + '/patch-runtime-requirements.py')}
@@ -272,6 +275,8 @@ cp -- {shlex.quote(context + '/image-audit.py')} \
   {shlex.quote(artifacts + '/image-audit.py')}
 cp -- {shlex.quote(context + '/pip-check-snapshot.py')} \
   {shlex.quote(artifacts + '/pip-check-snapshot.py')}
+cp -- {shlex.quote(context + '/pip-check-compare.py')} \
+  {shlex.quote(artifacts + '/pip-check-compare.py')}
 
 {dockerd} > {shlex.quote(run_root + '/dockerd.log')} 2>&1 &
 launcher_pid=$!

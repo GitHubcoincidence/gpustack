@@ -93,6 +93,30 @@ Path(sys.argv[2]).write_text(f'{result.returncode}\\n', encoding='utf-8')
 '''
 
 
+def pip_check_compare_script() -> str:
+    """Return a comparator that prints the complete dependency-check delta."""
+    return '''import difflib
+import sys
+from pathlib import Path
+
+if len(sys.argv) != 3:
+    raise SystemExit('usage: pip-check-compare BASE CANDIDATE')
+base = Path(sys.argv[1]).read_text(encoding='utf-8').splitlines(keepends=True)
+candidate = Path(sys.argv[2]).read_text(encoding='utf-8').splitlines(keepends=True)
+if base != candidate:
+    sys.stdout.writelines(
+        difflib.unified_diff(
+            base,
+            candidate,
+            fromfile='pip-check-base.txt',
+            tofile='pip-check-candidate.txt',
+            n=max(len(base), len(candidate)),
+        )
+    )
+    raise SystemExit('candidate dependency check differs from accepted base')
+'''
+
+
 def dockerfile(config: CompatConfig) -> str:
     """Return the offline recipe layered on the accepted source image."""
     wheel_paths = ' '.join(
@@ -108,6 +132,7 @@ COPY wheelhouse/ /opt/gpustack-numpy-compat/
 COPY patch-runtime-requirements.py /tmp/patch-runtime-requirements.py
 COPY image-audit.py /tmp/image-audit.py
 COPY pip-check-snapshot.py /tmp/pip-check-snapshot.py
+COPY pip-check-compare.py /tmp/pip-check-compare.py
 
 RUN install -d -m 0755 /opt/gpustack-numpy-compat-audit && \\
     python3 /tmp/pip-check-snapshot.py \\
@@ -126,12 +151,13 @@ RUN python3 /tmp/patch-runtime-requirements.py && \\
     python3 /tmp/pip-check-snapshot.py \\
       /opt/gpustack-numpy-compat-audit/pip-check-candidate.txt \\
       /opt/gpustack-numpy-compat-audit/pip-check-candidate.exit && \\
-    cmp /opt/gpustack-numpy-compat-audit/pip-check-base.txt \\
+    python3 /tmp/pip-check-compare.py \\
+      /opt/gpustack-numpy-compat-audit/pip-check-base.txt \\
       /opt/gpustack-numpy-compat-audit/pip-check-candidate.txt && \\
     python3 /tmp/image-audit.py && \\
     vllm --help >/dev/null && \\
     rm -f /tmp/patch-runtime-requirements.py /tmp/image-audit.py \\
-      /tmp/pip-check-snapshot.py
+      /tmp/pip-check-snapshot.py /tmp/pip-check-compare.py
 
 ENTRYPOINT []
 CMD ["vllm", "--help"]
