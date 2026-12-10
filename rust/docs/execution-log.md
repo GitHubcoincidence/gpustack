@@ -10535,3 +10535,15 @@
 - D414把活动本机API和反向Unix Socket目标统一切换到单一9000端口常量；历史18091记录保持事实不改。
   当前停止点为`z100l_managed_server_9000_key_refresh_pending`。端口修订须提交、同步和重测，并由9000
   新签发平台管理Key后，才可使用全新a2目录重跑只读preflight；正式运行仍需之后的独立明确授权。
+
+### 2026-12-10：纠正Rust Server目标端口为18092
+
+- 用户立即说明真实Server URL为`http://10.213.80.106:18092`，9000是错误目标。D415保留D414的错误
+  判断记录但取代其活动配置；本机API和海光反向Unix Socket目标统一改为18092，远端代理仍为28091。
+- 同一受保护Key访问18092的`GET /v2/clusters?page=-1`返回HTTP 200并可见2个Cluster，证明Key属于目标
+  管理面；`GET /v1/models`返回401只反映推理API权限，preflight实际使用`/v2/models`。无需再次创建Key。
+- 18092当前存在瞬时不稳定：一次初始health在10秒内超时，随后三次15秒探测依次为超时、200（3.28秒）
+  和超时；后续`/v2/*`管理请求也出现一次15秒超时。该现象发生在任何海光SSH、Docker、资源写入或DCU
+  操作之前。冻结的10秒健康门不放宽，先完成端口纠正和只读稳定性检查。
+- 当前停止点为`z100l_managed_server_18092_stability_check_pending`。Server稳定后才使用全新a2证据目录
+  重跑最终HEAD只读preflight；正式Managed窗口仍须preflight PASS后的独立一次性明确授权。

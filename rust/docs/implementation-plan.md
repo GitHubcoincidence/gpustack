@@ -2630,3 +2630,11 @@ vLLM仍须用户对最终HEAD、preflight manifest和`M8-ACC.5H-Z100L-numpy1-man
 
 当前状态为`z100l_managed_server_9000_key_refresh_pending`。下一许可动作是提交端口修订、同步106并取得
 9000签发的平台管理Key；之后才可运行新的只读preflight。正式Managed授权边界保持不变。
+
+用户随即纠正Rust Server实际端口为18092，D415取代D414的活动目标。现有Key对18092的
+`GET /v2/clusters?page=-1`已经返回200，证明无需重新签发；此前对`/v1/models`的401属于推理权限面，
+不用于Managed preflight。18092现场同时出现health与管理API间歇性超时：三次15秒health探测仅一次
+返回200，另一次管理请求也超时。工具不放宽冻结的10秒健康门；先把单一端口常量纠正为18092、提交并
+同步，再只读检查监听进程和服务稳定性。只有Server恢复稳定后，才使用全新a2目录运行preflight。
+
+当前状态为`z100l_managed_server_18092_stability_check_pending`。正式Managed授权边界仍不变。
