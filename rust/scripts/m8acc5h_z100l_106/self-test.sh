@@ -29,9 +29,11 @@ sys.path.insert(0, sys.argv[1])
 from config import Config
 from cpu_reference_config import CpuReferenceConfig
 from differential_config import DifferentialConfig
+from eager_fallback_config import EagerFallbackConfig
 import cpu_reference_probe
 import cpu_reference_tool
 import differential_tool
+import eager_fallback_tool
 import natural_prompt_probe
 import preflight
 import runtime_tool
@@ -40,9 +42,11 @@ import support
 config = Config()
 cpu_config = CpuReferenceConfig()
 diff_config = DifferentialConfig()
+eager_config = EagerFallbackConfig()
 plan = runtime_tool.plan_value(config)
 cpu_plan = cpu_reference_tool.plan_value(cpu_config)
 diff_plan = differential_tool.plan_value(diff_config)
+eager_plan = eager_fallback_tool.plan_value(eager_config)
 manifest = support.parse_manifest(config.model_manifest)
 assert len(manifest) == config.model_file_count
 assert config.image_id == (
@@ -93,6 +97,22 @@ assert diff_plan['phases'] == [
 assert '--device' not in diff_plan['cpu_arguments']
 for path in diff_config.device_paths:
     assert f'{path}:{path}:rwm' in diff_plan['dcu_arguments']
+assert eager_config.vllm_port == 23265
+assert eager_config.preflight_stage.endswith('eager-attention-preflight')
+assert eager_config.authorization_stage.endswith('eager-attention-window')
+assert eager_config.result_stage.endswith('eager-attention')
+assert eager_plan['vllm_environment'] == {
+    'VLLM_DCU_BF16': '1',
+    'VLLM_GFX906_ATTN_EAGER_FALLBACK': '1',
+    'VLLM_ROCM_USE_SKINNY_GEMM': '0',
+}
+assert set(eager_config.vllm_environment) - set(config.vllm_environment) == {
+    'VLLM_GFX906_ATTN_EAGER_FALLBACK'
+}
+assert eager_plan['image_id'] == config.image_id
+assert eager_plan['model_path'] == str(config.model_path)
+for path in eager_config.device_paths:
+    assert f'{path}:{path}:rwm' in eager_plan['container_arguments']
 natural_prompt_probe.validate_cases(
     [
         {'id': 'arithmetic', 'content': '4'},
@@ -125,6 +145,7 @@ for wrapper in Path(sys.argv[1]).glob('*.sh'):
             'Z100L_SOURCE' in source
             or 'Z100L_CPU' in source
             or 'Z100L_DIFF' in source
+            or 'Z100L_EAGER' in source
         )
 preflight_source = (Path(sys.argv[1]) / 'preflight.py').read_text(encoding='utf-8')
 assert "stat -c '%F:%a:%u" not in preflight_source
