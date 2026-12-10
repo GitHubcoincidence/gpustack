@@ -117,7 +117,7 @@ RUN install -d -m 0755 /opt/gpustack-numpy-compat-audit && \\
 RUN python3 /tmp/patch-runtime-requirements.py && \\
     python3 -c "import importlib.metadata as m; assert m.version('cupy-cuda12x') == '14.0.1'" && \\
     python3 -m pip uninstall --yes cupy-cuda12x && \\
-    printf '%s\n' 'cupy-cuda12x==14.0.1' \\
+    printf '%s\\n' 'cupy-cuda12x==14.0.1' \\
       > /opt/gpustack-numpy-compat-audit/removed-distributions.txt && \\
     python3 -m pip install --no-cache-dir --no-index --no-deps \\
       --force-reinstall {wheel_paths} && \\

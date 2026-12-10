@@ -72,6 +72,8 @@ assert '--no-index --no-deps' in dockerfile
 assert '--force-reinstall' in dockerfile
 assert 'python3 setup.py egg_info --egg-base .' in dockerfile
 assert 'python3 -m pip uninstall --yes cupy-cuda12x' in dockerfile
+assert "printf '%s\\n' 'cupy-cuda12x==14.0.1'" in dockerfile
+assert "printf '%s\n' 'cupy-cuda12x==14.0.1'" not in dockerfile
 assert 'pip-check-base.txt' in dockerfile
 assert 'pip-check-candidate.txt' in dockerfile
 assert 'cmp /opt/gpustack-numpy-compat-audit/pip-check-base.txt' in dockerfile

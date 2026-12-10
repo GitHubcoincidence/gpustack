@@ -2536,3 +2536,8 @@ D401提交`97e50ffe`同步106并通过只读preflight a2后，formal attempt 2�
 依赖锁和vLLM源码均未引用的CUDA CuPy包。当前状态为`z100l_numpy_compat_baseline_diff_fix_pending`；
 完成工具修复、记录、提交、106 self-test和新最终HEAD只读preflight后，formal attempt 2仍须新的明确
 一次性授权。
+
+formal attempt 2在发送68.22 MB构建上下文后被Dockerfile解析器拒绝：记录移除包的shell `printf`
+格式串在Python模板中只转义一层，渲染后把`%s\n`拆成两行。Docker未执行任何RUN层，依赖基线方案
+未被验证或否定。修复必须把反斜线按Dockerfile字面量输出，并在self-test直接检查完整渲染行及禁止
+断行版本；完成新HEAD和新preflight后，formal attempt 3仍须新的明确一次性授权。

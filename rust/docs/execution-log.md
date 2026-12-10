@@ -10330,3 +10330,15 @@
 - D403改为在基础镜像和候选镜像分别运行完整规范化`pip check`并要求输出完全相同，同时精确移除
   NVIDIA专用`cupy-cuda12x==14.0.1`；两份输出、退出码和移除记录必须进入审计制品。当前停止点为
   `z100l_numpy_compat_baseline_diff_fix_pending`，未经新HEAD、新preflight和新授权不得重试构建。
+- D403提交`aea739fe`同步106并通过五段self-test；只读preflight a4为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy-compat-preflight-20261210-a4`，
+  manifest文件SHA-256为`dede674c9f99509d7c91b01e088ffa1ce62300904c52f059f8fbf3a1464002d5`。
+  用户确认新授权后，formal attempt 2完成两个wheel下载和哈希门，但Docker在执行任何RUN层前返回
+  `dockerfile parse error on line 21: unknown instruction: '`。根因是生成模板中的`printf '%s\n'`只
+  转义一层，渲染后格式串被换行拆开；依赖基线差分尚未执行。
+- attempt 2 formal结果仍为`FAIL/offline_compatibility_build/window_entered=true`，manifest文件
+  SHA-256为`d72d2debe018e9ff29795708f550f3e6b200145024985151bd57595959d7dba6`；cleanup、post-audit和主
+  Docker比较PASS。独立watchdog幂等cleanup再次PASS，manifest文件SHA-256仍为
+  `73c69367c0b776650d82df9bb198904918065cdbaeffad105bac86970c5cd0e7`。远端候选树、隔离daemon和镜像
+  均不存在，授权已退休。修复将输出字面量`\\n`并增加渲染行回归断言；新HEAD、新preflight和新授权
+  前不得执行attempt 3。
