@@ -2685,3 +2685,14 @@ formal attempt 3仍需绑定新HEAD和新manifest的独立授权。
 创建、查询、选择器、GPU ID、推理和清理由既有配置传播，不增加第二套分支。当前状态为
 `z100l_managed_a3_name_change_commit_pending`；完成提交、同步和最终质量门后，必须使用全新a4目录运行只读
 preflight。旧a3 preflight及attempt 2授权均失效，formal attempt 3仍需新授权。
+
+最终HEAD`8e42bb6d`的质量门和只读preflight a4通过后，formal attempt 3首次越过HSA身份、调度和vLLM
+启动：Worker 428的两张Z100L均为`gfx906`，Model 35 / Instance 127完成五状态链并进入running。容器身份、
+单DCU0映射、HYHAL只读挂载、skinny GEMM变量和安全选项通过后，工具把顶层Managed recovery envelope误当
+成Workload spec，因实际顶层schema 1而在`validate_container`停止。正常cleanup、watchdog幂等cleanup和
+post-audit均PASS。
+
+D420只修正formal工具的JSON层级：顶层schema 1及Instance/Worker身份、嵌套spec schema 3及managed模式、
+deployment、DTK、DCU0和Runner全部继续严格校验。当前状态为
+`z100l_managed_manifest_gate_fix_commit_pending`；完成提交、同步、质量门和全新a5只读preflight后，formal
+attempt 4仍须绑定新HEAD和manifest的独立授权。

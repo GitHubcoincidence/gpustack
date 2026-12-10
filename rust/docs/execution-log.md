@@ -10643,3 +10643,29 @@
 - 当前停止点为`z100l_managed_a3_name_change_commit_pending`。下一步提交、推送、同步106并在新最终HEAD重跑
   质量门和全新a4只读preflight；formal attempt 3须在a4 PASS后取得绑定新HEAD、manifest和stage的一次性
   明确授权。
+
+### 2026-12-10：Z100L Managed formal attempt 3定位manifest层级校验错误
+
+- a3名称修订产品提交`0c3db5e8`和治理提交`8e42bb6d`同步106后通过完整质量门。只读preflight a4为
+  PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-preflight-20261210-a4`，
+  manifest文件SHA-256为`9482e53fc3ada28314c6791cd6806c1fcff2bcd4ee88a969e3c1e6c1af982864`，release
+  二进制SHA-256为`e18b5d3843ddceb9e24d6ce291b78e7791d5425747985ec58a6a0cb0da6208cc`。
+- 用户授权绑定该HEAD、a4 manifest和固定stage后执行formal attempt 3。Cluster 11、Worker 428、Model 35和
+  Instance 127创建成功；Worker为ready，两张DTK设备的稳定UUID正确且均上报`gfx906`。Instance watch完整
+  观察到`pending -> scheduled -> initializing -> starting -> running`，poll也观察到从scheduled到running。
+  容器已通过不可变Runner、非privileged、host网络、仅DCU0四个设备节点、HYHAL只读挂载、
+  `HYGON_VISIBLE_DEVICES=void`、`VLLM_ROCM_USE_SKINNY_GEMM=0`、安全选项和schema 3标签门。
+- 随后formal工具把持久manifest顶层当作Workload spec，要求顶层schema 3并从顶层读取backend/GPU/image；
+  实际Rust契约和现场JSON均为顶层`ManagedRuntimeManifest` schema 1、嵌套`spec` schema 3。因此结果固定为
+  `FAIL/validate_container`，尚未执行Server chat、Worker直连chat、日志和幂等门。formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-formal-20261210-a3`，
+  manifest文件SHA-256为`bad6d7ef0781d171eff41ff82a7bd3ddf07934e496991b3a5d6a212cca327e5f`。
+- 正常cleanup PASS，manifest文件SHA-256为
+  `16ea8f3d88bc24abd083623f90c7a7462425640de891b5df9aefc6945190a34b`；watchdog幂等cleanup PASS，
+  manifest文件SHA-256为`b411b3e54ed2dbcb2a005d201b2d6c0dbdca729585adefbb9fd7b9332059f915`；独立post-audit
+  PASS，manifest文件SHA-256为`16c1f4cf1282bac8aaff08379f6d8f82274e49397bdfc42cf1ffb40d233ce387`。
+  授权退休，Server对象、容器、进程、端口、Socket、mount和临时目录归零。
+- D420保持Worker格式不变，只让工具分别验证顶层recovery envelope与嵌套workload spec，并增加正确双层结构
+  通过、扁平结构拒绝的回归测试。当前停止点为`z100l_managed_manifest_gate_fix_commit_pending`；下一步
+  提交、同步、重跑质量门和全新a5只读preflight，formal attempt 4仍需新授权。
