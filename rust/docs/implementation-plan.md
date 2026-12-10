@@ -2591,3 +2591,9 @@ dummy forward在通用ROCm skinny GEMM条件求值时因未绑定`on_gfx950()`�
 `VLLM_ROCM_USE_SKINNY_GEMM=0`，让运行继续使用已验证的gfx906路径。当前状态为
 `z100l_numpy1_skinny_gemm_runtime_fix_validation_pending`；完成工具验证、提交、106同步和新只读preflight
 后，formal attempt 2仍须绑定新HEAD和manifest的新一次性明确授权。
+
+D409提交`6166d7ec`同步106并通过Linux五段self-test；新只读preflight a2和formal attempt 2依次PASS。
+四级诊断覆盖精确NumPy1镜像、单DCU0 Torch/Triton、RMSNorm数值对照、Qwen vLLM health、模型列表和
+三次确定性completion，独立post-audit确认完整恢复。当前状态为
+`z100l_numpy1_diagnostic_ready_for_review`。用户审阅后可把显式Runner候选的Z100单设备文本vLLM能力
+标记为accepted；Rust Worker Managed生命周期、自动Runner选择和多设备仍属于后续门，不由本结果覆盖。

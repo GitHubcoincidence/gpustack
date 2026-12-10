@@ -10456,3 +10456,28 @@
 - D409把Z100诊断的vLLM环境固定为`VLLM_ROCM_USE_SKINNY_GEMM=0`，不改候选镜像、源码或验收门。
   当前停止点为`z100l_numpy1_skinny_gemm_runtime_fix_validation_pending`；完成验证、提交、106同步和新
   preflight前不得重试真实DCU诊断。
+
+### 2026-12-10：NumPy1四级诊断formal attempt 2全部通过
+
+- D409提交`6166d7ec`同步106并通过Linux五段self-test。只读preflight a2为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-diagnostic-preflight-20261210-a2`，
+  manifest文件SHA-256为`142d64bec9a3cd705ba0827f73291830437e817cc34f1b8033a4f8b2cfb22bbb`。
+  两张DCU均为空闲，候选镜像展开大小87,540,247,473字节，模型10个文件共999,602,609字节，目标
+  容器、进程、端口、cache daemon和mount均为0。用户确认上一条完整授权范围后，新单次授权在入口消费。
+- formal结果为`PASS/failed_step=none/window_entered=true`，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-diagnostic-formal-20261210-a2`，
+  manifest文件SHA-256为`7cce3352b54cc28b2922ea3c44e176f7a9193350939b110a6865e54707793893`。
+  容器inspect证明非privileged、host网络、只映射DCU0的`/dev/kfd`、`/dev/mkfd`、`card1`和
+  `renderD128`，命令在`exec vllm`前导出`VLLM_ROCM_USE_SKINNY_GEMM=0`；DCU1节点未映射。
+- 元数据门固定Torch `2.11.0+das.opt1.dtk2604.2608241728.gfb4aa7`、Triton `3.6.0`、vLLM
+  `0.1.3+dtk2604`和源码模块路径。Torch/Triton门识别唯一Z100L、HIP `6.3.26113`并得到`33152.0`；
+  RMSNorm BF16最大绝对/相对误差为`0.015625`/`0.0078125`。vLLM health返回200，模型列表精确包含
+  `z100l-numpy1-qwen25-05b`，三次completion逐字相同，文本SHA-256为
+  `97f2c09872a5582521ea9faa6791506895909ab69b387af8513aa920d2b3e907`。
+- vLLM运行期间DCU0显存51%、DCU1显存0%且利用率0%。可选gfx1250 Triton kernel导入和Python 3.10
+  usage线程仍记录非致命告警，但没有阻止health、模型枚举或推理；本阶段不扩大修复范围。
+- 正常cleanup删除精确容器和临时树并退休授权。独立post-audit PASS，证据manifest文件SHA-256为
+  `6d30b8386df11c3207416f6de7b648fc3c2407b5171a4ec825951e112fd33b11`；两张DCU恢复0%/Normal，运行时
+  残留为0且主Docker与preflight基线一致。成功路径未运行只用于失败恢复的watchdog cleanup。
+- 当前停止点为`z100l_numpy1_diagnostic_ready_for_review`。用户验收前不把结果提升为accepted，也不进入
+  Rust Worker Managed或自动Runner选择实现。
