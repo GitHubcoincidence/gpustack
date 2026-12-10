@@ -2651,3 +2651,22 @@ vLLM仍须用户对最终HEAD、preflight manifest和`M8-ACC.5H-Z100L-numpy1-man
 仍误拼为`m8acc3h-management-api-key`，读取的是2026-12-01旧Key并返回401。D417修正配置并增加文件名
 self-test，不复制秘密到错误名称，也不删除旧文件。修订提交、同步和全套质量门通过后，当前状态转为
 `z100l_managed_read_only_preflight_a2_pending`，可直接使用新Key运行全新a2只读preflight。
+
+最终HEAD`2051a29b`的只读preflight a2完整PASS，随后经一次性授权执行Managed formal attempt 1。流程已
+创建唯一Cluster并启动隔离Docker、回环代理与Rust Worker；Worker的health、ready和metrics均为200，
+Rust Server也返回唯一DCU0稳定身份，但`compute_capability`为`gfx916`而非冻结的`gfx906`，因此在创建
+Model、Runner容器或DCU负载前按门禁停止。cleanup、watchdog幂等清理和独立post-audit均PASS，Server
+资源、进程、端口、临时目录、mount和两张DCU恢复零残留；attempt 1固定为
+`FAIL/start_worker`，不得提升为Managed通过。
+
+D418把根因限定为Rust海光探测与原Python Worker的优先级差异：ROCm SMI在该节点返回`916`，而同一设备
+的HSA agent和KFD分别证明架构为`gfx906`与`90106`。Rust新增最小HSA安全封装，按BDF/UUID匹配并优先采用
+HSA名称，失败时保留SMI回退；联调工具同时保存比较前Worker响应并输出实际/期望值。106的216项Worker
+单测、3项characterization、6项package contract、Clippy、离线workspace check和五段self-test均已通过；
+未提交release二进制在海光执行只读`worker gpu list`，两张卡均返回`dtk + gfx906`，随后临时文件已精确
+删除。
+
+当前状态为`z100l_managed_hsa_identity_fix_commit_pending`。下一步只允许提交并推送精确代码、工具和治理
+记录，同步106后在最终HEAD重跑全套质量门，并使用全新a3目录执行只读preflight。HEAD变化使a2及其授权
+不能复用；formal attempt 2仍须绑定最终HEAD、a3 manifest和固定stage取得新的单次明确授权，不能由本次
+修复或只读探测自动启动。

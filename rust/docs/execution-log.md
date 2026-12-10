@@ -10566,3 +10566,43 @@
 - D417让工具直接读取正确阶段文件并在self-test固定名称；不复制秘密、不打印内容，也不删除旧文件。
   当前停止点为`z100l_managed_key_path_fix_validation_pending`：提交、同步及质量门通过后，可直接运行全新
   a2只读preflight；正式Managed窗口仍未授权。
+
+### 2026-12-10：Z100L Managed formal attempt 1定位HSA架构识别差异
+
+- Key路径修复提交`2051a29b6af60b394cef05be278db23ab8085ff0`同步106并通过最终质量门。只读preflight
+  a2为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-preflight-20261210-a2`，
+  manifest文件SHA-256为`7b8e6e83939b64dbfe5eecd9a9b14d4caf788b1f0bd092745a31904f35bd96f6`；release
+  二进制SHA-256为`7be990e0c3075539cb7eb673df277706ee9c5cf33602a02eb3ae7f4aad846a43`。模型、精确
+  Runner缓存、18091控制面、反向Unix Socket、端口、目录、主Docker和两张空闲DCU门均通过。
+- 用户明确授权绑定最终HEAD、a2 manifest和`M8-ACC.5H-Z100L-numpy1-managed-vllm-window`后执行formal
+  attempt 1。唯一Cluster 10、隔离Docker、回环代理和release Rust Worker均成功启动；Worker进程PID为
+  4092463，health、ready和metrics均为200，Rust Server创建Worker 427并完整返回两张DTK设备。DCU0稳定
+  UUID正确，但两张设备的`compute_capability`均为`gfx916`，故流程在`start_worker`门停止，尚未创建Model、
+  vLLM容器或任何DCU计算负载。formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-formal-20261210-a1`，
+  manifest文件SHA-256为`fbf60c429c928278cdffc23ed49becfd02323366f169adada4a7b2187e30dca5`，结果固定为
+  `FAIL/start_worker`。
+- 正常cleanup PASS，manifest文件SHA-256为
+  `8bb65bbc775d2429809ff9f8e9d311fdf53b19cebb43e7b0aa186bd050a0f0c2`；watchdog幂等cleanup PASS，
+  manifest文件SHA-256为`33b1954f7d8c87b295a1981d3fda83c334175db9e45c49c3f542c56ca433e367`；独立post-audit
+  PASS，manifest文件SHA-256为`4c4c3db6616ed7c3aad54aaa3da9959c95f7db97e01c8d46be3148ffad2f70a1`。
+  授权已退休，Server对象、实验进程、端口、Socket、mount和临时目录归零，固定Runner缓存保留，两张DCU
+  为Normal/0%。
+- 只读根因审计确认Rust Server没有丢弃或改名字段，只是原样保存Worker值。海光节点的ROCm SMI返回
+  graphics数值`916`；HSA运行库`/usr/local/hyhal/lib/libhsa-runtime64.so.1.11.0`对两个相同UUID的GPU
+  agent均返回name=`gfx906`，KFD两个GPU节点的`gfx_target_version`均为`90106`。固定Python
+  `gpustack-runtime`实现先按BDF或UUID取HSA `compute_capability`，只有缺失时才查询ROCm SMI；Rust此前
+  只实现后者，因此根因属于Rust Worker，不属于Server或门禁。
+- D418实现最小HSA安全绑定与BDF优先、UUID兜底匹配，并保留HSA不可用时的SMI回退；这同时恢复正确
+  Worker上报和D412的`VLLM_ROCM_USE_SKINNY_GEMM=0`注入条件。Managed工具在架构比较前保存
+  `worker-observed.json`，错误文本明确显示实际值与期望值，不放宽`gfx906`门。
+- 106验证结果：`cargo fmt --all --check`、`gpustack-accelerator-smi`完整测试、216项Worker单元测试、3项
+  characterization、6项package contract、`cargo clippy --workspace --all-targets --locked --offline -- -D warnings`、
+  离线workspace check和五段工具self-test均PASS。SHA-256为
+  `e1a7b2e6fdef2b8d148557806e0d34d1afdaadd944ebe0ef532bda825a70b01b`的未提交release二进制只读运行
+  `worker gpu list`，两张稳定UUID设备均返回`vendor=hygon`、`type=dtk`和`compute_capability=gfx906`；
+  临时探针随后按root/0755/单链接/精确大小验证并删除。该结果只验证设备探测，不是Managed formal结果。
+- 当前停止点为`z100l_managed_hsa_identity_fix_commit_pending`。下一步只提交、推送、同步并在最终HEAD重跑
+  质量门和全新a3只读preflight；a2和attempt 1授权不能复用。formal attempt 2须等a3 PASS后取得新的精确
+  一次性授权。
