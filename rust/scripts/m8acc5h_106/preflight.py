@@ -161,6 +161,7 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
         failed_step = 'remote_host'
         support.ensure_ssh_master(config, evidence, 'preflight-ssh-master')
         ssh_master_opened = True
+        image_digest = config.runner_image.split(':', 1)[1]
         remote_script = f'''set -o errexit -o nounset -o pipefail
 printf 'hostname=%s\\n' "$(hostname)"
 printf 'architecture=%s\\n' "$(uname -m)"
@@ -183,7 +184,21 @@ printf 'docker_root=%s\\n' "$(docker info --format '{{{{.DockerRootDir}}}}')"
 printf 'docker_storage=%s\\n' "$(docker info --format '{{{{.Driver}}}}')"
 printf 'glibc_version=%s\\n' "$(getconf GNU_LIBC_VERSION)"
 printf 'data_available_bytes=%s\\n' "$(df -B1 --output=avail /data | tail -n 1 | tr -d ' ')"
-for tool in bash curl docker dockerd find python3 sha256sum ss; do
+test -d {config.runner_artifact_root} && test ! -L {config.runner_artifact_root}
+test "$(readlink -f {config.runner_artifact_root})" = {config.runner_artifact_root}
+printf 'artifact_manifest_sha256=%s\\n' "$(sha256sum {config.runner_artifact_manifest} | cut -d' ' -f1)"
+python3 - {config.runner_artifact_root}/image-inspect.json <<'PY'
+import json
+import sys
+
+value = json.load(open(sys.argv[1], encoding='utf-8'))[0]
+print('runner_id=' + value['Id'])
+print('runner_architecture=' + value['Architecture'])
+print('runner_os=' + value['Os'])
+print('runner_size_bytes=' + str(value['Size']))
+print('runner_tags=' + ','.join(value.get('RepoTags') or []))
+PY
+for tool in bash curl docker dockerd find python3 readlink sha256sum ss stat; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf 'tool_%s=present\\n' "$tool"
   else
@@ -207,25 +222,28 @@ for path in {config.remote_root} {config.remote_run_root} {config.remote_evidenc
 done
 printf 'target_processes=%s\\n' "$(pgrep -af '[g]pustack-rs|[d]ockerd.*m8acc5h|[l]oopback_proxy.py' | wc -l)"
 printf 'target_containers=%s\\n' "$(docker ps -aq --filter 'label=io.gpustack.m8acc5h-run-id' | wc -l)"
+printf 'cache_dockerd_processes=%s\\n' "$(pgrep -af '[d]ockerd.*dtk26.04-z100l-source-build/docker-data' | wc -l)"
+printf 'cache_mounts=%s\\n' "$(awk -v p='{config.remote_docker_data}' '$5 == p || index($5, p "/") == 1 {{ count++ }} END {{ print count + 0 }}' /proc/self/mountinfo)"
 python3 - <<'PY'
 import stat
 from pathlib import Path
 
 cache = Path({str(config.remote_docker_cache)!r})
-if not cache.exists() and not cache.is_symlink():
-    print('docker_cache_state=absent')
-else:
-    info = cache.lstat()
-    safe = (
-        stat.S_ISDIR(info.st_mode)
-        and not cache.is_symlink()
-        and cache.resolve() == cache
-        and info.st_uid == 0
-        and not stat.S_IMODE(info.st_mode) & 0o022
-    )
-    print('docker_cache_state=present')
-    print(f'docker_cache_safe={{str(safe).lower()}}')
+info = cache.lstat()
+safe = (
+    stat.S_ISDIR(info.st_mode)
+    and not cache.is_symlink()
+    and cache.resolve() == cache
+    and info.st_uid == 0
+    and not stat.S_IMODE(info.st_mode) & 0o022
+)
+print('docker_cache_state=present')
+print(f'docker_cache_safe={{str(safe).lower()}}')
 PY
+test -d {config.remote_docker_data} && test ! -L {config.remote_docker_data}
+cache_image_config={config.remote_docker_data}/image/overlay2/imagedb/content/sha256/{image_digest}
+test -f "$cache_image_config" && test ! -L "$cache_image_config"
+printf 'cache_image_config_sha256=%s\\n' "$(sha256sum "$cache_image_config" | cut -d' ' -f1)"
 '''
         remote_facts = support.remote(config, remote_script, timeout=120)
         evidence.text('remote-facts.stdout', remote_facts.stdout)
@@ -261,16 +279,19 @@ PY
             'dockerd',
             'find',
             'python3',
+            'readlink',
             'sha256sum',
             'ss',
+            'stat',
         ):
             support.require(
                 facts.get(f'tool_{tool}') == 'present',
                 f'Hygon tool is missing: {tool}',
             )
         support.require(
-            int(facts.get('data_available_bytes', '0')) >= 100_000_000_000,
-            '/data free space is below 100 GB',
+            int(facts.get('data_available_bytes', '0'))
+            >= config.minimum_data_available_bytes,
+            '/data free space is below the managed gate minimum',
         )
         support.require(
             facts.get(f'port_{config.worker_port}') == 'free', 'Worker port is occupied'
@@ -298,14 +319,46 @@ PY
             facts.get('target_containers') == '0', 'target container already exists'
         )
         support.require(
-            facts.get('docker_cache_state') in ('absent', 'present'),
-            'persistent Docker cache state is invalid',
+            facts.get('docker_cache_state') == 'present',
+            'accepted Runner cache is unavailable',
         )
-        if facts.get('docker_cache_state') == 'present':
-            support.require(
-                facts.get('docker_cache_safe') == 'true',
-                'persistent Docker cache identity drifted',
-            )
+        support.require(
+            facts.get('docker_cache_safe') == 'true',
+            'persistent Docker cache identity drifted',
+        )
+        support.require(
+            facts.get('cache_dockerd_processes') == '0',
+            'accepted Runner cache is already in use',
+        )
+        support.require(
+            facts.get('cache_mounts') == '0',
+            'accepted Runner cache has active mounts',
+        )
+        support.require(
+            facts.get('cache_image_config_sha256') == image_digest,
+            'cached Runner image config drifted',
+        )
+        support.require(
+            facts.get('artifact_manifest_sha256')
+            == config.runner_artifact_manifest_sha256,
+            'Runner artifact manifest drifted',
+        )
+        support.require(
+            facts.get('runner_id') == config.runner_image, 'Runner ID drifted'
+        )
+        support.require(
+            facts.get('runner_architecture') == 'amd64'
+            and facts.get('runner_os') == 'linux',
+            'Runner platform drifted',
+        )
+        support.require(
+            facts.get('runner_size_bytes') == str(config.runner_size_bytes),
+            'Runner expanded size drifted',
+        )
+        support.require(
+            config.runner_tag in facts.get('runner_tags', '').split(','),
+            'Runner tag drifted',
+        )
         support.require(
             sum(
                 value == 'unused'
@@ -381,19 +434,16 @@ find "$model" -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum
             'model metadata drifted',
         )
 
-        failed_step = 'runner_manifest'
-        runner = evidence.command(
-            'runner-manifest',
-            ['docker', 'manifest', 'inspect', '--verbose', config.runner_tag],
-            timeout=300,
-        )
-        support.require(runner.returncode == 0, 'Runner manifest query failed')
-        support.require(
-            config.runner_digest in runner.stdout, 'Runner platform digest drifted'
-        )
-        support.require(
-            'linux' in runner.stdout and 'amd64' in runner.stdout,
-            'Runner platform drifted',
+        failed_step = 'runner_identity'
+        evidence.json(
+            'runner-identity.json',
+            {
+                'artifact_manifest_sha256': facts['artifact_manifest_sha256'],
+                'image_id': facts['runner_id'],
+                'tag': config.runner_tag,
+                'size_bytes': int(facts['runner_size_bytes']),
+                'source': 'verified persistent isolated Docker cache',
+            },
         )
 
         status = 'PASS'
@@ -415,7 +465,7 @@ find "$model" -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum
                 )
         evidence.text(
             'result.txt',
-            f'status={status}\nstage=M8-ACC.5H-read-only-preflight\nfailed_step={failed_step}\nexpected_head={expected_head}\n',
+            f'status={status}\nstage=M8-ACC.5H-Z100L-numpy1-managed-read-only-preflight\nfailed_step={failed_step}\nexpected_head={expected_head}\n',
         )
         manifest_sha = evidence.seal()
         print(f'preflight_status={status}')

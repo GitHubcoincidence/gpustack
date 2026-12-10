@@ -37,7 +37,14 @@ assert len(manifest) == config.model_file_count
 assert manifest['model.safetensors'] == config.model_weight_sha256
 assert metadata['total_bytes'] == config.model_total_bytes
 assert metadata['weight_sha256'] == config.model_weight_sha256
-assert config.runner_image.endswith(config.runner_digest)
+assert config.runner_image == (
+    'sha256:dd361e36a4744a1804ee78341fd3a77446cf8f1b28f4959352f4b4581147dbe2'
+)
+assert config.runner_tag == 'gpustack/z100l-vllm:gfx906-ea1623ed-numpy1'
+assert config.runner_size_bytes == 87_540_247_473
+assert config.runner_artifact_manifest_sha256 == (
+    '9993d83464f63f3a4f9f1311edf58057476d1995039d57326ec8080977226c0c'
+)
 assert config.ssh_command()[-3:] == [config.hygon_host, 'bash', '-s']
 assert f'ControlPath={config.ssh_control_path}' in config.ssh_command()
 assert 'ControlMaster=no' in config.ssh_command()
@@ -46,9 +53,9 @@ assert config.ssh_master_start_command()[-1] == config.hygon_host
 assert config.hygon_host == 'root@192.168.10.15'
 assert config.worker_ip == '192.168.10.15'
 assert config.worker_ifname == 'enp1s0'
-assert config.cluster_name == 'm8acc5h-dtk-cluster-a4'
-assert config.worker_name == 'm8acc5h-dtk-worker-a3'
-assert config.model_name == 'm8acc5h-qwen25-05b-a2'
+assert config.cluster_name == 'm8acc5h-z100l-cluster-a1'
+assert config.worker_name == 'm8acc5h-z100l-worker-a1'
+assert config.model_name == 'm8acc5h-z100l-qwen25-05b-a1'
 assert config.remote_docker_data.parent == config.remote_docker_cache
 assert config.remote_docker_cache.parent == Path('/data/gpustack-rust-worker/image-cache')
 assert config.remote_root not in config.remote_docker_data.parents
@@ -279,9 +286,13 @@ assert cleanup_source.index('capture_remote_runtime_diagnostics') < cleanup_sour
 assert cleanup_source.index('stop_remote_runtime') < cleanup_source.index(
     "failed_step = 'delete_model'"
 )
-pull_source = inspect.getsource(runtime_tool.pull_runner)
-assert 'runner_cache=hit' in pull_source
-assert 'runner_cache=miss' in pull_source
+runner_source = inspect.getsource(runtime_tool.verify_runner)
+assert 'runner_cache=verified-local-only' in runner_source
+assert 'docker' in runner_source and 'pull' not in runner_source
+model_source = inspect.getsource(runtime_tool.create_model)
+assert "'--dtype=bfloat16'" in model_source
+container_source = inspect.getsource(runtime_tool.validate_container)
+assert "'VLLM_ROCM_USE_SKINNY_GEMM=0'" in container_source
 remove_source = inspect.getsource(runtime_tool.remove_remote_trees)
 assert "['umount', '--', str(namespace_mount)]" in remove_source
 assert "parts[separator + 1] != 'nsfs'" in remove_source
@@ -393,8 +404,8 @@ grep -q "IdentitiesOnly=yes" "$SCRIPT_DIR/config.py"
 grep -q "ConnectionAttempts=1" "$SCRIPT_DIR/config.py"
 grep -q "ControlMaster=yes" "$SCRIPT_DIR/config.py"
 grep -q "ssh_stability_samples = 5" "$SCRIPT_DIR/config.py"
-grep -q "M8-ACC.5H-read-only-preflight" "$SCRIPT_DIR/preflight.py"
-grep -q "M8-ACC.5H-hygon-managed-vllm-window" "$SCRIPT_DIR/config.py"
+grep -q "M8-ACC.5H-Z100L-numpy1-managed-read-only-preflight" "$SCRIPT_DIR/preflight.py"
+grep -q "M8-ACC.5H-Z100L-numpy1-managed-vllm-window" "$SCRIPT_DIR/config.py"
 grep -q "M8ACC5H_AUTHORIZATION" "$SCRIPT_DIR/executor.sh"
 grep -q "M8ACC5H_WATCHDOG_CLEANUP_EVIDENCE" "$SCRIPT_DIR/watchdog.sh"
 printf 'm8acc5h_106_formal_tool_self_test=PASS\n'

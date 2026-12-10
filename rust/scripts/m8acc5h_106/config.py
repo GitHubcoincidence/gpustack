@@ -33,12 +33,12 @@ class Config:
         self.hygon_hostname = 'openeuler-dcu'
         self.worker_ip = '192.168.10.15'
         self.worker_ifname = 'enp1s0'
-        self.worker_name = 'm8acc5h-dtk-worker-a3'
+        self.worker_name = 'm8acc5h-z100l-worker-a1'
         self.worker_port = 22150
         self.metrics_port = 22151
-        self.cluster_name = 'm8acc5h-dtk-cluster-a4'
-        self.cluster_description = 'Isolated M8-ACC.5H Hygon managed vLLM gate'
-        self.model_name = 'm8acc5h-qwen25-05b-a2'
+        self.cluster_name = 'm8acc5h-z100l-cluster-a1'
+        self.cluster_description = 'Isolated M8-ACC.5H Z100L managed vLLM gate'
+        self.model_name = 'm8acc5h-z100l-qwen25-05b-a1'
         self.model_path = Path('/data/models/gpupilot-qwen25-05b')
         self.model_file_count = 10
         self.model_total_bytes = 999602609
@@ -49,25 +49,35 @@ class Config:
         self.model_metadata = (
             self.repo / 'rust/fixtures/m8acc5h/qwen25-05b.metadata.json'
         )
-        self.runner_tag = 'quay.io/gpustack/runner:dtk26.04-vllm0.18.1'
-        self.runner_digest = (
-            'sha256:e0901159d230171a3091531e35ac7918462ed9c86a895425bf1f92ce50bdd2d4'
+        self.runner_tag = 'gpustack/z100l-vllm:gfx906-ea1623ed-numpy1'
+        self.runner_image = (
+            'sha256:dd361e36a4744a1804ee78341fd3a77446cf8f1b28f4959352f4b4581147dbe2'
         )
-        self.runner_image = f'quay.io/gpustack/runner@{self.runner_digest}'
+        self.runner_size_bytes = 87_540_247_473
+        self.runner_artifact_root = Path(
+            '/data/gpustack-rust-worker/z100l-numpy-compat/build'
+        )
+        self.runner_artifact_manifest = (
+            self.runner_artifact_root / 'artifact-files.sha256'
+        )
+        self.runner_artifact_manifest_sha256 = (
+            '9993d83464f63f3a4f9f1311edf58057476d1995039d57326ec8080977226c0c'
+        )
+        self.minimum_data_available_bytes = 80_000_000_000
         self.accelerator_backend = 'dtk'
         self.accelerator_index = 0
         self.accelerator_stable_id = 'GPU-6f0cb08eb50618c1'
         self.product_commit = '0d31fdc833c3caad0a0806f1ade8cd2642a5aada'
-        self.remote_root = Path('/data/gpustack-rust-worker/m8acc5h')
-        self.remote_run_root = Path('/run/gpustack-rust-m8acc5h')
+        self.remote_root = Path('/data/gpustack-rust-worker/m8acc5h-z100l-managed-a1')
+        self.remote_run_root = Path('/run/gpustack-rust-m8acc5h-z100l-managed-a1')
         self.remote_evidence = Path(
-            '/data/gpustack-rust-worker/evidence/m8acc5h-formal-a1'
+            '/data/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-formal-a1'
         )
         self.remote_docker_socket = self.remote_run_root / 'docker.sock'
         self.remote_docker_pid = self.remote_run_root / 'dockerd.pid'
         self.remote_docker_cache = Path(
             '/data/gpustack-rust-worker/image-cache/'
-            'dtk26.04-vllm0.18.1-e0901159'
+            'dtk26.04-z100l-source-build'
         )
         self.remote_docker_data = self.remote_docker_cache / 'docker-data'
         self.remote_docker_exec = self.remote_run_root / 'docker-exec'
@@ -87,7 +97,9 @@ class Config:
         self.remote_worker_pid = self.remote_run_root / 'worker.pid'
         self.remote_worker_stdout = self.remote_root / 'worker.stdout'
         self.remote_worker_stderr = self.remote_root / 'worker.stderr'
-        self.authorization_stage = 'M8-ACC.5H-hygon-managed-vllm-window'
+        self.authorization_stage = (
+            'M8-ACC.5H-Z100L-numpy1-managed-vllm-window'
+        )
 
     def ssh_common_options(self) -> List[str]:
         """Return the identity, timeout, and keepalive options shared by SSH tools."""

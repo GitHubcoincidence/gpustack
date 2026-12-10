@@ -87,7 +87,10 @@ pub fn require_immutable_digest(image: &str) -> Result<(), RunnerResolveError> {
     if image.trim() != image || image.chars().any(char::is_control) {
         return Err(RunnerResolveError::InvalidImage);
     }
-    let digest = image.rsplit_once("@sha256:").map(|(_, digest)| digest);
+    let digest = image
+        .rsplit_once("@sha256:")
+        .map(|(_, digest)| digest)
+        .or_else(|| image.strip_prefix("sha256:"));
     if digest.is_none_or(|digest| {
         digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
     }) {
@@ -146,6 +149,19 @@ mod tests {
     }
 
     #[test]
+    fn explicit_resolution_accepts_a_local_immutable_image_id() {
+        let backend = AcceleratorBackend::dtk();
+        let image_id = format!("sha256:{}", "b".repeat(64));
+
+        let candidate = ExplicitRunnerResolver
+            .resolve(&request(&backend, Some(&image_id)))
+            .expect("explicit local Runner");
+
+        assert_eq!(candidate.image, image_id);
+        assert_eq!(candidate.source, RunnerSource::Explicit);
+    }
+
+    #[test]
     fn explicit_resolution_fails_closed_without_an_immutable_image() {
         let backend = AcceleratorBackend::cuda();
         assert_eq!(
@@ -154,6 +170,10 @@ mod tests {
         );
         assert_eq!(
             ExplicitRunnerResolver.resolve(&request(&backend, Some("runner:latest"))),
+            Err(RunnerResolveError::InvalidImage)
+        );
+        assert_eq!(
+            ExplicitRunnerResolver.resolve(&request(&backend, Some("sha256:short"))),
             Err(RunnerResolveError::InvalidImage)
         );
     }

@@ -19,9 +19,9 @@ from config import Config
 import support
 
 
-FORMAL_STAGE = 'M8-ACC.5H-hygon-managed-vllm-formal'
-CLEANUP_STAGE = 'M8-ACC.5H-hygon-managed-vllm-cleanup'
-AUDIT_STAGE = 'M8-ACC.5H-hygon-managed-vllm-post-audit'
+FORMAL_STAGE = 'M8-ACC.5H-Z100L-numpy1-managed-vllm-formal'
+CLEANUP_STAGE = 'M8-ACC.5H-Z100L-numpy1-managed-vllm-cleanup'
+AUDIT_STAGE = 'M8-ACC.5H-Z100L-numpy1-managed-vllm-post-audit'
 WORKER_STATE_SEQUENCE = ['pending', 'scheduled', 'initializing', 'starting', 'running']
 
 
@@ -334,6 +334,7 @@ printf 'server_tcp_listeners=%s\\n' "$(ss -lnt "sport = :{config.remote_server_p
 
 def remote_pre_mutation_gate(config: Config, evidence: support.Evidence) -> None:
     """Repeat the volatile host checks immediately before creating resources."""
+    image_digest = config.runner_image.split(':', 1)[1]
     script = f'''set -o errexit -o nounset -o pipefail
 for path in {config.remote_root} {config.remote_run_root} {config.remote_evidence}; do
   test ! -e "$path" && test ! -L "$path"
@@ -343,6 +344,14 @@ for port in {config.worker_port} {config.metrics_port} {config.remote_server_por
 done
 test "$(curl --silent --show-error --max-time 10 --unix-socket {config.remote_server_socket} --output /dev/null --write-out '%{{http_code}}' http://localhost/healthz)" = 200
 test "$(pgrep -af '[g]pustack-rs|[d]ockerd.*m8acc5h|[l]oopback_proxy.py' | wc -l)" = 0
+test "$(pgrep -af '[d]ockerd.*dtk26.04-z100l-source-build/docker-data' | wc -l)" = 0
+test "$(awk -v p='{config.remote_docker_data}' '$5 == p || index($5, p "/") == 1 {{ count++ }} END {{ print count + 0 }}' /proc/self/mountinfo)" = 0
+test -d {config.remote_docker_cache} && test ! -L {config.remote_docker_cache}
+test "$(readlink -f {config.remote_docker_cache})" = {config.remote_docker_cache}
+test "$(stat -c '%a:%u' {config.remote_docker_cache})" = 710:0
+cache_image_config={config.remote_docker_data}/image/overlay2/imagedb/content/sha256/{image_digest}
+test -f "$cache_image_config" && test ! -L "$cache_image_config"
+test "$(sha256sum "$cache_image_config" | cut -d' ' -f1)" = {image_digest}
 /opt/hyhal/bin/hy-smi
 '''
     result = evidence_remote(config, evidence, 'volatile-remote-gate', script, 180)
@@ -414,10 +423,9 @@ import stat
 from pathlib import Path
 
 cache = Path({str(config.remote_docker_cache)!r})
-cache.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-for path in (cache.parent, cache):
-    if path == cache and not path.exists():
-        path.mkdir(mode=0o700)
+for path in (cache.parent, cache, Path({str(config.remote_docker_data)!r})):
+    if not path.exists() and not path.is_symlink():
+        raise SystemExit(f'required persistent Docker cache is absent: {{path}}')
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or path.is_symlink() or path.resolve() != path:
         raise SystemExit(f'unsafe persistent Docker cache: {{path}}')
@@ -482,7 +490,7 @@ PY
 
 
 def start_isolated_docker(config: Config, evidence: support.Evidence) -> None:
-    """Start a bridge-less daemon backed by the dedicated persistent image cache."""
+    """Start a bridge-less daemon backed by the accepted Z100L image cache."""
     script = f'''set -o errexit -o nounset -o pipefail
 umask 077
 test ! -e {config.remote_docker_socket} && test ! -L {config.remote_docker_socket}
@@ -502,11 +510,8 @@ nohup dockerd \
 for _ in $(seq 1 120); do
   if docker --host unix://{config.remote_docker_socket} info >/dev/null 2>&1; then
     test -z "$(docker --host unix://{config.remote_docker_socket} ps -aq)"
-    for image_id in $(docker --host unix://{config.remote_docker_socket} image ls -q | sort -u); do
-      docker --host unix://{config.remote_docker_socket} image inspect "$image_id" \
-        --format '{{{{json .RepoDigests}}}}' | \
-        grep -Fqx '["{config.runner_image}"]'
-    done
+    test "$(docker --host unix://{config.remote_docker_socket} image inspect {config.runner_image} --format '{{{{.Id}}}}|{{{{.Architecture}}}}|{{{{.Os}}}}')" = '{config.runner_image}|amd64|linux'
+    test "$(docker --host unix://{config.remote_docker_socket} image inspect {config.runner_tag} --format '{{{{.Id}}}}|{{{{.Architecture}}}}|{{{{.Os}}}}')" = '{config.runner_image}|amd64|linux'
     docker --host unix://{config.remote_docker_socket} info --format '{{{{json .}}}}'
     exit 0
   fi
@@ -518,19 +523,14 @@ exit 1
     remote_json(config, evidence, 'isolated-docker-start', script, timeout=180)
 
 
-def pull_runner(config: Config, evidence: support.Evidence) -> None:
-    """Reuse the fixed digest from the cache and pull only when it is absent."""
+def verify_runner(config: Config, evidence: support.Evidence) -> None:
+    """Verify the accepted local image without contacting a registry."""
     script = f'''set -o errexit -o nounset -o pipefail
-if docker --host unix://{config.remote_docker_socket} image inspect {config.runner_image} >/dev/null 2>&1; then
-  printf 'runner_cache=hit\n' >&2
-else
-  printf 'runner_cache=miss\n' >&2
-  docker --host unix://{config.remote_docker_socket} pull --quiet {config.runner_image} >&2
-fi
+printf 'runner_cache=verified-local-only\n' >&2
 docker --host unix://{config.remote_docker_socket} image inspect {config.runner_image}
 '''
     inspected = remote_json(
-        config, evidence, 'runner-pull-inspect', script, timeout=7200
+        config, evidence, 'runner-cache-inspect', script, timeout=300
     )
     support.require(
         isinstance(inspected, list) and len(inspected) == 1, 'Runner inspect malformed'
@@ -539,7 +539,13 @@ docker --host unix://{config.remote_docker_socket} image inspect {config.runner_
     support.require(item.get('Architecture') == 'amd64', 'Runner architecture drifted')
     support.require(item.get('Os') == 'linux', 'Runner operating system drifted')
     support.require(
-        config.runner_image in (item.get('RepoDigests') or []), 'Runner digest drifted'
+        item.get('Id') == config.runner_image, 'Runner image ID drifted'
+    )
+    support.require(
+        item.get('Size') == config.runner_size_bytes, 'Runner expanded size drifted'
+    )
+    support.require(
+        config.runner_tag in (item.get('RepoTags') or []), 'Runner tag drifted'
     )
 
 
@@ -659,6 +665,10 @@ def validate_worker(
     support.require(
         len(matches) == 1, 'Server does not expose the frozen DCU0 identity'
     )
+    support.require(
+        matches[0].get('compute_capability') == 'gfx906',
+        'Server does not expose the frozen Z100L graphics version',
+    )
     evidence.json('worker-ready.json', worker)
     return worker
 
@@ -684,7 +694,7 @@ def create_model(
             '--tensor-parallel-size=1',
             '--max-model-len=2048',
             '--gpu-memory-utilization=0.5',
-            '--dtype=auto',
+            '--dtype=bfloat16',
             '--enforce-eager',
         ],
         'distributed_inference_across_workers': False,
@@ -807,6 +817,10 @@ docker --host "$socket" inspect "$ids"
     environment = container.get('Config', {}).get('Env') or []
     support.require(
         'HYGON_VISIBLE_DEVICES=void' in environment, 'DTK visibility guard missing'
+    )
+    support.require(
+        'VLLM_ROCM_USE_SKINNY_GEMM=0' in environment,
+        'Z100L skinny GEMM compatibility guard missing',
     )
     security = host.get('SecurityOpt') or []
     for option in ('no-new-privileges:true', 'seccomp=unconfined', 'label=disable'):
@@ -1330,8 +1344,8 @@ def execute(args: argparse.Namespace) -> int:  # noqa: C901
         evidence.text('registration-token-install.txt', 'installed=true\nmode=0600\n')
         phase = 'isolated_docker'
         start_isolated_docker(config, evidence)
-        phase = 'runner_pull'
-        pull_runner(config, evidence)
+        phase = 'runner_cache_verify'
+        verify_runner(config, evidence)
         phase = 'server_proxy'
         start_server_proxy(config, evidence)
         phase = 'start_worker'
@@ -1514,14 +1528,13 @@ for port in {config.worker_port} {config.metrics_port} {config.remote_server_por
   test -z "$(ss -lnt "sport = :$port" | tail -n +2)"
 done
 test "$(pgrep -af '[g]pustack-rs|[d]ockerd.*m8acc5h|[l]oopback_proxy.py' | wc -l)" = 0
+test "$(pgrep -af '[d]ockerd.*dtk26.04-z100l-source-build/docker-data' | wc -l)" = 0
+test "$(awk -v p='{config.remote_docker_data}' '$5 == p || index($5, p "/") == 1 {{ count++ }} END {{ print count + 0 }}' /proc/self/mountinfo)" = 0
 python3 - <<'PY'
 import stat
 from pathlib import Path
 
 cache = Path({str(config.remote_docker_cache)!r})
-if not cache.exists() and not cache.is_symlink():
-    print('persistent_docker_cache=absent')
-    raise SystemExit(0)
 info = cache.lstat()
 if not stat.S_ISDIR(info.st_mode) or cache.is_symlink() or cache.resolve() != cache:
     raise SystemExit('persistent Docker cache identity drifted')
@@ -1529,6 +1542,9 @@ if info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o022:
     raise SystemExit('persistent Docker cache permissions drifted')
 print('persistent_docker_cache=retained')
 PY
+cache_image_config={config.remote_docker_data}/image/overlay2/imagedb/content/sha256/{config.runner_image.split(':', 1)[1]}
+test -f "$cache_image_config" && test ! -L "$cache_image_config"
+test "$(sha256sum "$cache_image_config" | cut -d' ' -f1)" = {config.runner_image.split(':', 1)[1]}
 /opt/hyhal/bin/hy-smi
 ''',
             timeout=180,
