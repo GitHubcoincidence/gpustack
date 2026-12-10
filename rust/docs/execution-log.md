@@ -10745,3 +10745,22 @@
 - 当前停止点为`z100l_managed_semantic_gate_governance_checkpoint_pending`。本记录提交会产生新HEAD，因此
   a7只作为语义门实现检查点，不用于下一次formal授权。下一步提交并同步本记录，在最终HEAD重跑完整质量门
   和全新a8只读preflight；formal attempt 6仍需用户绑定a8 manifest的新一次性明确授权。
+
+### 2026-12-10：a8预检通过但资源身份漂移，转入BF16语义诊断
+
+- 最终HEAD`5f6a330098e3284afdac22532006c23e9c4e89aa`上的只读preflight a8为PASS。证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-preflight-20261210-a8`，
+  manifest文件SHA-256为`ba3f461f7856646df7cdc646ac6994971cb8f96ac67c01c8784e17ce35f8ae49`，release
+  二进制SHA-256为`287bfc69e42265cec1ace9ac38f20ccda011a29c070353501e8c32695d2ee902`。证据清单逐文件
+  复算通过，镜像、模型、端口、目录、主Docker和两张DCU准备条件均满足。
+- 正式授权前发现a8仍使用a5名称，而attempt 5已创建并软删除a5资源。按D421这些名称已经消费，故a8不
+  能用于formal attempt 6；D423将下一次Cluster、Worker、Model统一轮换为a6，不删除历史软删除数据。
+- 复核旧Runner诊断证据发现`vllm-inference.stdout`的三次确定性文本为
+  ` Bleveland'\\Forgot羚 f egg defStyle`，并非有意义模型输出。旧诊断与Managed attempt 5都记录相同
+  BF16转FP16、`is_hip_gfx1250`导入失败和rocBLASLt缺少gfx906 code object现象，因此乱码已经存在于
+  Runner直接推理，不归因于Rust Server或Worker代理。
+- D424把D410-D411的能力结论收窄到硬件执行、模型就绪、HTTP结构和确定性，镜像身份与存储边界继续有效。
+  下一诊断保持镜像、模型、DCU0和vLLM参数不变，只增加`VLLM_DCU_BF16=1`，三次chat都必须精确返回
+  `HYGON_OK`；使用独立端口23262、容器、目录、stage和证据链，不创建Server资源。
+- 当前停止点为`z100l_bf16_semantic_diagnostic_tool_verification_pending`。下一步完成离线自测、提交、同步
+  和全新只读preflight；真实Docker/DCU诊断仍须新的明确一次性授权，Managed attempt 6暂不运行。

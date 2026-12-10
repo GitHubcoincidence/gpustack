@@ -14,8 +14,8 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
   `http://127.0.0.1:28091/`访问，局域网不得出现28091监听。
 - Worker 主机：`openeuler-dcu` / `192.168.10.15` / `enp1s0` / x86_64。
 - 加速卡：只使用 DCU0，backend=`dtk`，稳定身份 `GPU-6f0cb08eb50618c1`；DCU1 禁止注入。
-- Worker：`m8acc5h-z100l-worker-a1`，端口 `22150/22151`。
-- Cluster：`m8acc5h-z100l-cluster-a1`；Model：`m8acc5h-z100l-qwen25-05b-a1`。
+- Worker：`m8acc5h-z100l-worker-a6`，端口 `22150/22151`。
+- Cluster：`m8acc5h-z100l-cluster-a6`；Model：`m8acc5h-z100l-qwen25-05b-a6`。
 - 模型：`/data/models/gpupilot-qwen25-05b`，10个文件、999,602,609字节，逐文件哈希由
   `rust/fixtures/m8acc5h/qwen25-05b.sha256`冻结。
 - Runner：本地不可变镜像ID
@@ -121,6 +121,7 @@ Rust Worker的显式Runner解析允许标准`name@sha256:<manifest>`和本地`sh
 架构不继承该兼容开关。正式Model参数固定为单卡TP=1、max model len 2048、显存利用率0.5、
 `dtype=bfloat16`和enforce eager。
 
-当前只允许完成最终HEAD工具验证、提交、同步106和全新只读preflight。preflight PASS不授权启动隔离
-daemon、Worker、vLLM或DCU负载；正式Managed attempt 1仍须绑定最终HEAD、manifest和新stage的一次性
-明确授权。
+formal attempt 5已经通过生命周期、容器和路由门，但精确语义标记失败。下一步先执行独立BF16语义
+诊断；当前只允许完成工具验证、提交、同步106和全新只读preflight。preflight PASS不授权启动隔离
+daemon、Worker、vLLM或DCU负载；正式Managed attempt 6必须在语义根因修复后绑定最终HEAD、manifest和
+既定stage取得新的一次性明确授权。

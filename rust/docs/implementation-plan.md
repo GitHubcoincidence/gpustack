@@ -2724,3 +2724,19 @@ D422实现与attempt 5记录提交`c260ebdf9f9a45b219cd16ebfe08fe4744f56fc3`已�
 `a1462834969daf41ada80d8a76b8647f82d6a6d5b91f3db713faebcf6e0f4a51`，固定Runner身份未变，两张DCU均为
 Normal/0%/0%。本检查点记录会改变治理HEAD；下一步提交同步本记录，在新最终HEAD重跑质量门和只读
 preflight a8。只有a8 PASS后才能申请formal attempt 6新授权。
+
+最终HEAD`5f6a330098e3284afdac22532006c23e9c4e89aa`上的只读preflight a8完整PASS，证据目录为
+`/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-preflight-20261210-a8`，
+manifest文件SHA-256为`ba3f461f7856646df7cdc646ac6994971cb8f96ac67c01c8784e17ce35f8ae49`，release
+二进制SHA-256为`287bfc69e42265cec1ace9ac38f20ccda011a29c070353501e8c32695d2ee902`。清单逐文件复核
+通过，固定Runner和两张Normal/0%/0% DCU均未漂移。
+
+授权前漂移审计发现a8仍冻结a5资源名，而attempt 5已经成功创建并软删除a5对象。D423把下一次身份轮换为
+a6，并使a8只保留为不计授权的准备证据。进一步复核D410封存结果发现旧四级Runner诊断的确定性completion
+本身就是乱码；它与Managed attempt 5出现相同BF16转FP16、Triton API和rocBLASLt告警，因此乱码不来自
+Server或Worker代理。D424收窄旧“可运行”结论，并冻结只增加`VLLM_DCU_BF16=1`的独立语义诊断：同一
+镜像、模型和DCU0用三次精确`HYGON_OK` chat裁决，不创建Server资源。
+
+当前状态为`z100l_bf16_semantic_diagnostic_tool_verification_pending`。下一步提交a6名称和BF16诊断工具，
+同步106后运行完整离线质量门和全新只读preflight；preflight通过后仍须用户对独立BF16诊断stage明确
+授权。正式Managed attempt 6在语义根因修复前不得运行。

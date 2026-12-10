@@ -70,7 +70,8 @@ FP32 Torch参考实现比较。最大误差必须满足`atol=0.03`、`rtol=0.03`
 
 - `GET /health` 返回 200；
 - `GET /v1/models` 包含冻结的 served model name；
-- `POST /v1/completions` 在 `temperature=0`、固定 seed 下连续三次返回相同且非空文本；
+- `POST /v1/chat/completions` 使用固定提示 `Reply with exactly: HYGON_OK`，在
+  `temperature=0`、固定 seed 下连续三次都必须去除首尾空白后精确返回 `HYGON_OK`；
 - vLLM 进程只看到一张卡，DCU1 在负载期间仍为空闲；
 - 容器完整 inspect 和日志进入证据链。
 
@@ -116,3 +117,14 @@ FP32 Torch参考实现比较。最大误差必须满足`atol=0.03`、`rtol=0.03`
 
 若任一门失败，则保留失败层级和完整日志，停止在 `runner_candidate_rejected`，不得跳过该层继续
 模型部署，也不得把环境变量规避当成硬件支持。
+
+## 7. 语义复核与BF16单变量诊断
+
+2026-12-10的封存证据确认，D410所称“三次确定性completion”实际文本为稳定乱码
+` Bleveland'\\Forgot羚 f egg defStyle`。该证据只证明请求结构、硬件执行和确定性，不证明模型语义
+正确；D411保留镜像身份与存储边界，但不再把该镜像标记为语义可运行。
+
+下一次诊断复用同一镜像、模型、DCU0映射、显存参数、eager模式和skinny GEMM开关，只增加
+`VLLM_DCU_BF16=1`，并使用3.4的精确chat标记。容器、端口、目录、owner label和授权stage使用独立
+BF16语义诊断身份，不创建Server Cluster、Worker或Model。该结果只区分“默认BF16转FP16”是否为乱码
+必要条件；通过后仍须把相同环境纳入Rust Worker Managed门，失败则继续隔离Triton和BLAS路径。
