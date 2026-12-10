@@ -9,7 +9,7 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
 
 ## 冻结输入
 
-- 控制面：106 Rust Server本机`http://127.0.0.1:18092/`；正式SSH master只在海光创建
+- 控制面：106 Rust Server本机`http://127.0.0.1:18091/`；正式SSH master只在海光创建
   `/run/gpustack-m8acc5h-server-forward.sock`反向Unix Socket。正式Worker通过海光本机受控代理的
   `http://127.0.0.1:28091/`访问，局域网不得出现28091监听。
 - Worker 主机：`openeuler-dcu` / `192.168.10.15` / `enp1s0` / x86_64。
@@ -69,7 +69,7 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
 post-audit证据必须使用四个此前不存在的0700目录，失败目录永久保留且不得复用。
 
 SSH master必须使用`ExitOnForwardFailure`和`StreamLocalBindUnlink=no`建立
-`DCU /run/gpustack-m8acc5h-server-forward.sock -> 106 127.0.0.1:18092`。建立前只允许删除
+`DCU /run/gpustack-m8acc5h-server-forward.sock -> 106 127.0.0.1:18091`。建立前只允许删除
 root/0600/单链接且不在`/proc/net/unix`活跃的同名残留Socket；其他对象失败关闭。preflight和稳定窗
 直接经Socket访问Server且要求28091零监听。正式代理脚本与release Worker都通过同一master压缩传到
 隐藏临时文件并核对SHA-256后原子发布；代理硬编码绑定IPv4 loopback，Worker的`server_url`固定为

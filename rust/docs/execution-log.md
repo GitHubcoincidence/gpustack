@@ -10547,3 +10547,13 @@
   操作之前。冻结的10秒健康门不放宽，先完成端口纠正和只读稳定性检查。
 - 当前停止点为`z100l_managed_server_18092_stability_check_pending`。Server稳定后才使用全新a2证据目录
   重跑最终HEAD只读preflight；正式Managed窗口仍须preflight PASS后的独立一次性明确授权。
+
+### 2026-12-10：恢复正式Rust Server目标18091
+
+- 用户最终确认106正常Rust Server仍运行在18091，18092是另一测试Server，本项目无需继续检查或处理。
+  D416取代D414-D415的活动目标；两次错误端口判断及只读结果保留为不计分历史，不删除、不解释为产品结果。
+- 活动配置、106本机API与海光反向Unix Socket目标全部恢复为18091；海光Worker仍只经本地28091代理访问，
+  镜像、DCU0、资源名、状态链、cleanup和授权边界均未改变。后续禁止访问无关18092测试Server。
+- a1的401重新归因于旧Key过期或Key发行方错误，而非Server端口迁移。当前停止点为
+  `z100l_managed_server_18091_key_refresh_pending`：提交、同步并复验工具后，需要由18091正式Server签发
+  新平台管理Key，随后才可用全新a2证据目录执行只读preflight。

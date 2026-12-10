@@ -2638,3 +2638,11 @@ vLLM仍须用户对最终HEAD、preflight manifest和`M8-ACC.5H-Z100L-numpy1-man
 同步，再只读检查监听进程和服务稳定性。只有Server恢复稳定后，才使用全新a2目录运行preflight。
 
 当前状态为`z100l_managed_server_18092_stability_check_pending`。正式Managed授权边界仍不变。
+
+用户最终确认正常Rust Server始终为18091，18092只是无关测试Server，D416因此取代D414-D415的活动
+目标。工具和当前协议恢复单一18091端口；18092的连接与稳定性观察只作为不计分诊断保留，后续不再访问。
+首次a1仍是`STOP/credentials_and_server`，其401应解释为旧Key过期或Key发行方错误，而不是端口迁移。
+
+当前状态为`z100l_managed_server_18091_key_refresh_pending`。下一许可动作是提交并同步最终端口恢复、重跑
+工具质量门，并在18091正式Server新建平台管理Key。Key验证通过后使用全新a2目录运行只读preflight；
+正式Managed授权边界不变。
