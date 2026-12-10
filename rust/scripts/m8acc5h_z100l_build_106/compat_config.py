@@ -110,6 +110,8 @@ class CompatConfig(SourceBuildConfig):
         directory = Path(__file__).resolve().parent
         return sorted(
             [
+                directory / 'config.py',
+                directory / 'support.py',
                 *directory.glob('compat_*.py'),
                 *directory.glob('compat-*.sh'),
             ],

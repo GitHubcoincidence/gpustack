@@ -10342,3 +10342,16 @@
   `73c69367c0b776650d82df9bb198904918065cdbaeffad105bac86970c5cd0e7`。远端候选树、隔离daemon和镜像
   均不存在，授权已退休。修复将输出字面量`\\n`并增加渲染行回归断言；新HEAD、新preflight和新授权
   前不得执行attempt 3。
+- 转义修复提交`0b8187b1`同步106并通过五段self-test；只读preflight a5为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy-compat-preflight-20261210-a5`，
+  manifest文件SHA-256为`0e75c5590113eb9b11d86446db90b4a1d66d0e4319b6e398c1c03e5aeb827112`。
+  用户确认attempt 3授权后，formal在消费授权和进入窗口之前以`STOP/main Docker identity drifted`结束；
+  formal manifest文件SHA-256为`a5a1c2d0cbfedda27c918ae7cffd29d8e8d22e2e30e04ebc77c56b9bfbf49400`，
+  `window_entered=false`。cleanup、post-audit和watchdog均PASS，没有下载wheel、启动隔离daemon或创建镜像。
+- a5基线与正式入口快照的唯一差异是相同镜像ID
+  `sha256:8d47f350f297ef7e66c3b99c0f6f7418d9ddff823017054f5148b080a4804f91`的Docker相对展示字段
+  `CreatedSince`从`4 weeks ago`自然变为`5 weeks ago`。绝对`CreatedAt`、镜像/容器集合及所有其他字段
+  一致。公共规范化器只移除了容器`RunningFor`而遗漏镜像`CreatedSince`，造成前置门假阳性。
+- attempt 3授权未被程序消费，但只绑定旧HEAD和a5 manifest，已按单次授权规则精确退役。修复只移除
+  `CreatedSince`这一非身份字段，保留`CreatedAt`和全部身份比较，并增加跨周快照回归；兼容层工具清单
+  同时纳入直接依赖的`support.py`和`config.py`。新HEAD、新preflight和新授权前不得执行attempt 4。

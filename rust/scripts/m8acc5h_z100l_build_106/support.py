@@ -125,6 +125,7 @@ def canonicalize_docker_snapshot(value: str) -> str:
                     )
                 )
         item.pop('RunningFor', None)
+        item.pop('CreatedSince', None)
         status = item.get('Status')
         if isinstance(status, str):
             exited = re.match(r'^(Exited \(\d+\))', status)

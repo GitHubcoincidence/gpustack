@@ -2541,3 +2541,10 @@ formal attempt 2在发送68.22 MB构建上下文后被Dockerfile解析器拒绝�
 格式串在Python模板中只转义一层，渲染后把`%s\n`拆成两行。Docker未执行任何RUN层，依赖基线方案
 未被验证或否定。修复必须把反斜线按Dockerfile字面量输出，并在self-test直接检查完整渲染行及禁止
 断行版本；完成新HEAD和新preflight后，formal attempt 3仍须新的明确一次性授权。
+
+formal attempt 3在消费授权前的主Docker恒等门停止。唯一差异是同一镜像ID的Docker展示字段
+`CreatedSince`随自然时间从`4 weeks ago`变为`5 weeks ago`；容器和镜像集合、绝对创建时间、状态、
+标签与配置均未改变。规范化器已移除容器相对字段`RunningFor`，但遗漏镜像相对字段`CreatedSince`。
+修复必须只忽略该展示字段，继续比较绝对`CreatedAt`及全部身份字段，并增加跨周回归测试；同时把兼容
+工具直接依赖的`support.py`和基础`config.py`纳入preflight工具哈希。旧授权绑定旧HEAD，已精确退役；
+新HEAD和新preflight完成后，formal attempt 4仍须新的明确一次性授权。

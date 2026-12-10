@@ -233,6 +233,19 @@ with tempfile.TemporaryDirectory() as directory:
         '2' * 64,
         config.authorization_stage,
     )
+snapshot_a = '''[containers]
+{"ID":"container-a","RunningFor":"4 weeks ago","Status":"Exited (0) 4 weeks ago"}
+[images]
+{"ID":"sha256:image-a","CreatedSince":"4 weeks ago","Repository":"example.invalid/runner"}
+'''
+snapshot_b = '''[containers]
+{"ID":"container-a","RunningFor":"5 weeks ago","Status":"Exited (0) 5 weeks ago"}
+[images]
+{"ID":"sha256:image-a","CreatedSince":"5 weeks ago","Repository":"example.invalid/runner"}
+'''
+assert support.canonicalize_docker_snapshot(
+    snapshot_a
+) == support.canonicalize_docker_snapshot(snapshot_b)
 orchestrator = Path(f'{sys.argv[1]}/compat_build.py').read_text(encoding='utf-8')
 assert 'authorization.unlink()' in orchestrator
 assert 'main Docker identity drifted' in orchestrator
