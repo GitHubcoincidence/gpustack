@@ -29,6 +29,7 @@ class CompatConfig(SourceBuildConfig):
         self.opencv_requirement = (
             'opencv-python-headless == 4.11.0.86    # required for video IO'
         )
+        self.removed_distributions: Dict[str, str] = {'cupy-cuda12x': '14.0.1'}
         self.wheels: List[Dict[str, object]] = [
             {
                 'name': 'numpy',

@@ -47,6 +47,7 @@ assert config.wheels[1]['sha256'] == (
 assert config.authorization_stage == (
     'M8-ACC.5H-Z100L-numpy-compat-offline-build'
 )
+assert config.removed_distributions == {'cupy-cuda12x': '14.0.1'}
 PY
 
 printf '[3/5] exact dependency patch and offline Dockerfile\n'
@@ -63,17 +64,22 @@ config = CompatConfig()
 dockerfile = compat_plan.dockerfile(config)
 patch = compat_plan.patch_script(config)
 image_audit = compat_plan.image_audit_script()
+pip_check_snapshot = compat_plan.pip_check_snapshot_script()
 plan = compat_plan.plan_value(config)
 build = compat_plan.build_command(config)
 assert dockerfile.startswith(f'FROM {config.accepted_base_image}\n')
 assert '--no-index --no-deps' in dockerfile
 assert '--force-reinstall' in dockerfile
 assert 'python3 setup.py egg_info --egg-base .' in dockerfile
-assert 'python3 -m pip check' in dockerfile
+assert 'python3 -m pip uninstall --yes cupy-cuda12x' in dockerfile
+assert 'pip-check-base.txt' in dockerfile
+assert 'pip-check-candidate.txt' in dockerfile
+assert 'cmp /opt/gpustack-numpy-compat-audit/pip-check-base.txt' in dockerfile
 assert 'python3 /tmp/image-audit.py' in dockerfile
 assert "numpy.__version__ != '1.26.4'" in image_audit
 assert "cv2.__version__ != '4.11.0'" in image_audit
 assert 'torch.from_numpy(array)' in image_audit
+assert "[sys.executable, '-m', 'pip', 'check']" in pip_check_snapshot
 assert 'vllm --help >/dev/null' in dockerfile
 assert '--device' not in dockerfile
 assert '/dev/kfd' not in dockerfile
@@ -102,6 +108,28 @@ with tempfile.TemporaryDirectory() as directory:
         pass
     else:
         raise AssertionError('dependency patch accepted an already changed input')
+
+with tempfile.TemporaryDirectory() as directory:
+    output = Path(directory) / 'pip-check.txt'
+    status = Path(directory) / 'pip-check.exit'
+    command = [
+        sys.executable,
+        '-c',
+        "import sys; print('z issue'); print('a issue'); "
+        "print('z issue'); sys.exit(1)",
+    ]
+    executable = pip_check_snapshot.replace(
+        "[sys.executable, '-m', 'pip', 'check']",
+        repr(command),
+    )
+    original_argv = sys.argv
+    try:
+        sys.argv = ['pip-check-snapshot', str(output), str(status)]
+        exec(compile(executable, '<pip-check-snapshot>', 'exec'), {})
+    finally:
+        sys.argv = original_argv
+    assert output.read_text(encoding='utf-8') == 'a issue\nz issue\n'
+    assert status.read_text(encoding='utf-8') == '1\n'
 PY
 
 printf '[4/5] generated remote program contracts\n'
@@ -146,6 +174,9 @@ assert config.wheels[1]['sha256'] in build
 assert 'compatibility_audit=PASS' in build
 assert 'sbom.spdx.json' in build
 assert 'python-packages.json' in build
+assert 'pip-check-base.txt' in build
+assert 'pip-check-candidate.txt' in build
+assert 'removed-distributions.txt' in build
 assert 'runtime-versions.json' in build
 assert 'image.tar.gz' not in build
 assert 'rm -rf --one-file-system' in programs['cleanup-remove']

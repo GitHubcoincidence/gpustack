@@ -10307,3 +10307,26 @@
   a2没有启动隔离Docker、下载wheel、创建镜像或访问DCU。记录a2结果会改变HEAD，因此a2只作为工具
   与环境准备证据；完成本文档检查点后必须在新治理HEAD运行全新a3，只有a3可以绑定一次性正式构建
   授权。
+
+### 2026-12-10：Z100L NumPy兼容层formal attempt 1依赖基线边界
+
+- 最终治理提交`06ad5da4`的只读preflight a3为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy-compat-preflight-20261210-a3`，
+  manifest文件SHA-256为`99a0ee74f71e178802b150c7aa76633d787de69f4c96e45105ec6bd6f2432c12`。
+  用户确认绑定该HEAD、manifest和固定stage的完整授权后，一次性授权在正式入口消费。
+- 两个官方wheel分别以约15.6 MiB/s和3.9 MiB/s下载，大小与SHA-256门通过；离线Docker build成功
+  精确修改两行依赖、卸载OpenCV 5.1.0.95和NumPy 2.2.6、安装OpenCV 4.11.0.86和NumPy 1.26.4，
+  并重生成vLLM `egg-info`。失败发生在随后绝对`pip check`，尚未运行Torch/NumPy往返、CLI和最终
+  镜像审计。
+- 检查输出包含基础镜像已经存在的厂商Torch版本错配、可选包缺失、text-only torchvision shim无
+  分发元数据等问题；本次变化额外暴露`cupy-cuda12x 14.0.1`要求NumPy大于等于2。只读源码与锁审计
+  证明CuPy只出现在CUDA专用`kv_connectors_cu12.txt`，不在DCU `common.txt`、`dcu.txt`、最终依赖锁
+  或vLLM源码导入中。
+- formal结果为`FAIL/offline_compatibility_build/window_entered=true`，证据manifest文件SHA-256为
+  `2ce19548fc2fdce15f7f2ad557e90dca9ae3916d258685b0efb6d81c612b88ff`；cleanup和post-audit均PASS。
+  独立watchdog再次执行幂等cleanup并PASS，manifest文件SHA-256为
+  `73c69367c0b776650d82df9bb198904918065cdbaeffad105bac86970c5cd0e7`。候选镜像、目标进程、远端构建树
+  和run root均不存在，主Docker比较未漂移，授权已退休。
+- D403改为在基础镜像和候选镜像分别运行完整规范化`pip check`并要求输出完全相同，同时精确移除
+  NVIDIA专用`cupy-cuda12x==14.0.1`；两份输出、退出码和移除记录必须进入审计制品。当前停止点为
+  `z100l_numpy_compat_baseline_diff_fix_pending`，未经新HEAD、新preflight和新授权不得重试构建。

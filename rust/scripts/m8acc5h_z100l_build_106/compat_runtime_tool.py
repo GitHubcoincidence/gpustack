@@ -24,7 +24,20 @@ def docker_command(config: CompatConfig, *arguments: str) -> List[str]:
 def audit_command(config: CompatConfig) -> str:
     """Return the zero-device package, ABI, CLI, and SBOM audit."""
     return f'''set -o errexit -o nounset -o pipefail
-python3 -m pip check > /artifacts/pip-check.txt
+test -f /opt/gpustack-numpy-compat-audit/pip-check-base.txt
+test -f /opt/gpustack-numpy-compat-audit/pip-check-candidate.txt
+cmp /opt/gpustack-numpy-compat-audit/pip-check-base.txt \
+  /opt/gpustack-numpy-compat-audit/pip-check-candidate.txt
+cp /opt/gpustack-numpy-compat-audit/pip-check-base.txt \
+  /artifacts/pip-check-base.txt
+cp /opt/gpustack-numpy-compat-audit/pip-check-base.exit \
+  /artifacts/pip-check-base.exit
+cp /opt/gpustack-numpy-compat-audit/pip-check-candidate.txt \
+  /artifacts/pip-check-candidate.txt
+cp /opt/gpustack-numpy-compat-audit/pip-check-candidate.exit \
+  /artifacts/pip-check-candidate.exit
+cp /opt/gpustack-numpy-compat-audit/removed-distributions.txt \
+  /artifacts/removed-distributions.txt
 vllm --help > /artifacts/vllm-help.txt
 python3 -m pip list --format=json > /artifacts/python-packages.json
 sha256sum /opt/gpustack-z100-vllm/requirements/common.txt \
@@ -41,6 +54,12 @@ import torch
 import triton
 import vllm
 
+try:
+    cupy_version = importlib.metadata.version('cupy-cuda12x')
+except importlib.metadata.PackageNotFoundError:
+    cupy_version = None
+if cupy_version is not None:
+    raise SystemExit(f'NVIDIA CuPy distribution remains installed: {{cupy_version}}')
 tensor = torch.tensor([1.25, 2.5], dtype=torch.float32)
 array = tensor.numpy()
 round_trip = torch.from_numpy(array)
@@ -63,6 +82,7 @@ print(
             'triton': triton.__version__,
             'vllm': vllm.__version__,
             'vllm_distribution': importlib.metadata.version('vllm'),
+            'removed_cupy_cuda12x': True,
         }},
         indent=2,
         sort_keys=True,
@@ -136,6 +156,7 @@ def build_script(config: CompatConfig) -> str:
     dockerfile = compat_plan.dockerfile(config)
     dependency_patch = compat_plan.patch_script(config)
     image_audit = compat_plan.image_audit_script()
+    pip_check_snapshot = compat_plan.pip_check_snapshot_script()
     dockerd = shell_join(compat_plan.isolated_dockerd_command(config))
     build_argv = shell_join(compat_plan.build_command(config))
     inspect_base = shell_join(
@@ -242,11 +263,15 @@ cat > {shlex.quote(context + '/patch-runtime-requirements.py')} <<'PATCH_EOF'
 {dependency_patch}PATCH_EOF
 cat > {shlex.quote(context + '/image-audit.py')} <<'AUDIT_EOF'
 {image_audit}AUDIT_EOF
+cat > {shlex.quote(context + '/pip-check-snapshot.py')} <<'PIP_CHECK_EOF'
+{pip_check_snapshot}PIP_CHECK_EOF
 cp -- {shlex.quote(context + '/Dockerfile')} {shlex.quote(artifacts + '/Dockerfile')}
 cp -- {shlex.quote(context + '/patch-runtime-requirements.py')} \
   {shlex.quote(artifacts + '/patch-runtime-requirements.py')}
 cp -- {shlex.quote(context + '/image-audit.py')} \
   {shlex.quote(artifacts + '/image-audit.py')}
+cp -- {shlex.quote(context + '/pip-check-snapshot.py')} \
+  {shlex.quote(artifacts + '/pip-check-snapshot.py')}
 
 {dockerd} > {shlex.quote(run_root + '/dockerd.log')} 2>&1 &
 launcher_pid=$!
@@ -416,7 +441,12 @@ test -f {build}/.complete
 (cd {build} && sha256sum -c artifact-files.sha256)
 test -s {build}/sbom.spdx.json
 test -s {build}/runtime-versions.json
-test -s {build}/pip-check.txt
+test -f {build}/pip-check-base.txt
+test -f {build}/pip-check-candidate.txt
+cmp {build}/pip-check-base.txt {build}/pip-check-candidate.txt
+test -s {build}/pip-check-base.exit
+test -s {build}/pip-check-candidate.exit
+test -s {build}/removed-distributions.txt
 test -s {build}/image-identity.txt'''
         if expect_complete
         else f'test ! -e {shlex.quote(str(config.remote_root))} && test ! -L {shlex.quote(str(config.remote_root))}'

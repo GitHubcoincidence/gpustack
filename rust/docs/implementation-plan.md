@@ -2528,3 +2528,11 @@ D401提交`97e50ffe`同步106并通过只读preflight a2后，formal attempt 2�
 `M8-ACC.5H-Z100L-numpy-compat-offline-build`再次给出明确一次性授权，才可下载两个固定wheel并写入
 受保护的源码构建缓存。候选通过零设备构建后仍需从四级DCU诊断重新开始，不能把attempt 2前三门直接
 继承为新镜像结论。
+
+零设备formal attempt 1在两个固定wheel完成下载、哈希验证、安装和`egg_info`重生成后，于绝对
+`pip check`门停止。基础镜像本身已有厂商版本错配、可选包缺失和text-only shim造成的检查项，候选
+又因基础镜像遗留`cupy-cuda12x 14.0.1`新增NumPy大于等于2的冲突。D403把验收改为修改前后各运行
+一次完整且规范化的`pip check`，要求候选结果与基础结果逐字节相同；同时精确移除DCU requirements、
+依赖锁和vLLM源码均未引用的CUDA CuPy包。当前状态为`z100l_numpy_compat_baseline_diff_fix_pending`；
+完成工具修复、记录、提交、106 self-test和新最终HEAD只读preflight后，formal attempt 2仍须新的明确
+一次性授权。

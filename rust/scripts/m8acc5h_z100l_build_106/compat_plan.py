@@ -41,6 +41,12 @@ import cv2
 import numpy
 import torch
 
+try:
+    cupy_version = importlib.metadata.version('cupy-cuda12x')
+except importlib.metadata.PackageNotFoundError:
+    cupy_version = None
+if cupy_version is not None:
+    raise SystemExit(f'NVIDIA CuPy distribution remains installed: {cupy_version}')
 if numpy.__version__ != '1.26.4':
     raise SystemExit(f'NumPy version drifted: {numpy.__version__}')
 if cv2.__version__ != '4.11.0':
@@ -63,6 +69,30 @@ if not any(
 '''
 
 
+def pip_check_snapshot_script() -> str:
+    """Return a deterministic wrapper around the complete pip dependency check."""
+    return '''import subprocess
+import sys
+from pathlib import Path
+
+if len(sys.argv) != 3:
+    raise SystemExit('usage: pip-check-snapshot OUTPUT STATUS')
+result = subprocess.run(
+    [sys.executable, '-m', 'pip', 'check'],
+    stdout=subprocess.PIPE,
+    stderr=subprocess.STDOUT,
+    text=True,
+    check=False,
+)
+lines = sorted({line.strip() for line in result.stdout.splitlines() if line.strip()})
+Path(sys.argv[1]).write_text(
+    ('\\n'.join(lines) + '\\n') if lines else '',
+    encoding='utf-8',
+)
+Path(sys.argv[2]).write_text(f'{result.returncode}\\n', encoding='utf-8')
+'''
+
+
 def dockerfile(config: CompatConfig) -> str:
     """Return the offline recipe layered on the accepted source image."""
     wheel_paths = ' '.join(
@@ -77,16 +107,31 @@ LABEL {config.owner_label}={config.owner_value} \\
 COPY wheelhouse/ /opt/gpustack-numpy-compat/
 COPY patch-runtime-requirements.py /tmp/patch-runtime-requirements.py
 COPY image-audit.py /tmp/image-audit.py
+COPY pip-check-snapshot.py /tmp/pip-check-snapshot.py
+
+RUN install -d -m 0755 /opt/gpustack-numpy-compat-audit && \\
+    python3 /tmp/pip-check-snapshot.py \\
+      /opt/gpustack-numpy-compat-audit/pip-check-base.txt \\
+      /opt/gpustack-numpy-compat-audit/pip-check-base.exit
 
 RUN python3 /tmp/patch-runtime-requirements.py && \\
+    python3 -c "import importlib.metadata as m; assert m.version('cupy-cuda12x') == '14.0.1'" && \\
+    python3 -m pip uninstall --yes cupy-cuda12x && \\
+    printf '%s\n' 'cupy-cuda12x==14.0.1' \\
+      > /opt/gpustack-numpy-compat-audit/removed-distributions.txt && \\
     python3 -m pip install --no-cache-dir --no-index --no-deps \\
       --force-reinstall {wheel_paths} && \\
     cd /opt/gpustack-z100-vllm && \\
     python3 setup.py egg_info --egg-base . && \\
-    python3 -m pip check && \\
+    python3 /tmp/pip-check-snapshot.py \\
+      /opt/gpustack-numpy-compat-audit/pip-check-candidate.txt \\
+      /opt/gpustack-numpy-compat-audit/pip-check-candidate.exit && \\
+    cmp /opt/gpustack-numpy-compat-audit/pip-check-base.txt \\
+      /opt/gpustack-numpy-compat-audit/pip-check-candidate.txt && \\
     python3 /tmp/image-audit.py && \\
     vllm --help >/dev/null && \\
-    rm -f /tmp/patch-runtime-requirements.py /tmp/image-audit.py
+    rm -f /tmp/patch-runtime-requirements.py /tmp/image-audit.py \\
+      /tmp/pip-check-snapshot.py
 
 ENTRYPOINT []
 CMD ["vllm", "--help"]
@@ -135,6 +180,8 @@ def plan_value(config: CompatConfig) -> Dict[str, Any]:
             'numpy': config.numpy_requirement,
             'opencv': config.opencv_requirement,
         },
+        'removed_distributions': config.removed_distributions,
+        'dependency_audit': 'normalized pip check must equal accepted base image',
         'wheels': config.wheels,
         'docker_build_network': 'none',
         'device_mappings': [],
