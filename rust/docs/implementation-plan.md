@@ -2621,3 +2621,12 @@ self-test已执行全部Python编译和shell语法检查，但不得把它表述
 镜像缓存、设备、端口和隔离边界满足；启动隔离Docker、创建Server资源、运行Worker、映射DCU0或启动
 vLLM仍须用户对最终HEAD、preflight manifest和`M8-ACC.5H-Z100L-numpy1-managed-vllm-window`给出新的
 一次性明确授权。
+
+最终HEAD`f908d397`已同步106并再次通过完整Worker测试、离线workspace check和五段工具self-test；首次
+只读preflight a1随后在`credentials_and_server`门STOP。失败证据证明旧18091接口返回401，且尚未打开
+海光SSH master。用户确认Rust Server已迁移到9000；9000 health为200，但现存Key对Cluster和Model接口
+同样返回401，因此D414同时要求更新活动Server端口和重新签发9000平台管理Key。端口修订完成后必须产生
+新HEAD、重新运行全部工具门，并使用全新a2证据目录；a1不得覆盖或计为环境/产品通过。
+
+当前状态为`z100l_managed_server_9000_key_refresh_pending`。下一许可动作是提交端口修订、同步106并取得
+9000签发的平台管理Key；之后才可运行新的只读preflight。正式Managed授权边界保持不变。

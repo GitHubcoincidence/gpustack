@@ -10520,3 +10520,18 @@
 - 本阶段未启动Hygon隔离daemon或容器，未映射DCU，未创建Server资源，也未修改主Docker。当前停止点为
   `z100l_managed_final_head_preflight_pending`：治理文档提交、推送和106最终HEAD同步后，才运行全新只读
   preflight；正式Managed attempt 1必须再绑定最终HEAD、preflight manifest和固定stage取得一次性明确授权。
+
+### 2026-12-10：Managed preflight a1因106 Server端口迁移停止
+
+- 治理提交`f908d397`推送并同步106后，最终HEAD再次通过213项Worker单元测试、3项characterization、
+  6项package contract、离线workspace check和五段工具self-test，106工作树与远端跟踪引用一致。
+- 只读preflight a1证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-preflight-20261210-a1`，
+  manifest文件SHA-256为`56f5982d4e85569fb615215e9d22fd35781a4d2fb084a298ea047b23588d4cd6`。结果为
+  `STOP/credentials_and_server`：旧配置访问18091的Cluster列表得到HTTP 401。
+- 用户确认106 Rust Server已迁移到9000。只读复核显示9000 health为200，当前Key对9000的Cluster和Model
+  接口均为401；旧Key文件一度过期，后续保存的Key也不是9000有效凭据。a1在打开海光SSH master前停止，
+  未启动隔离Docker/容器、未创建Server资源、未连接或映射DCU，也未修改主Docker。
+- D414把活动本机API和反向Unix Socket目标统一切换到单一9000端口常量；历史18091记录保持事实不改。
+  当前停止点为`z100l_managed_server_9000_key_refresh_pending`。端口修订须提交、同步和重测，并由9000
+  新签发平台管理Key后，才可使用全新a2目录重跑只读preflight；正式运行仍需之后的独立明确授权。

@@ -11,7 +11,8 @@ class Config:
         self.repo = Path(__file__).resolve().parents[3]
         self.binary = self.repo / 'rust/target/release/gpustack-rs'
         self.binary_copy_timeout = 600
-        self.server_url = 'http://127.0.0.1:18091/'
+        self.server_port = 9000
+        self.server_url = f'http://127.0.0.1:{self.server_port}/'
         self.remote_server_url = 'http://127.0.0.1:28091/'
         self.remote_server_port = 28091
         self.remote_server_socket = Path(
@@ -169,7 +170,7 @@ class Config:
             '-o',
             'StreamLocalBindUnlink=no',
             '-R',
-            f'{self.remote_server_socket}:127.0.0.1:18091',
+            f'{self.remote_server_socket}:127.0.0.1:{self.server_port}',
             self.hygon_host,
         ]
 
