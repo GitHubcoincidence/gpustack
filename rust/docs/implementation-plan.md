@@ -2554,3 +2554,9 @@ formal attempt 4已越过Dockerfile解析、基线快照、CuPy移除、NumPy/Op
 不可恢复，现有证据不足以判定具体差异。修复必须保持“有差异即失败”，但改用Python unified diff把
 完整基线与候选差异写入正式日志；不得预设允许项或放宽门。完成新HEAD和新preflight后，formal
 attempt 5仍须新的明确一次性授权。
+
+formal attempt 5的完整unified diff证明候选没有新增或改写依赖问题，只删除了两条由基础NumPy 2.2.6
+造成的旧冲突：`amd-quark 0.11.1`要求NumPy不高于2.1.3，`cupy 12.3.0`要求NumPy小于1.29。
+NumPy 1.26.4按兼容层设计满足两项约束，因此D403的字节相等门误把预期修复判为失败。D405把门修正为
+候选必须严格等于基础删除这两条精确文本；任何新增、其他删除、文本或顺序变化仍失败并输出完整diff。
+完成新HEAD和新preflight后，formal attempt 6仍须新的明确一次性授权。

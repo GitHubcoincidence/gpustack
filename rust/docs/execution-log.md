@@ -10370,3 +10370,16 @@
 - 比较器改为Python unified diff：完全相同才继续；不同则把完整差异输出到正式日志后失败，不设置允许
   列表。新增不同输入必须失败的回归测试，并把比较器本身纳入preflight工具哈希。新HEAD、新preflight
   和新授权前不得执行attempt 5。
+- D404提交`3d9c50b6`同步106并通过本地及Linux五段self-test；只读preflight a7为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy-compat-preflight-20261210-a7`，
+  manifest文件SHA-256为`ae2d1dc41796c18af6cb3f38a6a52cf6e6f21a57a622dd1eb37a1e1e24c05c98`。
+  用户确认绑定该HEAD、manifest和固定stage的attempt 5授权后，正式窗口再次完成wheel、CuPy移除、
+  NumPy/OpenCV替换和`egg_info`重生成。
+- attempt 5的完整diff仅删除两条基础问题：`amd-quark 0.11.1`要求NumPy不高于2.1.3，`cupy 12.3.0`
+  要求NumPy小于1.29；其余17条逐行一致且没有新增问题。formal结果保持
+  `FAIL/offline_compatibility_build/window_entered=true`，manifest文件SHA-256为
+  `68d16d3131d5dabe0da2d24ceb6e20662e9e069ab773e2df8ea04f2d10db11f8`。cleanup、post-audit、主Docker
+  比较和独立watchdog均PASS，watchdog manifest文件SHA-256为
+  `73c69367c0b776650d82df9bb198904918065cdbaeffad105bac86970c5cd0e7`，授权已消费。
+- D405将验收改为基础结果精确删除上述两条冻结文本；两条缺失、新增或其他差异继续失败并输出完整diff。
+  完成新HEAD、106 self-test和新只读preflight前不得请求attempt 6授权。

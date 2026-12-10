@@ -157,7 +157,7 @@ def build_script(config: CompatConfig) -> str:
     dependency_patch = compat_plan.patch_script(config)
     image_audit = compat_plan.image_audit_script()
     pip_check_snapshot = compat_plan.pip_check_snapshot_script()
-    pip_check_compare = compat_plan.pip_check_compare_script()
+    pip_check_compare = compat_plan.pip_check_compare_script(config)
     dockerd = shell_join(compat_plan.isolated_dockerd_command(config))
     build_argv = shell_join(compat_plan.build_command(config))
     inspect_base = shell_join(

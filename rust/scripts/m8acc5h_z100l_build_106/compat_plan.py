@@ -93,27 +93,34 @@ Path(sys.argv[2]).write_text(f'{result.returncode}\\n', encoding='utf-8')
 '''
 
 
-def pip_check_compare_script() -> str:
-    """Return a comparator that prints the complete dependency-check delta."""
-    return '''import difflib
+def pip_check_compare_script(config: CompatConfig) -> str:
+    """Return a comparator that permits only the frozen resolved issues."""
+    return f'''import difflib
 import sys
 from pathlib import Path
 
 if len(sys.argv) != 3:
     raise SystemExit('usage: pip-check-compare BASE CANDIDATE')
-base = Path(sys.argv[1]).read_text(encoding='utf-8').splitlines(keepends=True)
-candidate = Path(sys.argv[2]).read_text(encoding='utf-8').splitlines(keepends=True)
-if base != candidate:
+base = Path(sys.argv[1]).read_text(encoding='utf-8').splitlines()
+candidate = Path(sys.argv[2]).read_text(encoding='utf-8').splitlines()
+expected_resolved = {config.expected_resolved_pip_check_issues!r}
+missing_expected = [issue for issue in expected_resolved if issue not in base]
+expected_candidate = [issue for issue in base if issue not in expected_resolved]
+if missing_expected or candidate != expected_candidate:
     sys.stdout.writelines(
         difflib.unified_diff(
-            base,
-            candidate,
+            [line + '\\n' for line in base],
+            [line + '\\n' for line in candidate],
             fromfile='pip-check-base.txt',
             tofile='pip-check-candidate.txt',
             n=max(len(base), len(candidate)),
         )
     )
-    raise SystemExit('candidate dependency check differs from accepted base')
+    if missing_expected:
+        print('missing expected base issues: ' + ' | '.join(missing_expected))
+    raise SystemExit('candidate dependency delta differs from the frozen resolution')
+for issue in expected_resolved:
+    print(f'resolved_pip_check_issue={{issue}}')
 '''
 
 
@@ -207,7 +214,13 @@ def plan_value(config: CompatConfig) -> Dict[str, Any]:
             'opencv': config.opencv_requirement,
         },
         'removed_distributions': config.removed_distributions,
-        'dependency_audit': 'normalized pip check must equal accepted base image',
+        'expected_resolved_pip_check_issues': (
+            config.expected_resolved_pip_check_issues
+        ),
+        'dependency_audit': (
+            'normalized pip check must equal the accepted base minus only the '
+            'frozen resolved issues'
+        ),
         'wheels': config.wheels,
         'docker_build_network': 'none',
         'device_mappings': [],

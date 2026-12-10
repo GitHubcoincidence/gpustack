@@ -30,6 +30,16 @@ class CompatConfig(SourceBuildConfig):
             'opencv-python-headless == 4.11.0.86    # required for video IO'
         )
         self.removed_distributions: Dict[str, str] = {'cupy-cuda12x': '14.0.1'}
+        self.expected_resolved_pip_check_issues: List[str] = [
+            (
+                'amd-quark 0.11.1 has requirement numpy<=2.1.3, '
+                'but you have numpy 2.2.6.'
+            ),
+            (
+                'cupy 12.3.0 has requirement numpy<1.29,>=1.20, '
+                'but you have numpy 2.2.6.'
+            ),
+        ]
         self.wheels: List[Dict[str, object]] = [
             {
                 'name': 'numpy',

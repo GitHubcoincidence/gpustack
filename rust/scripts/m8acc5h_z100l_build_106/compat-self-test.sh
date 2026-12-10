@@ -48,6 +48,16 @@ assert config.authorization_stage == (
     'M8-ACC.5H-Z100L-numpy-compat-offline-build'
 )
 assert config.removed_distributions == {'cupy-cuda12x': '14.0.1'}
+assert config.expected_resolved_pip_check_issues == [
+    (
+        'amd-quark 0.11.1 has requirement numpy<=2.1.3, '
+        'but you have numpy 2.2.6.'
+    ),
+    (
+        'cupy 12.3.0 has requirement numpy<1.29,>=1.20, '
+        'but you have numpy 2.2.6.'
+    ),
+]
 PY
 
 printf '[3/5] exact dependency patch and offline Dockerfile\n'
@@ -67,7 +77,7 @@ dockerfile = compat_plan.dockerfile(config)
 patch = compat_plan.patch_script(config)
 image_audit = compat_plan.image_audit_script()
 pip_check_snapshot = compat_plan.pip_check_snapshot_script()
-pip_check_compare = compat_plan.pip_check_compare_script()
+pip_check_compare = compat_plan.pip_check_compare_script(config)
 plan = compat_plan.plan_value(config)
 build = compat_plan.build_command(config)
 assert dockerfile.startswith(f'FROM {config.accepted_base_image}\n')
@@ -140,8 +150,32 @@ with tempfile.TemporaryDirectory() as directory:
 with tempfile.TemporaryDirectory() as directory:
     base = Path(directory) / 'base.txt'
     candidate = Path(directory) / 'candidate.txt'
-    base.write_text('a issue\n', encoding='utf-8')
-    candidate.write_text('b issue\n', encoding='utf-8')
+    base.write_text(
+        '\n'.join([*config.expected_resolved_pip_check_issues, 'stable issue'])
+        + '\n',
+        encoding='utf-8',
+    )
+    candidate.write_text('stable issue\n', encoding='utf-8')
+    original_argv = sys.argv
+    output = io.StringIO()
+    try:
+        sys.argv = ['pip-check-compare', str(base), str(candidate)]
+        with contextlib.redirect_stdout(output):
+            exec(compile(pip_check_compare, '<pip-check-compare>', 'exec'), {})
+    finally:
+        sys.argv = original_argv
+    accepted = output.getvalue()
+    assert accepted.count('resolved_pip_check_issue=') == 2
+
+with tempfile.TemporaryDirectory() as directory:
+    base = Path(directory) / 'base.txt'
+    candidate = Path(directory) / 'candidate.txt'
+    base.write_text(
+        '\n'.join([*config.expected_resolved_pip_check_issues, 'stable issue'])
+        + '\n',
+        encoding='utf-8',
+    )
+    candidate.write_text('new issue\nstable issue\n', encoding='utf-8')
     original_argv = sys.argv
     output = io.StringIO()
     try:
@@ -150,16 +184,35 @@ with tempfile.TemporaryDirectory() as directory:
             with contextlib.redirect_stdout(output):
                 exec(compile(pip_check_compare, '<pip-check-compare>', 'exec'), {})
         except SystemExit as error:
-            assert 'differs from accepted base' in str(error)
+            assert 'differs from the frozen resolution' in str(error)
         else:
-            raise AssertionError('dependency comparator accepted different inputs')
+            raise AssertionError('dependency comparator accepted an added issue')
     finally:
         sys.argv = original_argv
     difference = output.getvalue()
     assert '--- pip-check-base.txt' in difference
     assert '+++ pip-check-candidate.txt' in difference
-    assert '-a issue' in difference
-    assert '+b issue' in difference
+    assert '+new issue' in difference
+
+with tempfile.TemporaryDirectory() as directory:
+    base = Path(directory) / 'base.txt'
+    candidate = Path(directory) / 'candidate.txt'
+    base.write_text('stable issue\n', encoding='utf-8')
+    candidate.write_text('stable issue\n', encoding='utf-8')
+    original_argv = sys.argv
+    output = io.StringIO()
+    try:
+        sys.argv = ['pip-check-compare', str(base), str(candidate)]
+        try:
+            with contextlib.redirect_stdout(output):
+                exec(compile(pip_check_compare, '<pip-check-compare>', 'exec'), {})
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError('dependency comparator accepted missing base issues')
+    finally:
+        sys.argv = original_argv
+    assert 'missing expected base issues:' in output.getvalue()
 PY
 
 printf '[4/5] generated remote program contracts\n'
