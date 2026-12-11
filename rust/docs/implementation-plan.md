@@ -3041,3 +3041,32 @@ PASS。用户确认正式范围后，formal a1完成两项自然问题并自动�
 下一步只允许讨论并冻结Managed attempt 6与Runner自动选择的先后顺序、输入、成功条件和回滚边界。D439本身
 不授权启动Worker、模型容器、DCU任务或创建Server资源；任何真实联调仍需新的最终HEAD、只读preflight和
 一次性授权。
+
+### Managed attempt 6显式修复镜像门
+
+用户接受先完成Managed attempt 6、再单独实现Runner自动选择。D440把本门唯一运行候选固定为
+`gpustack/z100l-vllm:gfx906-ea1623ed-numpy1-segstride1`及镜像ID
+`sha256:6753bb55fa3528bd68a783c0c636a5c2ad62671b89c596c57af578a9ec420df0`；Model继续显式携带该不可变ID，
+因此本次结果只回答“Rust Worker Managed生命周期能否驱动已验真的Z100L Runner”，不回答catalog选择。
+
+实现提交`d06ba034b61ac9f48d7f61bdc2582d2942de3220`完成以下修订：
+
+1. Hygon注入器只对实时`gfx906`设备同时设置`VLLM_DCU_BF16=1`和
+   `VLLM_ROCM_USE_SKINNY_GEMM=0`，其他DTK架构不继承；
+2. formal容器门要求上述两个变量存在，并拒绝任何`VLLM_GFX906_ATTN_EAGER_FALLBACK`；
+3. 推理门使用算术和法国首都两项自然问题，Server与Worker直连都要求精确答案，随后经Server重复三轮；
+4. a6资源名保持未消费身份，独立远端根改为
+   `/data/gpustack-rust-worker/m8acc5h-z100l-segstride1-managed-a6`，短运行根为`/run/gs-z1-mgd-a6`；
+5. Runner的镜像ID、标签、展开大小、artifact路径及manifest SHA-256全部更新为D433-D439接受值，正式入口
+   继续禁止联网pull、主Docker导入、空缓存初始化和Runner替代。
+
+本机Python compileall、Black、Flake8和`git diff --check`通过。106在同一提交上通过`cargo fmt`、Hygon
+定向9项测试、Worker 216项单元测试、3项characterization、6项package contract、locked/offline workspace
+check、全目标Clippy `-D warnings`、Python/Shell语法和五段工具self-test；远端HEAD与origin跟踪引用一致，
+无跟踪文件漂移。该阶段没有访问海光、创建Server资源、启动隔离daemon或占用DCU。
+
+当前状态为`z100l_segstride1_managed_attempt6_tooling_ready_final_preflight_pending`。下一步严格是提交本治理
+检查点、同步106并复跑离线门，然后以最终HEAD和全新证据目录执行只读preflight。preflight PASS后必须停止；
+创建Cluster/Worker/Model、启动隔离Docker、映射DCU0和运行vLLM仍须用户对最终HEAD、preflight manifest及
+`M8-ACC.5H-Z100L-numpy1-segstride1-managed-vllm-window`给出新的单次明确授权。Runner自动选择继续延期，
+不得用本门结果宣称已经实现。

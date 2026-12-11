@@ -19,12 +19,13 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
 - 模型：`/data/models/gpupilot-qwen25-05b`，10个文件、999,602,609字节，逐文件哈希由
   `rust/fixtures/m8acc5h/qwen25-05b.sha256`冻结。
 - Runner：本地不可变镜像ID
-  `sha256:dd361e36a4744a1804ee78341fd3a77446cf8f1b28f4959352f4b4581147dbe2`，标签
-  `gpustack/z100l-vllm:gfx906-ea1623ed-numpy1`，展开大小87,540,247,473字节；artifact清单
-  SHA-256为`9993d83464f63f3a4f9f1311edf58057476d1995039d57326ec8080977226c0c`。
+  `sha256:6753bb55fa3528bd68a783c0c636a5c2ad62671b89c596c57af578a9ec420df0`，标签
+  `gpustack/z100l-vllm:gfx906-ea1623ed-numpy1-segstride1`，展开大小87,540,465,213字节；artifact位于
+  `/data/gpustack-rust-worker/z100l-numpy1-attention-overlay/build`，清单SHA-256为
+  `8e2fd87b0da05c9b5efef89dca713d9e7cb4cdd9a8323cd9082f39436e6c9ba9`。
 - Docker：不得写主daemon；唯一实验daemon使用持久且独占的
   `/data/gpustack-rust-worker/image-cache/dtk26.04-z100l-source-build/docker-data`与临时
-  `/run/gpustack-rust-m8acc5h-z100l-managed-a1/docker.sock`。缓存可保留构建基础层和缓存，但必须
+  `/run/gs-z1-mgd-a6/docker.sock`。缓存可保留构建基础层和缓存，但必须
   包含上述精确镜像配置，且不得包含残留容器、活动daemon或mount。
 
 ## 分段门禁
@@ -40,8 +41,10 @@ injection verified` 提升为 `runnable`。本结果不证明昇腾、海光多�
    随后启动哈希固定、只监听
    `127.0.0.1:28091`的本机代理和最新Rust Worker，创建唯一Model并观察完整Worker拥有状态链。
 5. 运行验收：容器inspect必须只含DCU0节点和只读HYHAL，不含DCU1，不使用privileged；vLLM
-   health、Server推理、Worker直连推理、日志和幂等查询均通过；`DTK + gfx906`容器必须含
-   `VLLM_ROCM_USE_SKINNY_GEMM=0`。
+   health、Server推理、Worker直连推理、日志和幂等查询均通过；`DTK + gfx906`容器必须同时含
+   `VLLM_DCU_BF16=1`和`VLLM_ROCM_USE_SKINNY_GEMM=0`，且不得含
+   `VLLM_GFX906_ATTN_EAGER_FALLBACK`。Server和Worker直连均须对冻结的算术题及法国首都题精确返回
+   `4`和`Paris`；Server路径再重复三轮并保持同一容器ID、零重启。
 6. 清理与独立审计：先保存有界Worker、serve和容器日志，再停止Worker、唯一实验容器、隔离daemon
    与代理，随后删除Model及关联资源、Worker、Cluster和临时实验目录。固定Runner缓存保留供后续复用，
    但不得保留容器或运行进程；主daemon的镜像、容器和数据保持逐项不变。post-audit重新核对Server、
@@ -83,7 +86,7 @@ root/0600/单链接且不在`/proc/net/unix`活跃的同名残留Socket；其他
 
 ```json
 {
-  "stage": "M8-ACC.5H-Z100L-numpy1-managed-vllm-window",
+  "stage": "M8-ACC.5H-Z100L-numpy1-segstride1-managed-vllm-window",
   "approved": true,
   "expected_head": "最终40位Git提交",
   "preflight_manifest_sha256": "最终preflight manifest SHA-256",
@@ -121,7 +124,11 @@ Rust Worker的显式Runner解析允许标准`name@sha256:<manifest>`和本地`sh
 架构不继承该兼容开关。正式Model参数固定为单卡TP=1、max model len 2048、显存利用率0.5、
 `dtype=bfloat16`和enforce eager。
 
-formal attempt 5已经通过生命周期、容器和路由门，但精确语义标记失败。下一步先执行独立BF16语义
-诊断；当前只允许完成工具验证、提交、同步106和全新只读preflight。preflight PASS不授权启动隔离
-daemon、Worker、vLLM或DCU负载；正式Managed attempt 6必须在语义根因修复后绑定最终HEAD、manifest和
-既定stage取得新的一次性明确授权。
+formal attempt 5已经通过生命周期、容器和路由门，但旧NumPy1镜像没有通过真实语义门。D430-D439随后
+完成Segment-stride修复、目标decode矩阵验收和独立自然语义验收；因此attempt 6改用上述修复镜像，并把
+`HYGON_OK`替换为已验证的两项自然问题。BF16变量在这里是完整已验收运行配方的一部分，不是对D425单变量
+失败结论的改写；attention eager fallback继续禁止。
+
+Runner自动catalog选择不进入attempt 6。当前只允许完成离线工具验证、治理提交、同步106和最终HEAD的全新
+只读preflight。preflight PASS不授权启动隔离daemon、Worker、vLLM或DCU负载；正式Managed attempt 6必须
+绑定新的最终HEAD、manifest和上述segment-stride stage取得新的一次性明确授权。

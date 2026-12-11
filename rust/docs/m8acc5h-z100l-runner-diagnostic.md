@@ -365,3 +365,13 @@ attention eager fallback；`--enforce-eager`仅让vLLM不使用图捕获，不�
 后续应先把Managed attempt 6和Runner选择拆成可归因的阶段：明确是先用不可变镜像ID验证Worker完整生命周期，
 还是同时引入自动选择规则。无论采用哪种顺序，都需要新的设计记录、测试、最终HEAD preflight和一次性授权；
 D439不包含运行权限。
+
+### 9.10 向Managed attempt 6交接
+
+用户选择先用不可变镜像ID验证完整Managed生命周期，Runner自动选择留作后续独立阶段。该顺序保留本协议
+已经验收的镜像、BF16、关闭skinny GEMM、无attention fallback、单DCU0和两项自然问题，只增加Server下发
+Model Instance、Worker协调器、Managed持久manifest、容器生命周期、双路由及幂等恢复这些产品链路变量。
+
+实现提交`d06ba034`已经把上述配方接入`m8acc5h_106` formal工具和Hygon注入器，并通过106完整离线质量门。
+这只是`tooling_ready_final_preflight_pending`，不属于新的DCU结果。后续证据和裁决记录在Managed协议及执行
+日志中；本Runner诊断协议继续保留D439的单体能力结论，不提前宣称Managed或自动选择完成。

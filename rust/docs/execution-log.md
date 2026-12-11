@@ -11143,3 +11143,27 @@
   formal授权已经消费，不能复用。
 - 当前停止点为`z100l_segstride1_natural_semantic_accepted`。下一步先讨论Managed attempt 6与Runner自动选择
   的阶段边界和顺序；未形成新设计、最终HEAD、preflight及授权前，不启动任何新Worker或DCU负载。
+
+### 2026-12-11：实现Z100L修复镜像Managed attempt 6离线工具
+
+- 用户接受先验证显式不可变镜像的Managed完整生命周期，再单独实现Runner自动选择。D440冻结唯一候选为
+  `gpustack/z100l-vllm:gfx906-ea1623ed-numpy1-segstride1`及镜像ID
+  `sha256:6753bb55fa3528bd68a783c0c636a5c2ad62671b89c596c57af578a9ec420df0`，a6资源名继续使用，自动
+  catalog选择、镜像分发、多DCU和其他海光型号均不进入本门。
+- 产品实现提交`d06ba034b61ac9f48d7f61bdc2582d2942de3220`让Hygon注入器对实时`gfx906`设备同时加入
+  `VLLM_DCU_BF16=1`和`VLLM_ROCM_USE_SKINNY_GEMM=0`；其他DTK架构不继承。formal容器门还明确拒绝
+  `VLLM_GFX906_ATTN_EAGER_FALLBACK`，所以Managed不会用D428诊断旁路替代修复kernel。
+- formal工具把旧`HYGON_OK`门替换为D437-D439已经验真的算术题和法国首都题。Server路由与Worker直连
+  都要求精确答案`4`和`Paris`；Server路径随后重复三轮，并检查同一容器ID和零重启。Runner镜像、展开
+  大小、artifact路径与manifest SHA-256均切换到D433接受值，短运行根为`/run/gs-z1-mgd-a6`。
+- 本机Python compileall、Black、Flake8和`git diff --check`均PASS。提交通过4,166字节增量bundle同步106，
+  bundle SHA-256为`419786a1418c54f12a624ad43fb91a3006d203422c3b5ea49c63e71365398b8c`；106校验父提交、
+  bundle及目标HEAD后快进，临时bundle在两端精确删除。
+- 106离线质量门全部PASS：`cargo fmt --all -- --check`；Hygon定向9/9；`gpustack-worker` 216项单元测试、
+  3项characterization和6项package contract全部通过；locked/offline workspace check、全目标Clippy
+  `-D warnings`、Python compileall、全部Shell语法及五段Managed工具self-test通过。最终HEAD与origin跟踪
+  引用一致，无跟踪文件漂移。
+- 本阶段没有连接海光、访问DCU、创建Server资源、启动Worker、隔离daemon或模型容器。当前停止点为
+  `z100l_segstride1_managed_attempt6_tooling_ready_final_preflight_pending`。下一许可动作是提交并同步本治理
+  检查点，在新的最终HEAD复跑离线门并使用全新目录执行只读preflight；preflight通过后必须停止，formal
+  仍须用户按最终HEAD、manifest和`M8-ACC.5H-Z100L-numpy1-segstride1-managed-vllm-window`单独授权。
