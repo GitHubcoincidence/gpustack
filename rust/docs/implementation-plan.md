@@ -2979,3 +2979,38 @@ formal a2完成全部18项且自动cleanup成功。数值为17项通过、1项�
 5. FP16 2D prefill单元素误差另列诊断，不得通过放宽既有容差处理。
 
 D436只解锁自然问题工具设计与只读准备，不授权启动模型容器，也不自动授权Managed。
+
+### 修复镜像自然语义门
+
+D437把下一门收敛为单一vLLM语义复核。D426-D427已经建立并通过CPU/FP32与直接Transformers BF16/DCU0
+基线，因此不重复这两层；新门只回答“Segment-stride修复镜像在关闭eager attention回退时，是否能通过同一
+自然问题”。固定输入如下：
+
+1. Runner标签`gpustack/z100l-vllm:gfx906-ea1623ed-numpy1-segstride1`，镜像ID
+   `sha256:6753bb55fa3528bd68a783c0c636a5c2ad62671b89c596c57af578a9ec420df0`；
+2. artifact manifest SHA-256 `8e2fd87b0da05c9b5efef89dca713d9e7cb4cdd9a8323cd9082f39436e6c9ba9`；
+3. 模型`/data/models/gpupilot-qwen25-05b`，BF16、greedy、`max-model-len=2048`、显存比例0.5；
+4. 复用`natural_prompt_probe.py`的两题，答案必须精确为`4`和`Paris`；
+5. 环境仅含`VLLM_DCU_BF16=1`及`VLLM_ROCM_USE_SKINNY_GEMM=0`，不得出现
+   `VLLM_GFX906_ATTN_EAGER_FALLBACK`；
+6. 只映射DCU0四个设备节点，DCU1不得映射或占用，不创建Server、Cluster、Worker、Model或Instance。
+
+提交`187171ce6952778ed3f19c172cdb4d79c1cdfea5`新增独立配置、入口、preflight、executor、watchdog、cleanup
+和post-audit。执行核心从既有eager诊断抽出显式配置入口，但旧eager入口的结果文件、状态名和失败步骤保持不变。
+新运行根为`/run/gs-z1-nat-s1`，嵌套containerd debug socket长度由self-test约束小于104字节；watchdog上限为
+14400秒。
+
+本机compileall、Black、Flake8、计划检查、Python契约块和`git diff --check`通过。106同步后，Python
+compileall、全部Shell语法、Z100L 5/5 self-test、计划JSON和干净工作树均PASS；没有连接Hygon、启动隔离
+daemon、创建容器或占用DCU。
+
+当前状态为`z100l_segstride1_natural_semantic_tooling_ready_final_preflight_pending`。后续严格按以下顺序：
+
+1. 提交本治理检查点并同步106，形成新的最终HEAD；
+2. 在106复跑无设备质量门和干净工作树检查；
+3. 使用全新证据目录运行只读preflight，绑定最终HEAD、镜像、artifact、模型、设备空闲和主Docker基线；
+4. preflight通过后停止，等待用户对真实DCU0模型容器的单次明确授权；
+5. 获授权formal只运行vLLM自然语义门，随后自动cleanup和独立post-audit；
+6. 只有两题均精确通过且恢复审计PASS，才评审是否进入Managed attempt 6和Runner选择接线。
+
+本记录不授权第5步；FP16 2D prefill精度问题继续保持独立，不阻塞该BF16自然语义门，也不得在本门修改容差。

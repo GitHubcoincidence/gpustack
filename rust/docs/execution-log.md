@@ -11089,3 +11089,22 @@
 - 当前状态为`z100l_segstride1_attention_decode_fix_accepted`。下一项允许工作是设计并执行新镜像的自然问题
   语义复核；FP16 2D prefill可作为独立诊断并行规划。自然语义真实DCU执行仍须最终HEAD只读preflight和新的
   一次性授权，Managed attempt 6仍不得直接运行。
+
+### 2026-12-11：实现修复镜像的自然语义验收门
+
+- D437将新门限定为vLLM HTTP自然语义复核。CPU/FP32和直接Transformers BF16/DCU0已经在D427通过，
+  本轮不重复；复用同一`natural_prompt_probe.py`，两题仍须精确得到`4`和`Paris`。
+- 提交`187171ce6952778ed3f19c172cdb4d79c1cdfea5`新增`SegmentStrideSemanticConfig`和独立的preflight、
+  executor、watchdog、cleanup、post-audit入口。它固定修复镜像ID`sha256:6753bb55...0df0`、artifact清单、
+  Qwen2.5-0.5B模型、BF16、DCU0、端口23268和短运行根`/run/gs-z1-nat-s1`。
+- 计划环境只有`VLLM_DCU_BF16=1`和`VLLM_ROCM_USE_SKINNY_GEMM=0`，确认不存在
+  `VLLM_GFX906_ATTN_EAGER_FALLBACK`。容器计划为非privileged，只读挂载模型，只映射DCU0的KFD、MKFD、
+  `card1`和`renderD128`；不映射DCU1，不创建Server资源。
+- 既有eager诊断执行函数改为显式接收配置和证据身份；旧入口仍固定输出`eager-attention-result.json`、
+  `eager_attention_status`和`eager_attention_vllm`失败步骤，历史诊断契约没有改变。
+- 本机compileall、Black、Flake8、计划JSON、self-test中的纯Python契约和`git diff --check`通过。106同步后
+  compileall、全部Shell语法、Z100L 5/5 self-test、计划JSON和干净工作树均PASS。所有操作均为无设备检查，
+  没有连接Hygon、启动daemon或容器、访问DCU或修改Server资源。
+- 当前停止点为`z100l_segstride1_natural_semantic_tooling_ready_final_preflight_pending`。下一步提交本记录后，
+  在新最终HEAD复跑无设备门并运行只读preflight；通过后必须停止等待用户新授权，不能直接启动模型容器，
+  Managed attempt 6继续禁止。

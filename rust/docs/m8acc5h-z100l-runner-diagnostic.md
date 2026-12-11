@@ -328,3 +328,17 @@ GPUStack镜像。实验隔离daemon没有写入主Docker，本项目不删除这
 接受结论不篡改矩阵：它是“16/16目标decode通过，Segment stride修复成立”，不是“18/18全部通过”。
 FP16 2D prefill的单元素误差保留为独立问题。下一阶段用同一Qwen2.5-0.5B、BF16、DCU0、vLLM参数和两项
 自然问题验证新镜像在不开启eager fallback时能否恢复`4`和`Paris`；该执行需要新的preflight和授权。
+
+### 9.7 自然语义复核入口
+
+自然语义门不重新运行已经通过的CPU/FP32与直接Transformers BF16/DCU0基线，只复核修复镜像的vLLM
+HTTP路径。新配置固定精确镜像ID、artifact、模型清单、BF16参数、DCU0设备边界和既有两项自然问题；运行
+环境明确不含`VLLM_GFX906_ATTN_EAGER_FALLBACK`，因此不能借助D428的树内eager参考掩盖Triton路径问题。
+
+新入口使用独立容器、标签、端口23268、远端目录、stage和14400秒watchdog。短运行根
+`/run/gs-z1-nat-s1`避免重复D435的Unix socket长度问题。计划只读挂载模型并只映射DCU0四个设备节点，
+不访问Rust Server或创建GPUStack控制面资源；成功或失败后都必须自动cleanup并运行独立post-audit。
+
+工具提交`187171ce`已通过本机静态门和106完整5/5 self-test，当前只达到
+`tooling_ready_final_preflight_pending`，没有启动任何模型或DCU负载。真实执行前必须以包含本记录的最终HEAD
+生成全新只读preflight；preflight通过后仍须新的单次明确授权。
