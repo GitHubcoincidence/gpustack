@@ -356,3 +356,12 @@ attention eager fallback；`--enforce-eager`仅让vLLM不使用图捕获，不�
 该技术结果证明修复镜像在单Z100L显式vLLM路径上恢复了D427冻结的自然语义，当前状态为
 `ready_for_review`。它尚不等同于Rust Worker Managed生命周期或自动Runner选择通过，需用户审阅接受后再
 为下一阶段制定独立范围和授权。
+
+### 9.9 用户接受与后续边界
+
+用户已接受自然语义formal结果，状态更新为`accepted`。可复用结论仅是固定修复镜像在单DCU0显式vLLM路径
+上的正确语义与安全恢复；不得把它解释为Rust Worker已经能够自动选择镜像，或Server托管部署已经验证通过。
+
+后续应先把Managed attempt 6和Runner选择拆成可归因的阶段：明确是先用不可变镜像ID验证Worker完整生命周期，
+还是同时引入自动选择规则。无论采用哪种顺序，都需要新的设计记录、测试、最终HEAD preflight和一次性授权；
+D439不包含运行权限。

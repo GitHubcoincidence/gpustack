@@ -11133,3 +11133,13 @@
   7项清单复算通过。两张DCU恢复`0% / Normal`，实验运行时归零，主Docker前后恒等。
 - 当前状态为`z100l_segstride1_natural_semantic_result_ready_for_review`。D438不提前代替用户接受结果，
   也不授权Managed attempt 6、Runner自动选择、多DCU或Server资源操作。
+
+### 2026-12-11：接受Z100L修复镜像自然语义门
+
+- 用户审阅D438后确认没有问题，D439将自然语义结果从`ready_for_review`更新为`accepted`。
+- 接受结论为：固定Segment-stride镜像在Qwen2.5-0.5B、BF16和仅DCU0条件下，不启用attention eager
+  fallback即可经vLLM HTTP精确返回`4`和`Paris`，且自动cleanup、授权退役和独立post-audit完整通过。
+- 本次接受不推广到Rust Worker Managed生命周期、Runner自动选择、镜像分发、多DCU或其他海光架构。
+  formal授权已经消费，不能复用。
+- 当前停止点为`z100l_segstride1_natural_semantic_accepted`。下一步先讨论Managed attempt 6与Runner自动选择
+  的阶段边界和顺序；未形成新设计、最终HEAD、preflight及授权前，不启动任何新Worker或DCU负载。

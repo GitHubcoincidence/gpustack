@@ -3028,3 +3028,16 @@ PASS。用户确认正式范围后，formal a1完成两项自然问题并自动�
 当前状态为`z100l_segstride1_natural_semantic_result_ready_for_review`。下一步只有用户结果审阅：接受后才把自然
 语义门标记为`accepted`，并另行讨论Managed attempt 6及Runner自动选择接线；本次授权已经消费，不能用于
 任何后续模型容器、Worker或Server资源操作。
+
+用户已接受D439，自然语义门状态更新为`z100l_segstride1_natural_semantic_accepted`。已证明的能力严格限定为
+固定修复镜像在单DCU0上的显式vLLM语义，不把以下事项视为已完成：
+
+1. Rust Worker从Server接收Model Instance并驱动该镜像的完整Managed生命周期；
+2. Worker根据DTK、`gfx906`及模型后端自动选择该Runner；
+3. 候选镜像从隔离cache向其他节点或Docker daemon的分发；
+4. 多DCU、张量并行或其他海光型号；
+5. FP16 2D prefill独立精度问题。
+
+下一步只允许讨论并冻结Managed attempt 6与Runner自动选择的先后顺序、输入、成功条件和回滚边界。D439本身
+不授权启动Worker、模型容器、DCU任务或创建Server资源；任何真实联调仍需新的最终HEAD、只读preflight和
+一次性授权。
