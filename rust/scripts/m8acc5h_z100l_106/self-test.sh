@@ -32,6 +32,7 @@ from config import Config
 from cpu_reference_config import CpuReferenceConfig
 from differential_config import DifferentialConfig
 from eager_fallback_config import EagerFallbackConfig
+from segment_stride_semantic_config import SegmentStrideSemanticConfig
 import attention_kernel_probe
 import attention_kernel_tool
 import cpu_reference_probe
@@ -41,6 +42,7 @@ import eager_fallback_tool
 import natural_prompt_probe
 import preflight
 import runtime_tool
+import segment_stride_semantic_tool
 import support
 
 config = Config()
@@ -49,12 +51,14 @@ attention_overlay_config = AttentionKernelOverlayConfig()
 cpu_config = CpuReferenceConfig()
 diff_config = DifferentialConfig()
 eager_config = EagerFallbackConfig()
+semantic_config = SegmentStrideSemanticConfig()
 plan = runtime_tool.plan_value(config)
 attention_plan = attention_kernel_tool.plan_value(attention_config)
 attention_overlay_plan = attention_kernel_tool.plan_value(attention_overlay_config)
 cpu_plan = cpu_reference_tool.plan_value(cpu_config)
 diff_plan = differential_tool.plan_value(diff_config)
 eager_plan = eager_fallback_tool.plan_value(eager_config)
+semantic_plan = eager_fallback_tool.plan_value(semantic_config)
 manifest = support.parse_manifest(config.model_manifest)
 assert len(manifest) == config.model_file_count
 assert config.image_id == (
@@ -179,6 +183,36 @@ assert attention_overlay_plan['network'] == 'none'
 assert attention_overlay_plan['model_mount'] is False
 assert attention_overlay_plan['server_resources'] is False
 assert str(config.model_path) not in attention_overlay_plan['container_arguments']
+assert semantic_config.image_id == attention_overlay_config.image_id
+assert semantic_config.image_tag == attention_overlay_config.image_tag
+assert semantic_config.artifact_manifest_sha256 == (
+    attention_overlay_config.artifact_manifest_sha256
+)
+assert semantic_config.model_path == config.model_path
+assert semantic_config.vllm_environment == config.vllm_environment
+assert 'VLLM_GFX906_ATTN_EAGER_FALLBACK' not in semantic_config.vllm_environment
+assert semantic_config.vllm_port == 23268
+assert semantic_config.remote_root != attention_overlay_config.remote_root
+assert semantic_config.remote_run_root != attention_overlay_config.remote_run_root
+semantic_containerd_debug_socket = (
+    semantic_config.remote_docker_exec / 'containerd/containerd-debug.sock'
+)
+assert len(str(semantic_containerd_debug_socket).encode('utf-8')) < 104
+assert semantic_config.preflight_stage.endswith(
+    'numpy1-segstride1-natural-semantic-preflight'
+)
+assert semantic_config.authorization_stage.endswith(
+    'numpy1-segstride1-natural-semantic-window'
+)
+assert semantic_config.result_stage.endswith(
+    'numpy1-segstride1-natural-semantic'
+)
+assert semantic_plan['image_id'] == attention_overlay_config.image_id
+assert semantic_plan['model_path'] == str(config.model_path)
+assert semantic_plan['vllm_environment'] == config.vllm_environment
+for path in semantic_config.device_paths:
+    assert f'{path}:{path}:rwm' in semantic_plan['container_arguments']
+assert semantic_config.probe_files() == diff_config.probe_files()
 script_directory = Path(sys.argv[1])
 overlay_wrappers = {
     name: (script_directory / name).read_text(encoding='utf-8')
@@ -197,6 +231,27 @@ for wrapper in overlay_wrappers.values():
     assert 'Z100L_ATTN_OVERLAY_' in wrapper
 assert 'timeout --foreground --signal=TERM --kill-after=300 18000' in (
     overlay_wrappers['attention-kernel-overlay-watchdog.sh']
+)
+semantic_wrappers = {
+    name: (script_directory / name).read_text(encoding='utf-8')
+    for name in (
+        'segment-stride-semantic-cleanup.sh',
+        'segment-stride-semantic-executor.sh',
+        'segment-stride-semantic-post-audit.sh',
+        'segment-stride-semantic-preflight.sh',
+        'segment-stride-semantic-watchdog.sh',
+    )
+}
+for wrapper in semantic_wrappers.values():
+    assert 'segment_stride_semantic_tool.py' in wrapper or (
+        'segment-stride-semantic-executor.sh' in wrapper
+    )
+    assert 'Z100L_SEGSTRIDE_SEMANTIC_' in wrapper
+assert 'timeout --foreground --signal=TERM --kill-after=300 14400' in (
+    semantic_wrappers['segment-stride-semantic-watchdog.sh']
+)
+assert segment_stride_semantic_tool.SegmentStrideSemanticConfig is (
+    SegmentStrideSemanticConfig
 )
 planned_attention = attention_kernel_probe.planned_cases()
 assert len(planned_attention) == 18
@@ -257,6 +312,7 @@ for wrapper in Path(sys.argv[1]).glob('*.sh'):
             or 'Z100L_DIFF' in source
             or 'Z100L_EAGER' in source
             or 'Z100L_ATTN' in source
+            or 'Z100L_SEGSTRIDE_SEMANTIC' in source
         )
 preflight_source = (Path(sys.argv[1]) / 'preflight.py').read_text(encoding='utf-8')
 assert "stat -c '%F:%a:%u" not in preflight_source

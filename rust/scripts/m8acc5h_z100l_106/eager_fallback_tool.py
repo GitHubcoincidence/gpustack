@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict
 
+from config import Config
 from eager_fallback_config import EagerFallbackConfig
 import differential_tool
 import preflight
@@ -15,8 +16,8 @@ import runtime_tool
 import support
 
 
-def plan_value(config: EagerFallbackConfig) -> Dict[str, Any]:
-    """Return the complete no-side-effect eager-attention plan."""
+def plan_value(config: Config) -> Dict[str, Any]:
+    """Return the complete no-side-effect vLLM semantic plan."""
     name = f'{config.container_prefix}-vllm'
     return {
         'authorization_stage': config.authorization_stage,
@@ -33,9 +34,14 @@ def plan_value(config: EagerFallbackConfig) -> Dict[str, Any]:
     }
 
 
-def execute(args: argparse.Namespace) -> int:
-    """Run the authorized eager-attention diagnostic and always clean up."""
-    config = EagerFallbackConfig()
+def execute_with_config(
+    args: argparse.Namespace,
+    config: Config,
+    result_name: str,
+    status_name: str,
+    phase_name: str,
+) -> int:
+    """Run one authorized vLLM semantic diagnostic and always clean up."""
     evidence = support.Evidence(args.evidence)
     state: Dict[str, Any] = {'window_entered': False}
     status = 'FAIL'
@@ -68,9 +74,9 @@ def execute(args: argparse.Namespace) -> int:
         runtime_tool.prepare_remote(config, evidence)
         failed_step = 'start_docker'
         runtime_tool.start_docker(config, evidence)
-        failed_step = 'eager_attention_vllm'
+        failed_step = phase_name
         result = differential_tool.run_vllm_phase(config, evidence)
-        evidence.json('eager-attention-result.json', result)
+        evidence.json(result_name, result)
         status = 'PASS'
         failed_step = 'none'
         exit_code = 0
@@ -105,14 +111,25 @@ def execute(args: argparse.Namespace) -> int:
             f'window_entered={int(state["window_entered"])}\n',
         )
         manifest_sha = evidence.seal()
-        print(f'eager_attention_status={status}')
+        print(f'{status_name}_status={status}')
         print(f'evidence={evidence.path}')
         print(f'manifest_sha256={manifest_sha}')
     return exit_code
 
 
+def execute(args: argparse.Namespace) -> int:
+    """Run eager attention with its fixed evidence identity."""
+    return execute_with_config(
+        args,
+        EagerFallbackConfig(),
+        'eager-attention-result.json',
+        'eager_attention',
+        'eager_attention_vllm',
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
-    """Build the explicit eager-attention command surface."""
+    """Build the explicit vLLM semantic command surface."""
     parser = argparse.ArgumentParser()
     subcommands = parser.add_subparsers(dest='command', required=True)
     subcommands.add_parser('plan')
