@@ -63,7 +63,7 @@ class Config:
             str(self.attention_overlay_target)
         ]
         self.attention_overlay_sha256 = (
-            '5fbfd29d073b1ffae82b8e2e30f35e6e102495bd671222cb046e3ccbf6dfb8f1'
+            '5cf25477fafd1db3d6375e4db3ec69d5e2ba6b1553b8f5e1aa90b71607de020c'
         )
         self.attention_overlay_patched_sha256 = (
             '8e58fb53faecc16716c13d73f8982337304eb07fffecd113cec2ce438374dfe0'

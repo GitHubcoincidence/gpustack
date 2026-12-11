@@ -9,8 +9,7 @@ diff --git a/vllm/v1/attention/ops/triton_unified_attention.py b/vllm/v1/attenti
      USE_MM_PREFIX: tl.constexpr,  # bool
      MAX_MM_RANGES: tl.constexpr,  # int
      mm_prefix_range_ptr,  # [num_seqs] - prefix length for each sequence
-@@ -1440,8 +1441,8 @@ def kernel_unified_attention_3d(
- 
+@@ -1441,7 +1442,7 @@ def kernel_unified_attention_3d(
      segm_output_offset = (
          query_offset_0[:, None].to(tl.int64)
 -        * (num_query_heads * NUM_SEGMENTS_PER_SEQ * HEAD_SIZE_PADDED)
@@ -31,14 +30,13 @@ diff --git a/vllm/v1/attention/ops/triton_unified_attention.py b/vllm/v1/attenti
          + segm_idx
      )
      tl.store(segm_max_ptr + segm_offset, M, mask=query_mask_0 & query_mask_1)
-@@ -1491,6 +1492,7 @@ def kernel_unified_attention_3d_mq2(
+@@ -1491,5 +1492,6 @@ def kernel_unified_attention_3d_mq2(
      BLOCK_M: tl.constexpr,
      BLOCK_Q: tl.constexpr,
      NUM_SEGMENTS_PER_SEQ: tl.constexpr,
 +    SEG_STRIDE: tl.constexpr,
  ):
      """S53 P1: single-CTA merged verify kernel (2 q-tiles, shared KV tiles).
- 
 @@ -1631,15 +1633,15 @@ def kernel_unified_attention_3d_mq2(
      segm_row_1 = query_pos_1
      segm_output_offset_0 = (
