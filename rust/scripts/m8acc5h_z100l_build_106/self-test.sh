@@ -57,7 +57,7 @@ assert config.attention_overlay_source_sha256 == (
     'a0ab1ecf6128b9091f6c1c7cf650758093bc6ed597bf6238d760f4a16bf5758a'
 )
 assert config.attention_overlay_sha256 == (
-    '5cf25477fafd1db3d6375e4db3ec69d5e2ba6b1553b8f5e1aa90b71607de020c'
+    '5b968f4cc3caf025a4d6b1656f9d6fe17fbb74357c7dd9c2c21ba71048c109a5'
 )
 assert config.attention_overlay_patched_sha256 == (
     '8e58fb53faecc16716c13d73f8982337304eb07fffecd113cec2ce438374dfe0'
