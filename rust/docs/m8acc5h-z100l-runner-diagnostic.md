@@ -168,3 +168,11 @@ DCU上的基础Transformers计算。
 加载、KV cache、其余vLLM算子和HTTP路径保持不变。下一诊断仅增加该变量并复用两项自然问题。如果通过，说明
 Triton unified-attention路径是差异的必要条件；如果仍失败，再检查sampling/logits或其他vLLM算子。直接切换
 `ROCM_ATTN`会改变KV cache布局，保留为后续独立诊断而不是本轮变量。
+
+formal a1已经完成上述单变量验证：同一镜像、模型、BF16、DCU0、提示和vLLM参数只增加该变量后，两项回答
+分别精确为`4`和`Paris`，没有后续乱码。由此接受“gfx906 Triton unified-attention是当前冻结栈语义分歧的
+必要条件”，但不把eager参考路径直接标为生产修复。该路径还必须验证长prompt、长decode、多轮连续请求、并发、
+显存和吞吐；若最终作为gfx906受限fallback，还应保持其他架构不受影响，并以新的不可变Runner身份重跑语义与
+Managed门。formal与post-audit manifest文件SHA-256分别为
+`7c6be99af17760dc9304e1a647319d2f83943f1365b82a0e9dd4d7e9f983c5a9`和
+`8926588f380cefeaf103446985c8e5ee14a89d861365d1286161cdec05d63753`。

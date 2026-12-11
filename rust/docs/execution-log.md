@@ -10843,3 +10843,24 @@
   dtype、DCU0、自然问题和vLLM参数不变，唯一新增变量为`VLLM_GFX906_ATTN_EAGER_FALLBACK=1`；106五段离线
   self-test为PASS，未启动Docker或访问DCU。当前停止点为`z100l_eager_attention_final_checkpoint_pending`；
   下一步提交本记录、同步106、运行新最终HEAD完整质量门及只读preflight，formal仍须新授权。
+
+### 2026-12-11：eager-attention单变量命中gfx906 unified-attention路径
+
+- 最终HEAD`e827b9873cbf33714f0bda6233ac8b0465267ff2`通过格式、Clippy、离线workspace check、216项Worker
+  单测、3项characterization、6项package contract以及两套M8工具self-test。只读preflight a1为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-eager-attention-preflight-20261211-a1`，
+  manifest文件SHA-256为`554ba4c66b7c9fdd5a920f8d0d3d19eb27a1ad79116f0ef53762b0d087ca9ce6`。
+- 用户确认单DCU0、无Server资源、唯一vLLM容器和watchdog回滚后执行formal a1。相对D427失败基线，唯一新增
+  环境变量为`VLLM_GFX906_ATTN_EAGER_FALLBACK=1`；vLLM health为200，模型列表只含冻结served name。
+  `What is 2 + 2?`精确返回`4`，法国首都问题精确返回`Paris`，没有附加token或乱码。formal结果为
+  `PASS/none/window_entered=true`，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-eager-attention-formal-20261211-a1`，
+  manifest文件SHA-256为`7c6be99af17760dc9304e1a647319d2f83943f1365b82a0e9dd4d7e9f983c5a9`。
+- 执行器自动清理完成，一次性授权文件已删除。独立post-audit为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-eager-attention-post-audit-20261211-a1`，
+  manifest文件SHA-256为`8926588f380cefeaf103446985c8e5ee14a89d861365d1286161cdec05d63753`；目标容器、隔离
+  daemon、进程、23265端口、mount与临时目录归零，主Docker和两张DCU恢复preflight基线。
+- 该A/B结果证明gfx906 Triton unified-attention是冻结栈出现语义分歧的必要条件，模型、tokenizer、基础
+  Transformers BF16和其余保持不变的vLLM路径能够生成正确短答案。eager fallback仍只作诊断旁路，尚未验证
+  长上下文、连续解码、并发、吞吐和显存，不直接注入Rust Worker生产路径。当前停止点为
+  `z100l_unified_attention_fix_design_pending`；在确定修复或受限fallback验收方案前，Managed attempt 6继续禁止。

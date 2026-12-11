@@ -2805,3 +2805,15 @@ BF16、DCU0和自然问题，只增加该变量的vLLM-only诊断；暂不切换
 计划断言固定镜像/模型/DCU0，环境相对失败基线只增加`VLLM_GFX906_ATTN_EAGER_FALLBACK=1`；106五段离线
 self-test为PASS，未启动容器或访问DCU。当前状态为`z100l_eager_attention_final_checkpoint_pending`；治理
 提交后须在新最终HEAD运行完整质量门和只读preflight，真实vLLM/DCU0窗口仍需新的明确一次性授权。
+
+最终HEAD`e827b9873cbf33714f0bda6233ac8b0465267ff2`通过完整质量门，eager-attention只读preflight a1
+PASS，manifest文件SHA-256为`554ba4c66b7c9fdd5a920f8d0d3d19eb27a1ad79116f0ef53762b0d087ca9ce6`。
+获授权的formal a1只增加`VLLM_GFX906_ATTN_EAGER_FALLBACK=1`，两项冻结自然问题分别精确返回`4`和
+`Paris`，formal manifest文件SHA-256为`7c6be99af17760dc9304e1a647319d2f83943f1365b82a0e9dd4d7e9f983c5a9`。
+独立post-audit PASS，manifest文件SHA-256为`8926588f380cefeaf103446985c8e5ee14a89d861365d1286161cdec05d63753`，
+授权退休且现场恢复基线。
+
+D428把下一状态更新为`z100l_unified_attention_fix_design_pending`。本次结果完成根因路径定位，但不把诊断
+fallback直接当作生产修复。下一步须在“修复gfx906 Triton unified-attention”与“仅gfx906启用树内eager
+fallback”之间形成验收方案；至少覆盖多轮连续解码、不同prompt/output长度、长上下文、并发、显存与吞吐，
+并重新运行独立Runner语义门。只有候选方案通过且进入不可变Runner身份后，才重启Managed attempt 6。
