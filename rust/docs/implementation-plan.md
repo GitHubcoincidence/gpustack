@@ -2964,3 +2964,18 @@ formal a2完成全部18项且自动cleanup成功。数值为17项通过、1项�
 3. 是否需要在主Docker维护窗口重跑同一矩阵以取得完整PASS post-audit。
 
 在上述决定冻结前，不进入自然问题语义门，不调整容差，也不执行Managed attempt 6。
+
+用户已接受D436：Segment-stride阶段按目标decode范围验收通过，真实矩阵结果继续记为17/18，不改写为18/18。
+主Docker外部漂移对象经用户确认后按精确ID、无force删除；cleanup证据和reconciled post-audit均PASS，主Docker、
+两张DCU及实验运行时全部恢复preflight基线。
+
+当前状态为`z100l_segstride1_attention_decode_fix_accepted`。下一门更新为：
+
+1. 复用新镜像与D427的两项自然问题，确认修复后的Triton unified-attention无需eager fallback即可精确返回
+   `4`和`Paris`；
+2. 新入口使用独立stage、容器、路径和证据目录，保持BF16、DCU0、模型、vLLM参数与历史自然问题基线一致；
+3. 先完成无设备工具自测与最终HEAD只读preflight，再等待新的真实DCU授权；
+4. 自然语义门通过后，才讨论Rust Worker Managed attempt 6和Runner选择接线；
+5. FP16 2D prefill单元素误差另列诊断，不得通过放宽既有容差处理。
+
+D436只解锁自然问题工具设计与只读准备，不授权启动模型容器，也不自动授权Managed。

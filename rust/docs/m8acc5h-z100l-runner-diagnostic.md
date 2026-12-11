@@ -318,3 +318,13 @@ formal自动cleanup成功，实验专用运行根、容器、daemon、进程和m
 仍因主Docker集合漂移返回FAIL：formal期间另一个操作创建并启动官方v2.2.3的`gpustack-worker`，同时增加两个
 GPUStack镜像。实验隔离daemon没有写入主Docker，本项目不删除这些外部对象。故矩阵JSON可作为数值证据，
 但整个formal在冻结的恢复门下仍是`ready_for_review`而不是`accepted`。
+
+### 9.6 用户裁决与恢复复核
+
+用户确认主Docker新增对象由其主动下载，允许按精确ID删除，并接受Segment-stride阶段验收通过。删除前验证
+容器已退出、无设备映射且是两个镜像的唯一相关引用；删除未使用force。清理后主Docker快照恢复到preflight
+基线，新的reconciled post-audit同时确认实验运行时归零、两张DCU空闲和候选隔离缓存完整。
+
+接受结论不篡改矩阵：它是“16/16目标decode通过，Segment stride修复成立”，不是“18/18全部通过”。
+FP16 2D prefill的单元素误差保留为独立问题。下一阶段用同一Qwen2.5-0.5B、BF16、DCU0、vLLM参数和两项
+自然问题验证新镜像在不开启eager fallback时能否恢复`4`和`Paris`；该执行需要新的preflight和授权。

@@ -11067,3 +11067,25 @@
 - 当前停止点为`z100l_segstride1_attention_kernel_result_ready_for_review_with_external_drift`。下一步须共同
   决定是否接受“decode stride修复成立”并把FP16 prefill作为独立精度问题，或坚持18/18后先分析prefill；
   任何重跑、容差修改、自然问题语义门和Managed attempt 6均未获授权。
+
+### 2026-12-11：接受Segment-stride decode修复并恢复主Docker基线
+
+- 用户确认formal期间新增的主Docker容器和两个镜像由其主动下载，不属于本实验影响，明确同意删除并接受本阶段
+  验收通过。删除前再次验证唯一容器ID、名称`/gpustack-worker`、`exited`状态、v2.2.3镜像ID、空设备列表，
+  并确认两个镜像没有运行容器使用、v2.2.2无任何容器引用、v2.2.3只被该唯一容器引用。
+- 清理没有使用`--force`，按精确ID删除一个容器和两个镜像，随后确认三者均不存在，主Docker容器/镜像快照
+  与preflight a2逐字节一致。受保护证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-segstride1-external-main-docker-cleanup-20261211-a2`，
+  manifest文件SHA-256为`ffcf404d96937e0236ca6892928e095ca6ca630041356ebb37388ab932b63272`；
+  4项清单全部复算通过。
+- 原post-audit FAIL证据保持不可变。新增reconciled post-audit为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-segstride1-attention-kernel-post-audit-20261211-a2-reconciled`，
+  manifest文件SHA-256为`21f82a0acc9302a2514da21c90806f396bdabcf61f5d7686cfec0c535c46f9d0`；
+  7项清单复算通过。主Docker恢复preflight身份，实验运行根、进程、端口、mount和容器归零，两张DCU为
+  `0% / Normal`，固定候选镜像缓存保持完整。
+- D436按用户裁决接受Segment-stride decode修复：目标16个decode case全部通过且消除了D430定位的布局错位；
+  `prefill-float16-2d`的单元素轻微越界属于未修改2D路径的独立精度问题，不否定本次decode修复，但仍保留
+  真实17/18结果和原始容差，不宣称18/18通过。
+- 当前状态为`z100l_segstride1_attention_decode_fix_accepted`。下一项允许工作是设计并执行新镜像的自然问题
+  语义复核；FP16 2D prefill可作为独立诊断并行规划。自然语义真实DCU执行仍须最终HEAD只读preflight和新的
+  一次性授权，Managed attempt 6仍不得直接运行。
