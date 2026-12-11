@@ -11036,3 +11036,34 @@
 - 当前停止点为`z100l_segstride1_attention_kernel_repaired_final_preflight_pending`。旧preflight、授权和formal
   均不得复用；下一步只能在包含本记录的新最终HEAD重新执行只读preflight。通过后仍须用户给出新的DCU0
   formal授权，Managed attempt 6继续禁止。
+
+### 2026-12-11：Overlay矩阵消除全部decode错位，但严格formal尚未验收
+
+- 最终HEAD`3e86aa14deccf7b06703ce79c9777e9cd68f03b9`在106通过compileall、全部Shell语法、Z100L
+  5/5 self-test和干净工作树门。只读preflight a2为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-segstride1-attention-kernel-preflight-20261211-a2`，
+  manifest文件SHA-256为`8374bac4d0751ec5b50a979f5201e32644a5709a1b141410ab5a03438721ad03`；
+  14项清单全部复算通过，两张DCU均为空闲，镜像、artifact、模型清单和新短运行根满足门禁。
+- 用户重新授权后，formal a2成功越过`start_docker`并完成18/18项，每项3次输出确定，所有NaN/Inf均为0，
+  error case为0。唯一容器为非privileged、`network=none`、无DeviceRequests，只映射DCU0的KFD、MKFD、
+  `card1`和`renderD128`，不挂载模型，不创建Server资源；DCU1未映射。
+- 数值分类为17项通过、1项不匹配。BF16 prefill通过；KV 44/128/512/2048下BF16和FP16的默认segment与
+  单segment共16个decode case全部满足原冻结容差，证明D430定位的物理stride错位已经被Overlay消除。
+  唯一不匹配仍是旧矩阵已经观察到的`prefill-float16-2d`：三次均只有索引`[2,6,13]`的一个元素越界，
+  最大绝对误差`0.001953125`，而冻结FP16门为`atol=rtol=0.001`。不得在看到结果后放宽容差。
+- formal执行器和自动cleanup为PASS，授权文件已退休。正式证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-segstride1-attention-kernel-formal-20261211-a2`，
+  manifest文件SHA-256为`6f1a81fe4efc27cf542898444db8a7b5bc54dff89048f7307ab68880d8ef656b`；
+  47项清单全部独立复算通过。
+- 独立post-audit的实验专用恢复项通过：data/run root、目标进程、mount和容器均归零，两张DCU恢复
+  `0% / Normal`。但整体结果为FAIL，因为formal窗口内主Docker被并发新增一个已退出的
+  `/gpustack-worker`容器和两个GPUStack v2.2.2/v2.2.3镜像，违反“主Docker集合前后恒等”冻结门。该容器
+  ID为`df179741...f74e89`，创建于16:50:54，使用官方v2.2.3镜像且设备列表为空；主Docker事件明确记录
+  create/start。实验使用独立`/run/gs-z1-ak-s1/docker.sock`，不会创建这些对象；本项目没有停止或删除它们。
+- post-audit证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-segstride1-attention-kernel-post-audit-20261211-a2`，
+  manifest文件SHA-256为`e617bdaea3b22303d11425c6e8ade7e9728a16980f34e5a958dd129ce1025a57`；
+  8项清单复算通过。该外部漂移不改写18项数值观察，但阻止把整个formal标记为accepted。
+- 当前停止点为`z100l_segstride1_attention_kernel_result_ready_for_review_with_external_drift`。下一步须共同
+  决定是否接受“decode stride修复成立”并把FP16 prefill作为独立精度问题，或坚持18/18后先分析prefill；
+  任何重跑、容差修改、自然问题语义门和Managed attempt 6均未获授权。

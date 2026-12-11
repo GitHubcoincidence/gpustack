@@ -2947,3 +2947,20 @@ Z100L 5/5 self-test、compileall和Shell语法门；18项矩阵、镜像、artif
 5. 新formal完成后独立验证矩阵清单、数值分类、DCU1空闲和post-audit，再由用户审阅是否进入自然语义门。
 
 旧preflight、授权、formal与cleanup证据只用于解释失败，均不得提升为新attempt输入；Managed attempt 6继续禁止。
+
+修复后最终HEAD`3e86aa14deccf7b06703ce79c9777e9cd68f03b9`的只读preflight a2为PASS，用户授权的
+formal a2完成全部18项且自动cleanup成功。数值为17项通过、1项不匹配：D430目标范围内的16个decode case
+在BF16/FP16、默认/单segment和四种KV长度下全部通过；仅历史上已经轻微越界的FP16 2D prefill仍有一个元素
+超过`0.001`容差，最大绝对误差为`0.001953125`。所有case三次确定、无NaN/Inf、无执行错误。
+
+独立post-audit确认本实验容器、daemon、进程、mount、运行根和DCU使用全部恢复，但因为formal期间其他操作在
+主Docker创建了一个`gpustack-worker`容器并增加两个GPUStack镜像，主Docker集合恒等门为FAIL。外部对象保留，
+不由本项目清理；该漂移不改变隔离容器内的矩阵JSON，但使本次整体formal不能直接标为accepted。
+
+当前状态为`z100l_segstride1_attention_kernel_result_ready_for_review_with_external_drift`。下一步只允许评审：
+
+1. 是否把16/16 decode通过接受为Segment stride修复的直接证据；
+2. 是否把FP16 prefill单元素越界拆为独立精度诊断，继续保持原容差；
+3. 是否需要在主Docker维护窗口重跑同一矩阵以取得完整PASS post-audit。
+
+在上述决定冻结前，不进入自然问题语义门，不调整容差，也不执行Managed attempt 6。

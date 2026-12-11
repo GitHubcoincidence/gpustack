@@ -302,3 +302,19 @@ D435将Overlay阶段运行根缩短为`/run/gs-z1-ak-s1`，并要求测试验证
 cleanup仍只处理精确owner和固定规范路径，但会先探测daemon；socket存在而daemon不可响应时记录该状态并继续
 安全收敛目录。该变化不触及镜像、kernel源码、探针、矩阵或数值阈值。下一次formal必须先在新的最终HEAD运行
 全新只读preflight，并取得新的用户授权。
+
+### 9.5 修复后矩阵结果与外部审计漂移
+
+修复后formal a2完成18/18项，每项3次输出确定，无NaN、Inf或子进程错误。结果为17项满足冻结容差、1项
+不满足：所有16个decode case全部通过，包括此前在KV 44、128、512下稳定失败的BF16/FP16默认segment；
+KV 2048及全部单segment对照也继续通过。这直接支持`SEG_STRIDE`修复消除了decode writer/reducer物理布局
+错位。
+
+唯一不匹配是`prefill-float16-2d`，与修复前观察一致：只有一个元素越过`atol=rtol=0.001`，最大绝对误差
+`0.001953125`，首错索引`[2,6,13]`。该2D路径不使用本次修改的3D segment writer，不能通过放宽容差把
+18/18补齐；应作为独立数值精度问题评审。
+
+formal自动cleanup成功，实验专用运行根、容器、daemon、进程和mount归零，两张DCU恢复空闲。独立post-audit
+仍因主Docker集合漂移返回FAIL：formal期间另一个操作创建并启动官方v2.2.3的`gpustack-worker`，同时增加两个
+GPUStack镜像。实验隔离daemon没有写入主Docker，本项目不删除这些外部对象。故矩阵JSON可作为数值证据，
+但整个formal在冻结的恢复门下仍是`ready_for_review`而不是`accepted`。
