@@ -486,7 +486,7 @@ for expected in (
         f'  docker --host unix://{config.remote_docker_socket} info '
         '>/dev/null 2>&1; then'
     ),
-    f'stale_or_inactive_docker_socket=%s\\n {config.remote_docker_socket}',
+    'stale_or_inactive_docker_socket=%s',
     f'--host=unix://{config.remote_docker_socket}',
     f'--data-root={config.remote_docker_data}',
     f'--exec-root={config.remote_docker_exec}',
