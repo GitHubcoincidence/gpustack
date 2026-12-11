@@ -468,7 +468,6 @@ assert 'hy-smi' not in script
 assert 'accelerator_gate=not-required-build-has-zero-device-mappings' in script
 assert 'torch_wheel_bytes=' in script
 assert 'vendor_triton_wheel_bytes=' in script
-assert 'grep gzip patch python3' in script
 assert 'timeout 300 docker manifest inspect' in script
 assert '--connect-timeout 30 --max-time 180 --retry 2' in script
 result = subprocess.run(
@@ -508,6 +507,8 @@ for script in (preflight, build, cleanup, post_success, post_failure):
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+assert 'grep gzip patch python3' in preflight
 
 orchestrator = open(f'{sys.argv[1]}/source_build.py', encoding='utf-8').read()
 assert 'source_build_authorization_stage' in orchestrator
