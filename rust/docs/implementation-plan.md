@@ -3100,3 +3100,20 @@ watchdog补救cleanup未触发。
 当前状态为`z100l_segstride1_managed_attempt6_result_ready_for_review`。下一步只允许用户审阅本次Managed
 结果；接受后才把海光单DCU显式Runner Managed能力标记为accepted，并另行冻结Runner自动catalog选择阶段。
 本次结果不覆盖自动选择、镜像分发、多DCU、其他海光型号或FP16 2D prefill精度问题。
+
+### 常驻海光联调节点
+
+用户已接受Managed attempt 6，并要求在Runner自动选择设计前先把海光Rust Worker常驻注册到106。该节点是
+开发联调设施，不是新的formal attempt：长期Cluster固定为`hygon-z100l-cluster`（ID 14），Worker固定为
+`hygon-z100l-worker`（ID 431），Worker API与metrics分别为`192.168.10.15:22150/22151`。
+
+常驻链路使用四个systemd单元：106的`gpustack-z100l-tunnel.service`负责反向Unix Socket；海光的
+`gpustack-z100l-docker.service`使用受保护的独立data-root，`gpustack-z100l-server-proxy.service`只在
+127.0.0.1:28091暴露Server代理，`gpustack-z100l-worker.service`运行统一`worker run`。注册token只保存在海光
+`/etc/gpustack-rust-z100l/registration-token`的0600 root文件中。当前四个unit均enabled/active，106可直连
+health、ready和metrics，Server状态为ready；隔离Docker没有容器，两张DCU保持idle。
+
+当前状态为`hygon_z100l_persistent_worker_active`。下一阶段可以讨论并冻结Runner自动选择设计；在该能力实现前，
+模型部署仍须显式指定镜像ID
+`sha256:6753bb55fa3528bd68a783c0c636a5c2ad62671b89c596c57af578a9ec420df0`。常驻节点不得被解释为自动选择、
+镜像分发或多DCU能力已经通过。

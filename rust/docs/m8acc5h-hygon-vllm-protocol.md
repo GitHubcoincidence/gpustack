@@ -152,3 +152,21 @@ Docker无漂移，固定Runner缓存保留；授权文件已退役，watchdog补
 
 技术状态为`ready_for_review`。本协议没有把结果扩张到Runner自动catalog选择、多DCU、镜像分发或其他
 型号；这些能力仍须独立设计和验收。
+
+## 常驻联调节点（非正式验收）
+
+用户接受上述Managed结果后，为后续Runner自动选择开发建立一个长期联调节点。106系统级
+`gpustack-z100l-tunnel.service`以`wujiaxing`身份维持
+`海光 /run/gpustack-rust-z100l/server-forward.sock -> 106 127.0.0.1:18091`；海光的
+`gpustack-z100l-server-proxy.service`只把该Socket暴露到127.0.0.1:28091。该拓扑不会改变106的Server监听，
+也不会影响其他Worker注册。
+
+海光`gpustack-z100l-docker.service`使用
+`/data/gpustack-rust-worker/image-cache/dtk26.04-z100l-source-build/docker-data`作为独立data-root，socket为
+`/run/gpustack-rust-z100l/docker.sock`；主Docker不参与。`gpustack-z100l-worker.service`运行统一
+`worker run`，稳定目录分别为`/opt/gpustack-rust-z100l`、`/etc/gpustack-rust-z100l`、
+`/var/lib/gpustack-rust-z100l`和`/var/log/gpustack-rust-z100l`。Cluster token只存在0600 root文件中。
+
+当前Cluster 14与Worker 431均为长期资源，Worker状态为ready，两个Z100L设备已上报；建立节点后隔离Docker
+容器数为0且两张DCU保持idle。该节点用于前端观察和显式镜像联调，不产生新的formal结论。在Runner自动选择
+实现前，Model必须显式携带已验收镜像ID；镜像拉取、分发、多DCU和其他海光型号仍不在本节能力范围内。

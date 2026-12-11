@@ -11217,3 +11217,25 @@
   两张DCU恢复idle，实验资源、进程、端口、目录和mount归零，主Docker与preflight基线一致，固定Runner缓存保留。
 - 一次性授权已按精确路径退役；watchdog补救cleanup未触发。四份manifest均独立复算通过。当前状态为
   `z100l_segstride1_managed_attempt6_result_ready_for_review`；下一步仅为用户审阅，不自动开始Runner选择实现。
+
+### 2026-12-12：接受Managed attempt 6并建立常驻海光联调Worker
+
+- 用户接受D441的Managed attempt 6结果，D442把显式修复镜像、单DCU0和完整Managed生命周期更新为
+  `accepted`；Runner自动选择、镜像分发、多DCU和其他型号仍在范围外。
+- 106在干净HEAD`145d479b2dca8c3e3f598e962522396e6e69f4b1`构建release Worker，二进制SHA-256为
+  `6f9d89699b99945dcc6dc6abbe113d0c44937d60cdf50431f9552c917d0def6c`，嵌入commit为`145d479b2dca`；
+  loopback代理SHA-256为`9fc0bf18b60e223832f465756db81c7e58e04cd3a42414e9f9eab92783fed310`。
+- 106安装并启用系统级`gpustack-z100l-tunnel.service`；海光安装并启用
+  `gpustack-z100l-docker.service`、`gpustack-z100l-server-proxy.service`和
+  `gpustack-z100l-worker.service`。四个unit最终均为`enabled/active`。
+- 新建长期Cluster `hygon-z100l-cluster`（ID 14），registration token通过SSH标准输入写入海光
+  `/etc/gpustack-rust-z100l/registration-token`，元数据为`600:root:root:1:58`，内容没有进入argv、日志、
+  聊天或Git。第一次远端`bash -c`尝试因SSH参数重新分词只打印环境变量，未输出任何secret；在启动Worker前
+  已改用`ssh -T ... bash -s`重新安装并验证文件元数据。
+- Worker `hygon-z100l-worker`注册为ID 431，归属Cluster 14，Server状态为`ready`，地址为
+  `192.168.10.15:22150`，metrics为22151，两个设备均上报`vendor=hygon/type=dtk`。106到health、ready、
+  metrics均返回200。
+- 隔离Docker核对固定镜像ID、linux/amd64和展开大小87,540,465,213字节；最终容器数为0，两张DCU均为
+  `0% / Normal`。因此常驻注册没有启动模型或占用设备。
+- 当前停止点为`hygon_z100l_persistent_worker_active`。用户可在前端刷新查看节点；自动选择实现前，部署模型
+  必须显式填写固定镜像ID。下一许可动作是讨论并冻结Runner自动选择阶段，不把本次常驻运行当作formal证据。
