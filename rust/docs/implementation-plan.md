@@ -2862,3 +2862,20 @@ formal a1完成18/18项且清理、post-audit通过；formal与post-audit manife
 
 当前状态为`z100l_attention_segment_stride_fix_implementation_pending`。本阶段不得把诊断用
 `VLLM_GFX906_ATTN_EAGER_FALLBACK=1`提升为Worker默认值，也不得直接执行Managed attempt 6。
+
+D430的最小实现已经完成。标准3D writer和mq2 writer新增物理`SEG_STRIDE`，三类临时张量地址全部使用
+容量步长，两个launch点传入各自缓冲区的真实第三维；reducer和活动segment计算保持不变。源码overlay以
+原文件、patch、结果文件三项SHA-256失败关闭，并作为已有源码Runner之上的后置Docker层交付，不重复编译
+Triton、vLLM扩展或NumPy兼容层。
+
+离线回归与Hygon GNU patch 2.7.6真实工具验证均通过，原源码仓库保持clean。当前状态更新为
+`z100l_attention_overlay_tooling_ready_final_preflight_pending`，后续门顺序为：
+
+1. 提交本治理记录，形成新的最终Git HEAD；
+2. 在106同步最终HEAD，复核7组源码构建自测、5组Z100L诊断自测和远端零残留；
+3. 用全新证据目录运行只读source-build preflight，冻结最终HEAD、三重overlay哈希、旧缓存和主Docker基线；
+4. preflight通过后停止，等待用户对零设备、离线、后置薄层构建窗口的独立一次性授权；
+5. 构建成功后只接受新的不可变镜像身份和完整post-audit，不直接宣称DCU正确；
+6. 以新镜像、同一18项矩阵取得新的DCU0授权并重跑正式差分；矩阵全部通过后才进入自然问题语义门和Managed。
+
+本检查点不授权第3步以后的任何可变操作；Managed attempt 6继续禁止。

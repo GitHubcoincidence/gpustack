@@ -10912,3 +10912,27 @@
 - 当前停止点为`z100l_attention_segment_stride_fix_implementation_pending`。下一步只实现受哈希保护的最小
   vLLM源码overlay、离线正反回归和构建计划；不得向Rust Worker注入eager fallback，不得直接重跑Managed
   attempt 6。新的DCU正式差分仍须最终HEAD只读preflight和新的一次性授权。
+
+### 2026-12-11：实现三哈希绑定的attention segment stride overlay
+
+- 产品提交`7f1dad8d`实现两个3D writer的物理`SEG_STRIDE`参数与六组工作区偏移替换，并在标准3D和mq2
+  两个launch点传入缓冲区真实第三维。`NUM_SEGMENTS_PER_SEQ`继续只控制活动segment；reducer、segment策略、
+  Rust Worker环境和eager fallback均未修改。后续提交`17764d90`、`51a141d9`和`de830e28`只修正overlay文本
+  规范、测试位置与GNU patch对上游尾随空格的兼容性，不改变应用后源码SHA-256。
+- overlay三重身份固定为：原始目标文件`a0ab1ecf6128b9091f6c1c7cf650758093bc6ed597bf6238d760f4a16bf5758a`，
+  overlay `5b968f4cc3caf025a4d6b1656f9d6fe17fbb74357c7dd9c2c21ba71048c109a5`，应用后目标文件
+  `8e58fb53faecc16716c13d73f8982337304eb07fffecd113cec2ce438374dfe0`。构建计划把新源码作为后置薄层，
+  镜像标签改为`gpustack/z100l-vllm:gfx906-ea1623ed-segstride1`，不会重新编译既有重型扩展。
+- 离线地址回归覆盖`active=16/capacity=256`时旧writer与reducer从非零token/head开始错位、新公式一致，
+  `active=capacity=256`行为不变，以及mq2两行都按相同物理容量跨行。overlay明确不修改`reduce_segments`，
+  自测同时要求两个writer参数和两个launch实参完整存在。
+- Hygon节点上的GNU patch 2.7.6在固定源码的临时副本以`--fuzz=0`完成dry-run和真实应用，应用后哈希精确
+  等于冻结值；原始源码HEAD仍为`ea1623ed98d4b08d25b0154c54e5d81e3a126cdc`、目标文件哈希未变、工作树
+  clean。验证临时文件、reject和临时目录均已删除。
+- 106在最终实现提交上通过源码构建工具7/7自测、既有Z100L诊断工具5/5自测、Python compileall和
+  `git diff --check`；本机Black、Flake8和overlay身份/范围检查通过。`uv run pre-commit`因Windows执行环境
+  返回“不受信任的装入点”而未启动，随后使用可用的独立格式/静态门完成校验；106没有安装Black和ShellCheck，
+  因此没有把缺少工具误写为代码失败。
+- 当前停止点为`z100l_attention_overlay_tooling_ready_final_preflight_pending`。本阶段没有启动Docker、构建
+  镜像、访问DCU或创建Server资源。下一步须先提交本治理检查点并在新的最终HEAD运行只读source-build
+  preflight；离线薄层构建仍需要单独的一次性授权，18项DCU差分和Managed attempt 6均继续禁止。

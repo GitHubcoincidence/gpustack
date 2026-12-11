@@ -228,3 +228,24 @@ preflight、formal和post-audit manifest文件SHA-256依次为
 `e80a10ab11b0df621c4790f23188e68ccf64cb9bfbf35f205cce061416f39a0e`和
 `2f8d32bbea7b510438c5ecb211c5f9824b2463bce1cfcd8d5797483de5ac3f2d`。当前停止点为
 `z100l_attention_segment_stride_fix_implementation_pending`；Managed attempt 6继续禁止运行。
+
+## 9. Segment stride修复的源码交付
+
+最小修复只改变两个Triton writer及其launch参数：writer把工作区物理第三维作为`SEG_STRIDE`，活动
+`NUM_SEGMENTS_PER_SEQ`不再参与跨token/head的物理步长。`reduce_segments`继续使用真实tensor第三维，
+segment数量策略、eager fallback和Rust Worker均不变。
+
+源码交付采用三哈希绑定：
+
+- 固定源码目标文件：`a0ab1ecf6128b9091f6c1c7cf650758093bc6ed597bf6238d760f4a16bf5758a`；
+- 零上下文overlay：`5b968f4cc3caf025a4d6b1656f9d6fe17fbb74357c7dd9c2c21ba71048c109a5`；
+- 应用后目标文件：`8e58fb53faecc16716c13d73f8982337304eb07fffecd113cec2ce438374dfe0`。
+
+零上下文仅消除上游尾随空格对GNU patch上下文匹配的干扰，不放宽目标身份：应用前必须完整匹配原文件哈希，
+应用时必须`--fuzz=0`，应用后必须完整匹配结果哈希。Hygon的GNU patch 2.7.6已在临时副本验证该链条，原始
+源码工作树未被修改。
+
+构建计划在既有扩展、text-only shim和CLI层之后复制应用后的目标文件，因此不重新编译C++扩展或Triton wheel；
+候选镜像名为`gpustack/z100l-vllm:gfx906-ea1623ed-segstride1`，并携带overlay SHA label。该实现目前只达到
+`tooling_ready`，尚未构建镜像、运行DCU或证明18项矩阵通过。下一步先在最终治理HEAD执行只读preflight；
+任何零设备构建、DCU正式差分或Managed运行仍须各自独立授权。
