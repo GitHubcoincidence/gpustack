@@ -26,10 +26,13 @@ import sys
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, sys.argv[1])
+from attention_kernel_config import AttentionKernelConfig
 from config import Config
 from cpu_reference_config import CpuReferenceConfig
 from differential_config import DifferentialConfig
 from eager_fallback_config import EagerFallbackConfig
+import attention_kernel_probe
+import attention_kernel_tool
 import cpu_reference_probe
 import cpu_reference_tool
 import differential_tool
@@ -40,10 +43,12 @@ import runtime_tool
 import support
 
 config = Config()
+attention_config = AttentionKernelConfig()
 cpu_config = CpuReferenceConfig()
 diff_config = DifferentialConfig()
 eager_config = EagerFallbackConfig()
 plan = runtime_tool.plan_value(config)
+attention_plan = attention_kernel_tool.plan_value(attention_config)
 cpu_plan = cpu_reference_tool.plan_value(cpu_config)
 diff_plan = differential_tool.plan_value(diff_config)
 eager_plan = eager_fallback_tool.plan_value(eager_config)
@@ -113,6 +118,54 @@ assert eager_plan['image_id'] == config.image_id
 assert eager_plan['model_path'] == str(config.model_path)
 for path in eager_config.device_paths:
     assert f'{path}:{path}:rwm' in eager_plan['container_arguments']
+assert attention_config.preflight_stage.endswith('attention-kernel-preflight')
+assert attention_config.authorization_stage.endswith('attention-kernel-window')
+assert attention_config.result_stage.endswith('attention-kernel-differential')
+assert attention_plan['image_id'] == config.image_id
+assert attention_plan['network'] == 'none'
+assert attention_plan['model_mount'] is False
+assert attention_plan['server_resources'] is False
+assert str(config.model_path) not in attention_plan['container_arguments']
+assert attention_plan['matrix'] == {
+    'block_size': 16,
+    'decode_kv_lengths': [44, 128, 512, 2048],
+    'dtypes': ['bfloat16', 'float16'],
+    'head_size': 64,
+    'kv_heads': 2,
+    'prefill_query_length': 43,
+    'query_heads': 14,
+    'runs_per_case': 3,
+    'seed': 20261211,
+    'tolerances': {
+        'bfloat16': {'atol': 0.03, 'rtol': 0.03},
+        'float16': {'atol': 0.001, 'rtol': 0.001},
+    },
+}
+planned_attention = attention_kernel_probe.planned_cases()
+assert len(planned_attention) == 18
+assert planned_attention[0]['id'] == 'prefill-bfloat16-2d'
+assert planned_attention[-1]['id'] == 'decode-float16-kv2048-one-segment'
+fake_attention_record = {
+    'cases': [
+        {
+            'case_id': case['id'],
+            'deterministic': True,
+            'runs': [{'within_tolerance': True}] * 3,
+            'status': 'comparison',
+        }
+        for case in planned_attention
+    ],
+    'summary': {'planned_cases': len(planned_attention)},
+}
+attention_kernel_tool.validate_probe_record(fake_attention_record)
+try:
+    attention_kernel_tool.validate_probe_record(
+        {**fake_attention_record, 'cases': fake_attention_record['cases'][:-1]}
+    )
+except support.GateError:
+    pass
+else:
+    raise SystemExit('attention probe accepted an incomplete case matrix')
 natural_prompt_probe.validate_cases(
     [
         {'id': 'arithmetic', 'content': '4'},
@@ -146,6 +199,7 @@ for wrapper in Path(sys.argv[1]).glob('*.sh'):
             or 'Z100L_CPU' in source
             or 'Z100L_DIFF' in source
             or 'Z100L_EAGER' in source
+            or 'Z100L_ATTN' in source
         )
 preflight_source = (Path(sys.argv[1]) / 'preflight.py').read_text(encoding='utf-8')
 assert "stat -c '%F:%a:%u" not in preflight_source
