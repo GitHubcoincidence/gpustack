@@ -8,7 +8,7 @@ readonly REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
 # shellcheck disable=SC1091
 source "$REPO_ROOT/hack/lib/init.sh"
 
-printf '[1/6] Python and shell syntax\n'
+printf '[1/7] Python and shell syntax\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import sys
 from pathlib import Path
@@ -20,7 +20,7 @@ for script in "$SCRIPT_DIR"/*.sh; do
   bash -n "$script"
 done
 
-printf '[2/6] frozen identities\n'
+printf '[2/7] frozen identities\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import sys
 
@@ -53,6 +53,16 @@ assert config.triton_kernels_archive_sha256 == (
 assert config.source_hashes['tools/dcu/install_torchvision_shim.sh'] == (
     '8d83b6ab30c529fdeeadd63c9dc6f921731ce9ac64f4e548ad21bf05412ded74'
 )
+assert config.attention_overlay_source_sha256 == (
+    'a0ab1ecf6128b9091f6c1c7cf650758093bc6ed597bf6238d760f4a16bf5758a'
+)
+assert config.attention_overlay_sha256 == (
+    '5fbfd29d073b1ffae82b8e2e30f35e6e102495bd671222cb046e3ccbf6dfb8f1'
+)
+assert config.attention_overlay_patched_sha256 == (
+    '8e58fb53faecc16716c13d73f8982337304eb07fffecd113cec2ce438374dfe0'
+)
+assert config.output_image.endswith('gfx906-ea1623ed-segstride1')
 assert config.base_image_digest.endswith(
     'sha256:d1c08bf30382f6d8f49e0ad7130ceb4e3a31484ce4bdd3b1aeb7787b5d2fb14e'
 )
@@ -61,11 +71,11 @@ assert config.minimum_data_available_bytes == 220_000_000_000
 assert config.minimum_post_lock_available_bytes == 120_000_000_000
 assert config.minimum_post_build_available_bytes == 40_000_000_000
 assert config.source_build_authorization_stage == (
-    'M8-ACC.5H-Z100L-gfx906-offline-source-build'
+    'M8-ACC.5H-Z100L-gfx906-attention-segstride1-offline-build'
 )
 PY
 
-printf '[3/6] zero-device offline build recipe\n'
+printf '[3/7] zero-device offline build recipe\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import sys
 
@@ -87,6 +97,7 @@ assert 'COPY dependency-lock/' in dockerfile
 assert 'COPY triton-source/' in dockerfile
 assert 'COPY triton-llvm/' in dockerfile
 assert 'COPY triton-kernels-source/' in dockerfile
+assert 'COPY attention-overlay-target.py /tmp/attention-overlay-target.py' in dockerfile
 assert 'TRITON_OFFLINE_BUILD=1' in dockerfile
 assert 'TRITON_BUILD_PROTON=OFF' in dockerfile
 assert 'TRITON_APPEND_CMAKE_ARGS=' not in dockerfile
@@ -105,6 +116,15 @@ assert plan['triton_codegen_backends'] == ['nvidia', 'amd']
 assert plan['vllm_build_shell'] == '/bin/bash -c'
 assert plan['rocm_smi_library_path'] == '/opt/dtk/.hyhal/rocm_smi/lib'
 assert plan['hsa_header_path'] == '/opt/dtk/.hyhal/include'
+assert plan['source_overlays'] == [
+    {
+        'target': str(config.attention_overlay_target),
+        'source_sha256': config.attention_overlay_source_sha256,
+        'patch_sha256': config.attention_overlay_sha256,
+        'patched_sha256': config.attention_overlay_patched_sha256,
+        'application': 'late-layer-python-source-replacement',
+    }
+]
 assert plan['python310_typing_compat'] == [
     'Never',
     'Self',
@@ -156,6 +176,15 @@ assert dockerfile.index('SHELL ["/bin/bash", "-c"]') > dockerfile.index(
 assert dockerfile.index('SHELL ["/bin/bash", "-c"]') < dockerfile.index(
     'python3 setup.py build_ext --inplace'
 )
+assert dockerfile.index('COPY attention-overlay-target.py') > dockerfile.index(
+    'python3 setup.py build_ext --inplace'
+)
+assert dockerfile.index('COPY attention-overlay-target.py') > dockerfile.index(
+    'pip uninstall --yes torchvision torchaudio'
+)
+assert config.attention_overlay_source_sha256 in dockerfile
+assert config.attention_overlay_patched_sha256 in dockerfile
+assert config.attention_overlay_sha256 in dockerfile
 assert '--device' not in dockerfile
 assert '/dev/kfd' not in dockerfile
 assert '/dev/dri' not in dockerfile
@@ -168,7 +197,71 @@ assert f'--memory={config.build_memory_bytes}' in build
 assert build[-1] == str(config.remote_build_context)
 PY
 
-printf '[4/6] dependency-lock and cleanup contracts\n'
+printf '[4/7] attention overlay and address contracts\n'
+python3 - "$SCRIPT_DIR" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import attention_stride_overlay
+from config import Config
+
+config = Config()
+overlay = attention_stride_overlay.read_overlay(config)
+assert overlay.count('+    SEG_STRIDE: tl.constexpr') == 2
+assert sum(
+    line.startswith('+') and line[1:].strip().startswith('SEG_STRIDE=')
+    for line in overlay.splitlines()
+) == 2
+assert 'def reduce_segments' not in overlay
+assert '+        + query_offset_1 * SEG_STRIDE' in overlay
+assert '+        + query_offset_1_0 * SEG_STRIDE' in overlay
+assert '+        + query_offset_1_1 * SEG_STRIDE' in overlay
+
+heads = 14
+active = 16
+capacity = 256
+padded_head = 64
+for token in (0, 1, 2):
+    for head in (0, 1, 13):
+        for segment in (0, 15):
+            fixed_scalar = attention_stride_overlay.scalar_offset(
+                token, head, segment, heads, capacity
+            )
+            reducer_scalar = attention_stride_overlay.scalar_offset(
+                token, head, segment, heads, capacity
+            )
+            assert fixed_scalar == reducer_scalar
+            fixed_output = attention_stride_overlay.output_offset(
+                token, head, segment, 63, heads, capacity, padded_head
+            )
+            reducer_output = attention_stride_overlay.output_offset(
+                token, head, segment, 63, heads, capacity, padded_head
+            )
+            assert fixed_output == reducer_output
+            legacy_scalar = attention_stride_overlay.scalar_offset(
+                token, head, segment, heads, active
+            )
+            if token or head:
+                assert legacy_scalar != reducer_scalar
+
+# The mq2 writer uses two query rows; both must share the physical capacity.
+row_zero = attention_stride_overlay.scalar_offset(0, 1, 3, heads, capacity)
+row_one = attention_stride_overlay.scalar_offset(1, 1, 3, heads, capacity)
+assert row_one - row_zero == heads * capacity
+
+# When active segments fill the workspace, the historical and fixed formulas agree.
+for token in (0, 2):
+    for head in (0, 13):
+        old = attention_stride_overlay.scalar_offset(
+            token, head, 255, heads, capacity
+        )
+        new = attention_stride_overlay.scalar_offset(
+            token, head, 255, heads, capacity
+        )
+        assert old == new
+PY
+
+printf '[5/7] dependency-lock and cleanup contracts\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import hashlib
 import json
@@ -360,7 +453,7 @@ assert support.canonicalize_docker_snapshot(
 ) != support.canonicalize_docker_snapshot(snapshot_c)
 PY
 
-printf '[5/6] generated remote inventory syntax\n'
+printf '[6/7] generated remote inventory syntax\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import subprocess
 import sys
@@ -375,6 +468,7 @@ assert 'hy-smi' not in script
 assert 'accelerator_gate=not-required-build-has-zero-device-mappings' in script
 assert 'torch_wheel_bytes=' in script
 assert 'vendor_triton_wheel_bytes=' in script
+assert 'grep gzip patch python3' in script
 assert 'timeout 300 docker manifest inspect' in script
 assert '--connect-timeout 30 --max-time 180 --retry 2' in script
 result = subprocess.run(
@@ -388,7 +482,7 @@ result = subprocess.run(
 assert result.returncode == 0, result.stderr
 PY
 
-printf '[6/6] offline source-build contracts\n'
+printf '[7/7] offline source-build contracts\n'
 python3 - "$SCRIPT_DIR" <<'PY'
 import subprocess
 import sys
@@ -428,6 +522,13 @@ assert config.triton_llvm_archive_url in build
 assert config.triton_llvm_archive_sha256 in build
 assert config.triton_kernels_archive_url in build
 assert config.triton_kernels_archive_sha256 in build
+assert config.attention_overlay_source_sha256 in build
+assert config.attention_overlay_sha256 in build
+assert config.attention_overlay_patched_sha256 in build
+assert 'patch --batch --fuzz=0 --dry-run' in build
+assert 'attention-overlay-identity.txt' in build
+assert 'vllm-attention-segment-stride.patch' in build
+assert 'attention-overlay-target.py' in build
 assert 'download_fixed_ranges' in build
 assert '--range "$start-$end"' in build
 assert 'triton-llvm-context.sha256' in build

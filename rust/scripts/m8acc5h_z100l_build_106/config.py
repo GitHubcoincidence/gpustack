@@ -47,7 +47,27 @@ class Config:
             'CMakeLists.txt': (
                 '7712ef1e9fa28c7a0aec506788d3f170b80b080b4aca0e560b3030eb064579f3'
             ),
+            'vllm/v1/attention/ops/triton_unified_attention.py': (
+                'a0ab1ecf6128b9091f6c1c7cf650758093bc6ed597bf6238d760f4a16bf5758a'
+            ),
         }
+        self.attention_overlay_path = (
+            Path(__file__).resolve().parent
+            / 'overlays'
+            / 'vllm-unified-attention-segment-stride.patch'
+        )
+        self.attention_overlay_target = PurePosixPath(
+            'vllm/v1/attention/ops/triton_unified_attention.py'
+        )
+        self.attention_overlay_source_sha256 = self.source_hashes[
+            str(self.attention_overlay_target)
+        ]
+        self.attention_overlay_sha256 = (
+            '5fbfd29d073b1ffae82b8e2e30f35e6e102495bd671222cb046e3ccbf6dfb8f1'
+        )
+        self.attention_overlay_patched_sha256 = (
+            '8e58fb53faecc16716c13d73f8982337304eb07fffecd113cec2ce438374dfe0'
+        )
 
         self.base_image_digest = (
             'harbor.sourcefind.cn:5443/dcu/admin/base/custom@sha256:'
@@ -108,14 +128,16 @@ class Config:
         self.minimum_memory_available_bytes = 12_000_000_000
         self.max_jobs = 4
         self.build_memory_bytes = 12_884_901_888
-        self.output_image = 'gpustack/z100l-vllm:gfx906-ea1623ed'
+        self.output_image = 'gpustack/z100l-vllm:gfx906-ea1623ed-segstride1'
         self.owner_label = 'io.gpustack.z100l-source-build'
         self.owner_value = 'ea1623ed98d4-gfx906'
 
         self.remote_root = PurePosixPath(
             '/data/gpustack-rust-worker/z100l-source-build'
         )
-        self.remote_run_root = PurePosixPath('/run/gpustack-rust-z100l-source-build')
+        self.remote_run_root = PurePosixPath(
+            '/run/gpustack-rust-z100l-source-build-segstride1'
+        )
         self.remote_cache = PurePosixPath(
             '/data/gpustack-rust-worker/image-cache/dtk26.04-z100l-source-build'
         )
@@ -125,24 +147,28 @@ class Config:
         self.remote_docker_pid = self.remote_run_root / 'dockerd.pid'
         self.remote_lock = self.remote_root / 'dependency-lock'
         self.remote_lock_temp = self.remote_root / '.dependency-lock.tmp'
-        self.remote_build = self.remote_root / 'source-build'
-        self.remote_build_temp = self.remote_root / '.source-build.tmp'
+        self.remote_build = self.remote_root / 'source-build-segstride1'
+        self.remote_build_temp = self.remote_root / '.source-build-segstride1.tmp'
         self.remote_build_context = self.remote_build_temp / 'context'
         self.remote_build_artifacts = self.remote_build_temp / 'artifacts'
         self.lock_container_name = 'gpustack-z100l-source-lock'
-        self.build_container_name = 'gpustack-z100l-source-audit'
+        self.build_container_name = 'gpustack-z100l-segstride1-source-audit'
         self.minimum_post_lock_available_bytes = 120_000_000_000
         self.minimum_post_build_available_bytes = 40_000_000_000
         self.authorization_stage = 'M8-ACC.5H-Z100L-gfx906-dependency-lock'
         self.source_build_authorization_stage = (
-            'M8-ACC.5H-Z100L-gfx906-offline-source-build'
+            'M8-ACC.5H-Z100L-gfx906-attention-segstride1-offline-build'
         )
 
     def tool_files(self) -> List[Path]:
         """Return the source files that define this build harness."""
         directory = Path(__file__).resolve().parent
         return sorted(
-            [*directory.glob('*.py'), *directory.glob('*.sh')],
+            [
+                *directory.glob('*.py'),
+                *directory.glob('*.sh'),
+                self.attention_overlay_path,
+            ],
             key=lambda path: path.name,
         )
 

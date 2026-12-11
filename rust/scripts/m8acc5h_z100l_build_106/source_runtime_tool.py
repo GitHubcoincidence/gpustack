@@ -3,6 +3,7 @@
 import shlex
 from typing import List
 
+import attention_stride_overlay
 import build_plan
 from config import Config
 import runtime_tool
@@ -212,6 +213,10 @@ def source_build_script(config: Config) -> str:
     triton_llvm_archive = f'{build_temp}/triton-llvm.tar.gz'
     triton_llvm_parts = f'{build_temp}/triton-llvm.parts'
     triton_kernels_archive = f'{build_temp}/triton-kernels-source.tar.gz'
+    overlay_work = f'{build_temp}/attention-overlay-work'
+    overlay_artifact = f'{artifacts}/vllm-attention-segment-stride.patch'
+    overlay_target = f'{context}/attention-overlay-target.py'
+    overlay_text = attention_stride_overlay.read_overlay(config)
     dockerfile = build_plan.dockerfile(config)
     build_argv = build_plan.build_command(config)
     dockerd = shell_join(
@@ -360,6 +365,28 @@ install -d -m 0700 {shlex.quote(build_temp)} {shlex.quote(context)} {shlex.quote
 install -d -m 0700 {shlex.quote(context + '/source')} {shlex.quote(context + '/triton-source')} {shlex.quote(context + '/triton-llvm')} {shlex.quote(context + '/triton-kernels-source')}
 git -C {shlex.quote(source)} archive --format=tar {shlex.quote(config.source_commit)} | tar -xf - -C {shlex.quote(context + '/source')}
 cp -al -- {shlex.quote(lock)} {shlex.quote(context + '/dependency-lock')}
+
+cat > {shlex.quote(overlay_artifact)} <<'ATTENTION_OVERLAY_EOF'
+{overlay_text}ATTENTION_OVERLAY_EOF
+test "$(sha256sum {shlex.quote(overlay_artifact)} | cut -d' ' -f1)" = {shlex.quote(config.attention_overlay_sha256)}
+install -d -m 0700 {shlex.quote(overlay_work + '/' + str(config.attention_overlay_target.parent))}
+cp -- \
+  {shlex.quote(context + '/source/' + str(config.attention_overlay_target))} \
+  {shlex.quote(overlay_work + '/' + str(config.attention_overlay_target))}
+test "$(sha256sum {shlex.quote(context + '/source/' + str(config.attention_overlay_target))} | cut -d' ' -f1)" = {shlex.quote(config.attention_overlay_source_sha256)}
+test "$(sha256sum {shlex.quote(overlay_work + '/' + str(config.attention_overlay_target))} | cut -d' ' -f1)" = {shlex.quote(config.attention_overlay_source_sha256)}
+patch --batch --fuzz=0 --dry-run -p1 -d {shlex.quote(overlay_work)} < {shlex.quote(overlay_artifact)}
+patch --batch --fuzz=0 -p1 -d {shlex.quote(overlay_work)} < {shlex.quote(overlay_artifact)}
+test "$(sha256sum {shlex.quote(overlay_work + '/' + str(config.attention_overlay_target))} | cut -d' ' -f1)" = {shlex.quote(config.attention_overlay_patched_sha256)}
+cp -- {shlex.quote(overlay_work + '/' + str(config.attention_overlay_target))} {shlex.quote(overlay_target)}
+test "$(sha256sum {shlex.quote(overlay_target)} | cut -d' ' -f1)" = {shlex.quote(config.attention_overlay_patched_sha256)}
+printf 'target=%s\nsource_sha256=%s\npatch_sha256=%s\npatched_sha256=%s\n' \
+  {shlex.quote(str(config.attention_overlay_target))} \
+  {shlex.quote(config.attention_overlay_source_sha256)} \
+  {shlex.quote(config.attention_overlay_sha256)} \
+  {shlex.quote(config.attention_overlay_patched_sha256)} \
+  > {shlex.quote(artifacts + '/attention-overlay-identity.txt')}
+rm -rf --one-file-system -- {shlex.quote(overlay_work)}
 
 curl --fail --location --show-error --connect-timeout 30 --max-time 600 --retry 5 --retry-all-errors --retry-delay 5 --output {shlex.quote(triton_archive)} {shlex.quote(config.triton_archive_url)}
 test "$(stat -c %s {shlex.quote(triton_archive)})" = {config.triton_archive_bytes}
