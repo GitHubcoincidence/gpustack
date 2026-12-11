@@ -1,11 +1,18 @@
 """Validate the frozen vLLM attention overlay and its address contract."""
 
 import hashlib
+from pathlib import Path
+from typing import Protocol
 
-from config import Config
+
+class AttentionOverlayConfig(Protocol):
+    """Describe only the frozen identities required to read the overlay."""
+
+    attention_overlay_path: Path
+    attention_overlay_sha256: str
 
 
-def read_overlay(config: Config) -> str:
+def read_overlay(config: AttentionOverlayConfig) -> str:
     """Return the reviewed overlay after verifying its immutable identity."""
     path = config.attention_overlay_path
     if path.is_symlink() or not path.is_file():

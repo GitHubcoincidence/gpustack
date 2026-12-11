@@ -92,15 +92,6 @@ RUN printf '%s\\n' \\
       > /usr/local/bin/vllm && \\
     chmod 0755 /usr/local/bin/vllm
 
-COPY attention-overlay-target.py /tmp/attention-overlay-target.py
-RUN test "$(sha256sum /opt/gpustack-z100-vllm/{config.attention_overlay_target} | cut -d' ' -f1)" = {config.attention_overlay_source_sha256} && \\
-    test "$(sha256sum /tmp/attention-overlay-target.py | cut -d' ' -f1)" = {config.attention_overlay_patched_sha256} && \\
-    install -m 0644 /tmp/attention-overlay-target.py /opt/gpustack-z100-vllm/{config.attention_overlay_target} && \\
-    rm -f /tmp/attention-overlay-target.py && \\
-    test "$(sha256sum /opt/gpustack-z100-vllm/{config.attention_overlay_target} | cut -d' ' -f1)" = {config.attention_overlay_patched_sha256}
-
-LABEL io.gpustack.vllm-attention-overlay.sha256={config.attention_overlay_sha256}
-
 RUN . /opt/dtk/env.sh >/dev/null 2>&1 && \\
     test "$(command -v vllm)" = /usr/local/bin/vllm && \\
     python3 -c "import typing, typing_extensions; names=('Never','Self','Required','NotRequired','assert_never'); assert all(getattr(typing, name) is getattr(typing_extensions, name) for name in names)" && \\
@@ -117,15 +108,6 @@ def plan_value(config: Config) -> Dict[str, Any]:
     """Return the auditable phases and isolation boundaries."""
     return {
         'source_commit': config.source_commit,
-        'source_overlays': [
-            {
-                'target': str(config.attention_overlay_target),
-                'source_sha256': config.attention_overlay_source_sha256,
-                'patch_sha256': config.attention_overlay_sha256,
-                'patched_sha256': config.attention_overlay_patched_sha256,
-                'application': 'late-layer-python-source-replacement',
-            }
-        ],
         'base_image': config.base_image_digest,
         'triton_commit': config.triton_commit,
         'triton_kernels_commit': config.triton_kernels_commit,
@@ -177,7 +159,6 @@ def plan_value(config: Config) -> Dict[str, Any]:
             'verify-cached-base-digest-and-dependency-lock',
             'acquire-and-hash-fixed-triton-and-llvm-inputs',
             'acquire-and-hash-fixed-triton-kernels-input',
-            'apply-and-hash-attention-segment-stride-overlay',
             'build-with-zero-device-mappings',
             'package-and-audit-image',
             'stop-isolated-dockerd-and-post-audit',

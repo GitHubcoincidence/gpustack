@@ -6,7 +6,6 @@ import shlex
 from pathlib import Path
 from typing import Dict
 
-import attention_stride_overlay
 import build_plan
 from config import Config
 import support
@@ -86,7 +85,7 @@ printf 'triton_llvm_archive_http=%s\n' "$(curl --head --location --silent --show
 printf 'triton_llvm_archive_bytes=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 {config.triton_llvm_archive_url} | tr -d '\r' | awk 'tolower($1)=="content-length:" {{value=$2}} END {{print value}}')"
 printf 'triton_kernels_commit_http=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 --output /dev/null --write-out '%{{http_code}}' {config.triton_kernels_repository}/commit/{config.triton_kernels_commit})"
 printf 'triton_kernels_archive_http=%s\n' "$(curl --head --location --silent --show-error --connect-timeout 30 --max-time 180 --retry 2 --retry-all-errors --retry-delay 5 --output /dev/null --write-out '%{{http_code}}' {config.triton_kernels_archive_url})"
-for tool in bash cat curl docker dockerd file find findmnt git grep gzip patch python3 readelf readlink sha256sum sort stat tar timeout xargs; do
+for tool in bash cat curl docker dockerd file find findmnt git grep gzip python3 readelf readlink sha256sum sort stat tar timeout xargs; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf 'tool_%s=present\n' "$tool"
   else
@@ -153,9 +152,9 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
         'locked Triton version drifted',
     )
     for name in (
-        config.remote_build.name,
-        config.remote_build_temp.name,
-        config.remote_run_root.name,
+        'source-build',
+        '.source-build.tmp',
+        'gpustack-rust-z100l-source-build',
     ):
         support.require(
             facts.get(f'reserved_{name}') == 'unused', f'{name} is occupied'
@@ -197,7 +196,6 @@ def validate_remote_facts(config: Config, facts: Dict[str, str]) -> None:
         'git',
         'grep',
         'gzip',
-        'patch',
         'python3',
         'readelf',
         'readlink',
@@ -237,8 +235,6 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
         support.require(
             git_text(config, 'status', '--porcelain') == '', 'worktree is dirty'
         )
-        overlay_text = attention_stride_overlay.read_overlay(config)
-        evidence.text('vllm-attention-segment-stride.patch', overlay_text)
         evidence.json(
             'source.json',
             {
@@ -258,19 +254,6 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
         support.require(plan['device_mappings'] == [], 'build plan maps devices')
         support.require(plan['docker_build_network'] == 'none', 'build is not offline')
         support.require('--network=none' in plan['build_argv'], 'build argv is online')
-        support.require(
-            plan['source_overlays']
-            == [
-                {
-                    'target': str(config.attention_overlay_target),
-                    'source_sha256': config.attention_overlay_source_sha256,
-                    'patch_sha256': config.attention_overlay_sha256,
-                    'patched_sha256': config.attention_overlay_patched_sha256,
-                    'application': 'late-layer-python-source-replacement',
-                }
-            ],
-            'attention overlay plan drifted',
-        )
         for forbidden in ('--device', '/dev/kfd', '/dev/dri'):
             support.require(
                 forbidden not in dockerfile, f'Dockerfile contains {forbidden}'

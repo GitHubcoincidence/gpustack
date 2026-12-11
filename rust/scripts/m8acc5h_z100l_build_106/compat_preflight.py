@@ -6,6 +6,7 @@ import shlex
 from pathlib import Path
 from typing import Dict
 
+import attention_stride_overlay
 import compat_plan
 import support
 from compat_config import CompatConfig
@@ -47,6 +48,7 @@ printf 'memory_available_bytes=%s\n' "$(awk '/^MemAvailable:/ {{print $2 * 1024}
 printf 'source_head=%s\n' "$(git -C {shlex.quote(str(config.source_root))} rev-parse HEAD)"
 printf 'source_dirty_files=%s\n' "$(git -C {shlex.quote(str(config.source_root))} status --porcelain | wc -l)"
 printf 'requirements_common_sha256=%s\n' "$(sha256sum {shlex.quote(str(config.requirements_common))} | cut -d' ' -f1)"
+printf 'attention_overlay_source_sha256=%s\n' "$(sha256sum {shlex.quote(str(config.source_root / config.attention_overlay_target))} | cut -d' ' -f1)"
 printf 'numpy_requirement_lines=%s\n' "$(grep -c '^numpy$' {shlex.quote(str(config.requirements_common))})"
 printf 'opencv_requirement_lines=%s\n' "$(grep -c '^opencv-python-headless >= 4.13.0    # required for video IO$' {shlex.quote(str(config.requirements_common))})"
 
@@ -66,10 +68,10 @@ done
 test -d {shlex.quote(str(config.remote_cache))} && test ! -L {shlex.quote(str(config.remote_cache))}
 test "$(readlink -f {shlex.quote(str(config.remote_cache))})" = {shlex.quote(str(config.remote_cache))}
 printf 'cache_metadata=%s\n' "$(stat -c '%a:%u:%g' {shlex.quote(str(config.remote_cache))})"
-printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-source-build|[d]ockerd.*z100l-numpy-compat|[d]ocker build.*z100l-numpy-compat' | wc -l)"
+printf 'target_processes=%s\n' "$(pgrep -af '[d]ockerd.*z100l-source-build|[d]ockerd.*z100l-numpy1-attention-overlay|[d]ocker build.*z100l-numpy1-attention-overlay' | wc -l)"
 printf 'target_main_containers=%s\n' "$(docker ps -aq --filter label={config.owner_label}={config.owner_value} | wc -l)"
 {chr(10).join(wheel_checks)}
-for tool in bash curl docker dockerd find findmnt git grep python3 readlink sha256sum sort stat timeout xargs; do
+for tool in bash curl docker dockerd find findmnt git grep patch python3 readlink sha256sum sort stat timeout xargs; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf 'tool_%s=present\n' "$tool"
   else
@@ -101,6 +103,11 @@ def validate_remote_facts(config: CompatConfig, facts: Dict[str, str]) -> None:
         'runtime requirements drifted',
     )
     support.require(
+        facts.get('attention_overlay_source_sha256')
+        == config.attention_overlay_source_sha256,
+        'attention overlay source drifted',
+    )
+    support.require(
         facts.get('numpy_requirement_lines') == '1',
         'NumPy requirement identity drifted',
     )
@@ -118,7 +125,7 @@ def validate_remote_facts(config: CompatConfig, facts: Dict[str, str]) -> None:
         == f'{config.accepted_base_image_id}|amd64|linux',
         'accepted image identity drifted',
     )
-    for name in ('z100l-numpy-compat', 'gpustack-rust-z100l-numpy-compat'):
+    for name in (config.remote_root.name, config.remote_run_root.name):
         support.require(
             facts.get(f'reserved_{name}') == 'unused', f'{name} is occupied'
         )
@@ -142,6 +149,7 @@ def validate_remote_facts(config: CompatConfig, facts: Dict[str, str]) -> None:
         'findmnt',
         'git',
         'grep',
+        'patch',
         'python3',
         'readlink',
         'sha256sum',
@@ -195,6 +203,8 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
         support.require(
             git_text(config, 'status', '--porcelain') == '', 'worktree is dirty'
         )
+        overlay_text = attention_stride_overlay.read_overlay(config)
+        evidence.text('vllm-attention-segment-stride.patch', overlay_text)
         evidence.json(
             'source.json',
             {
@@ -220,9 +230,33 @@ def run_preflight(expected_head: str, evidence_path: Path) -> int:
         support.require(plan['docker_build_network'] == 'none', 'build is not offline')
         support.require('--network=none' in plan['build_argv'], 'build argv is online')
         support.require(
+            plan['source_overlays']
+            == [
+                {
+                    'target': str(config.attention_overlay_target),
+                    'source_sha256': config.attention_overlay_source_sha256,
+                    'patch_sha256': config.attention_overlay_sha256,
+                    'patched_sha256': config.attention_overlay_patched_sha256,
+                    'application': 'post-numpy1-python-source-replacement',
+                }
+            ],
+            'attention overlay plan drifted',
+        )
+        support.require(
             dockerfile.startswith(f'FROM {config.accepted_base_image}\n'),
             'base image drifted',
         )
+        support.require(
+            dockerfile.index('install -m 0644 /tmp/attention-overlay-target.py')
+            > dockerfile.index('python3 /tmp/image-audit.py'),
+            'attention overlay is not applied after the NumPy1 audit',
+        )
+        for identity in (
+            config.attention_overlay_source_sha256,
+            config.attention_overlay_sha256,
+            config.attention_overlay_patched_sha256,
+        ):
+            support.require(identity in dockerfile, 'overlay identity is not frozen')
         for forbidden in ('--device', '/dev/kfd', '/dev/dri'):
             support.require(
                 forbidden not in dockerfile, f'Dockerfile contains {forbidden}'

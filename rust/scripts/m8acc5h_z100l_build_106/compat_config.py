@@ -15,13 +15,31 @@ class CompatConfig(SourceBuildConfig):
         self.accepted_base_image_id = (
             'sha256:4948dcf6a7682a64ef758b82b32a327bb39a70c03d8548c089736d580b03f892'
         )
-        self.output_image = 'gpustack/z100l-vllm:gfx906-ea1623ed-numpy1'
-        self.owner_label = 'io.gpustack.z100l-numpy-compat'
-        self.owner_value = 'ea1623ed98d4-numpy1'
+        self.output_image = 'gpustack/z100l-vllm:gfx906-ea1623ed-numpy1-segstride1'
+        self.owner_label = 'io.gpustack.z100l-numpy1-attention-overlay'
+        self.owner_value = 'ea1623ed98d4-numpy1-segstride1'
         self.build_memory_bytes = 4_294_967_296
         self.minimum_memory_available_bytes = 4_294_967_296
         self.minimum_data_available_bytes = 30_000_000_000
         self.minimum_post_build_available_bytes = 25_000_000_000
+
+        self.attention_overlay_path = (
+            Path(__file__).resolve().parent
+            / 'overlays'
+            / 'vllm-unified-attention-segment-stride.patch'
+        )
+        self.attention_overlay_target = PurePosixPath(
+            'vllm/v1/attention/ops/triton_unified_attention.py'
+        )
+        self.attention_overlay_source_sha256 = (
+            'a0ab1ecf6128b9091f6c1c7cf650758093bc6ed597bf6238d760f4a16bf5758a'
+        )
+        self.attention_overlay_sha256 = (
+            '5b968f4cc3caf025a4d6b1656f9d6fe17fbb74357c7dd9c2c21ba71048c109a5'
+        )
+        self.attention_overlay_patched_sha256 = (
+            '8e58fb53faecc16716c13d73f8982337304eb07fffecd113cec2ce438374dfe0'
+        )
 
         self.requirements_common = self.source_root / 'requirements/common.txt'
         self.requirements_common_sha256 = self.source_hashes['requirements/common.txt']
@@ -97,9 +115,11 @@ class CompatConfig(SourceBuildConfig):
             ),
         }
         self.remote_root = PurePosixPath(
-            '/data/gpustack-rust-worker/z100l-numpy-compat'
+            '/data/gpustack-rust-worker/z100l-numpy1-attention-overlay'
         )
-        self.remote_run_root = PurePosixPath('/run/gpustack-rust-z100l-numpy-compat')
+        self.remote_run_root = PurePosixPath(
+            '/run/gpustack-rust-z100l-numpy1-attention-overlay'
+        )
         # The accepted image already exists in this protected Docker data root.
         self.remote_cache = PurePosixPath(
             '/data/gpustack-rust-worker/image-cache/dtk26.04-z100l-source-build'
@@ -112,8 +132,10 @@ class CompatConfig(SourceBuildConfig):
         self.remote_build_temp = self.remote_root / '.build.tmp'
         self.remote_build_context = self.remote_build_temp / 'context'
         self.remote_build_artifacts = self.remote_build_temp / 'artifacts'
-        self.build_container_name = 'gpustack-z100l-numpy-compat-audit'
-        self.authorization_stage = 'M8-ACC.5H-Z100L-numpy-compat-offline-build'
+        self.build_container_name = 'gpustack-z100l-numpy1-segstride1-audit'
+        self.authorization_stage = (
+            'M8-ACC.5H-Z100L-numpy1-attention-segstride1-offline-build'
+        )
 
     def compat_tool_files(self) -> List[Path]:
         """Return only files that define the thin compatibility build."""
@@ -122,6 +144,8 @@ class CompatConfig(SourceBuildConfig):
             [
                 directory / 'config.py',
                 directory / 'support.py',
+                directory / 'attention_stride_overlay.py',
+                self.attention_overlay_path,
                 *directory.glob('compat_*.py'),
                 *directory.glob('compat-*.sh'),
             ],

@@ -3,6 +3,7 @@
 import shlex
 from typing import List
 
+import attention_stride_overlay
 import compat_plan
 from compat_config import CompatConfig
 
@@ -48,6 +49,10 @@ sha256sum /opt/gpustack-z100-vllm/requirements/common.txt \
   > /artifacts/runtime-requirements.sha256
 cp /opt/gpustack-z100-vllm/requirements/common.txt \
   /artifacts/runtime-requirements.txt
+test "$(sha256sum /opt/gpustack-z100-vllm/{config.attention_overlay_target} | cut -d' ' -f1)" = \
+  {config.attention_overlay_patched_sha256}
+sha256sum /opt/gpustack-z100-vllm/{config.attention_overlay_target} \
+  > /artifacts/attention-overlay-target.sha256
 python3 - <<'PY' > /artifacts/runtime-versions.json
 import importlib.metadata
 import json
@@ -87,6 +92,9 @@ print(
             'vllm': vllm.__version__,
             'vllm_distribution': importlib.metadata.version('vllm'),
             'removed_cupy_cuda12x': True,
+            'attention_overlay_target_sha256': (
+                '{config.attention_overlay_patched_sha256}'
+            ),
         }},
         indent=2,
         sort_keys=True,
@@ -157,6 +165,10 @@ def build_script(config: CompatConfig) -> str:
     docker_socket = str(config.remote_docker_socket)
     source_build = str(config.accepted_source_build)
     wheelhouse = f'{context}/wheelhouse'
+    overlay_work = f'{build_temp}/attention-overlay-work'
+    overlay_artifact = f'{artifacts}/vllm-attention-segment-stride.patch'
+    overlay_target = f'{context}/attention-overlay-target.py'
+    overlay_text = attention_stride_overlay.read_overlay(config)
     dockerfile = compat_plan.dockerfile(config)
     dependency_patch = compat_plan.patch_script(config)
     image_audit = compat_plan.image_audit_script()
@@ -262,6 +274,36 @@ install -d -m 0700 {shlex.quote(root)} {shlex.quote(build_temp)} \
   {shlex.quote(run_root)} {shlex.quote(docker_exec)}
 {download_script}
 (cd {shlex.quote(wheelhouse)} && sha256sum * > {shlex.quote(artifacts + '/wheelhouse.sha256')})
+cat > {shlex.quote(overlay_artifact)} <<'ATTENTION_OVERLAY_EOF'
+{overlay_text}ATTENTION_OVERLAY_EOF
+test "$(sha256sum {shlex.quote(overlay_artifact)} | cut -d' ' -f1)" = \
+  {shlex.quote(config.attention_overlay_sha256)}
+install -d -m 0700 \
+  {shlex.quote(overlay_work + '/' + str(config.attention_overlay_target.parent))}
+cp -- \
+  {shlex.quote(str(config.source_root / config.attention_overlay_target))} \
+  {shlex.quote(overlay_work + '/' + str(config.attention_overlay_target))}
+test "$(sha256sum {shlex.quote(overlay_work + '/' + str(config.attention_overlay_target))} | cut -d' ' -f1)" = \
+  {shlex.quote(config.attention_overlay_source_sha256)}
+patch --batch --fuzz=0 --dry-run -p1 -d {shlex.quote(overlay_work)} \
+  < {shlex.quote(overlay_artifact)}
+patch --batch --fuzz=0 -p1 -d {shlex.quote(overlay_work)} \
+  < {shlex.quote(overlay_artifact)}
+test "$(sha256sum {shlex.quote(overlay_work + '/' + str(config.attention_overlay_target))} | cut -d' ' -f1)" = \
+  {shlex.quote(config.attention_overlay_patched_sha256)}
+cp -- {shlex.quote(overlay_work + '/' + str(config.attention_overlay_target))} \
+  {shlex.quote(overlay_target)}
+cp -- {shlex.quote(overlay_target)} \
+  {shlex.quote(artifacts + '/attention-overlay-target.py')}
+test "$(sha256sum {shlex.quote(overlay_target)} | cut -d' ' -f1)" = \
+  {shlex.quote(config.attention_overlay_patched_sha256)}
+printf 'target=%s\nsource_sha256=%s\npatch_sha256=%s\npatched_sha256=%s\n' \
+  {shlex.quote(str(config.attention_overlay_target))} \
+  {shlex.quote(config.attention_overlay_source_sha256)} \
+  {shlex.quote(config.attention_overlay_sha256)} \
+  {shlex.quote(config.attention_overlay_patched_sha256)} \
+  > {shlex.quote(artifacts + '/attention-overlay-identity.txt')}
+rm -rf --one-file-system -- {shlex.quote(overlay_work)}
 cat > {shlex.quote(context + '/Dockerfile')} <<'DOCKERFILE_EOF'
 {dockerfile}DOCKERFILE_EOF
 cat > {shlex.quote(context + '/patch-runtime-requirements.py')} <<'PATCH_EOF'
@@ -321,7 +363,7 @@ test "$available_after" -ge {config.minimum_post_build_available_bytes} || \
   fail 'post-build space is below gate'
 printf 'output_image_identity=%s\n' "$output_identity"
 printf 'post_build_available_bytes=%s\n' "$available_after"
-printf 'numpy_compat_build=PASS\n'
+printf 'numpy1_attention_overlay_build=PASS\n'
 '''
 
 
@@ -399,7 +441,7 @@ if [ -f {pidfile} ]; then
       {{ printf 'STOP: dockerd did not stop\n' >&2; exit 1; }}
   fi
 fi
-test "$(pgrep -af '[d]ockerd.*z100l-numpy-compat|[d]ocker build.*z100l-numpy-compat' | wc -l)" -eq 0
+test "$(pgrep -af '[d]ockerd.*z100l-numpy1-attention-overlay|[d]ocker build.*z100l-numpy1-attention-overlay' | wc -l)" -eq 0
 
 owned_mounts="$(findmnt -rn -o TARGET | awk -v root={run_root} \
   '$0 == root || index($0, root "/") == 1')"
@@ -437,7 +479,7 @@ if [ -d {root} ] && [ ! -e {build}/.complete ]; then
   test "$(readlink -f {root})" = {root}
   rm -rf --one-file-system -- {root}
 fi
-printf 'numpy_compat_cleanup=PASS\n'
+printf 'numpy1_attention_overlay_cleanup=PASS\n'
 '''
 
 
@@ -458,12 +500,20 @@ python3 {build}/pip-check-compare.py \
 test -s {build}/pip-check-base.exit
 test -s {build}/pip-check-candidate.exit
 test -s {build}/removed-distributions.txt
-test -s {build}/image-identity.txt'''
+test -s {build}/image-identity.txt
+test -s {build}/attention-overlay-identity.txt
+test -s {build}/attention-overlay-target.py
+test -s {build}/attention-overlay-target.sha256
+test -s {build}/vllm-attention-segment-stride.patch
+test "$(sha256sum {build}/attention-overlay-target.py | cut -d' ' -f1)" = \
+  {config.attention_overlay_patched_sha256}
+test "$(sha256sum {build}/vllm-attention-segment-stride.patch | cut -d' ' -f1)" = \
+  {config.attention_overlay_sha256}'''
         if expect_complete
         else f'test ! -e {shlex.quote(str(config.remote_root))} && test ! -L {shlex.quote(str(config.remote_root))}'
     )
     return f'''set -o errexit -o nounset -o pipefail
-test "$(pgrep -af '[d]ockerd.*z100l-numpy-compat|[d]ocker build.*z100l-numpy-compat' | wc -l)" -eq 0
+test "$(pgrep -af '[d]ockerd.*z100l-numpy1-attention-overlay|[d]ocker build.*z100l-numpy1-attention-overlay' | wc -l)" -eq 0
 test ! -e {shlex.quote(str(config.remote_run_root))}
 test ! -e {shlex.quote(str(config.remote_build_temp))}
 test "$(findmnt -rn -o TARGET | awk -v root={shlex.quote(str(config.remote_root))} \
@@ -472,6 +522,6 @@ test "$(findmnt -rn -o TARGET | awk -v root={shlex.quote(str(config.remote_root)
 test -d {shlex.quote(str(config.remote_cache))}
 test ! -L {shlex.quote(str(config.remote_cache))}
 test "$(stat -c '%a:%u:%g' {shlex.quote(str(config.remote_cache))})" = '710:0:0'
-printf 'numpy_compat_state={'present' if expect_complete else 'absent'}\n'
-printf 'numpy_compat_post_audit=PASS\n'
+printf 'numpy1_attention_overlay_state={'present' if expect_complete else 'absent'}\n'
+printf 'numpy1_attention_overlay_post_audit=PASS\n'
 '''

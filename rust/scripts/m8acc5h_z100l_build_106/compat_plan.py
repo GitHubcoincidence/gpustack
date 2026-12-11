@@ -140,6 +140,7 @@ COPY patch-runtime-requirements.py /tmp/patch-runtime-requirements.py
 COPY image-audit.py /tmp/image-audit.py
 COPY pip-check-snapshot.py /tmp/pip-check-snapshot.py
 COPY pip-check-compare.py /tmp/pip-check-compare.py
+COPY attention-overlay-target.py /tmp/attention-overlay-target.py
 
 RUN install -d -m 0755 /opt/gpustack-numpy-compat-audit && \\
     cp /tmp/pip-check-compare.py \\
@@ -167,6 +168,16 @@ RUN python3 /tmp/patch-runtime-requirements.py && \\
     vllm --help >/dev/null && \\
     rm -f /tmp/patch-runtime-requirements.py /tmp/image-audit.py \\
       /tmp/pip-check-snapshot.py /tmp/pip-check-compare.py
+
+RUN test "$(sha256sum /opt/gpustack-z100-vllm/{config.attention_overlay_target} | cut -d' ' -f1)" = {config.attention_overlay_source_sha256} && \\
+    test "$(sha256sum /tmp/attention-overlay-target.py | cut -d' ' -f1)" = {config.attention_overlay_patched_sha256} && \\
+    install -m 0644 /tmp/attention-overlay-target.py /opt/gpustack-z100-vllm/{config.attention_overlay_target} && \\
+    rm -f /tmp/attention-overlay-target.py && \\
+    test "$(sha256sum /opt/gpustack-z100-vllm/{config.attention_overlay_target} | cut -d' ' -f1)" = {config.attention_overlay_patched_sha256} && \\
+    python3 -c "import cv2, numpy; assert numpy.__version__ == '1.26.4'; assert cv2.__version__ == '4.11.0'" && \\
+    vllm --help >/dev/null
+
+LABEL io.gpustack.vllm-attention-overlay.sha256={config.attention_overlay_sha256}
 
 ENTRYPOINT []
 CMD ["vllm", "--help"]
@@ -211,6 +222,15 @@ def plan_value(config: CompatConfig) -> Dict[str, Any]:
         'output_image': config.output_image,
         'source_commit': config.source_commit,
         'requirements_common_sha256': config.requirements_common_sha256,
+        'source_overlays': [
+            {
+                'target': str(config.attention_overlay_target),
+                'source_sha256': config.attention_overlay_source_sha256,
+                'patch_sha256': config.attention_overlay_sha256,
+                'patched_sha256': config.attention_overlay_patched_sha256,
+                'application': 'post-numpy1-python-source-replacement',
+            }
+        ],
         'replacement_requirements': {
             'numpy': config.numpy_requirement,
             'opencv': config.opencv_requirement,
@@ -235,6 +255,7 @@ def plan_value(config: CompatConfig) -> Dict[str, Any]:
             'start-isolated-dockerd',
             'verify-accepted-base-image-id',
             'build-thin-layer-with-network-none',
+            'apply-and-hash-attention-segment-stride-overlay-after-numpy1',
             'pip-and-zero-device-runtime-audit',
             'package-list-and-spdx-sbom',
             'stop-isolated-dockerd-and-post-audit',
