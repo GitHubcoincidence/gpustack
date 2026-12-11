@@ -156,6 +156,11 @@ assert attention_overlay_config.artifact_manifest_sha256 == (
 )
 assert attention_overlay_config.remote_root != attention_config.remote_root
 assert attention_overlay_config.remote_run_root != attention_config.remote_run_root
+containerd_debug_socket = (
+    attention_overlay_config.remote_docker_exec
+    / 'containerd/containerd-debug.sock'
+)
+assert len(str(containerd_debug_socket).encode('utf-8')) < 104
 assert attention_overlay_config.owner_label != attention_config.owner_label
 assert attention_overlay_config.owner_value != attention_config.owner_value
 assert attention_overlay_config.preflight_stage.endswith(
@@ -476,6 +481,12 @@ assert '\x00' not in cleanup_script
 assert "tr '\\0' '\\n'" in cleanup_script
 for expected in (
     'readlink -f "/proc/$pid/exe"',
+    (
+        f'if [ -S {config.remote_docker_socket} ] &&\n'
+        f'  docker --host unix://{config.remote_docker_socket} info '
+        '>/dev/null 2>&1; then'
+    ),
+    f'stale_or_inactive_docker_socket=%s\\n {config.remote_docker_socket}',
     f'--host=unix://{config.remote_docker_socket}',
     f'--data-root={config.remote_docker_data}',
     f'--exec-root={config.remote_docker_exec}',

@@ -569,7 +569,8 @@ python3 {config.remote_root}/probes/inference_probe.py \
 def cleanup_remote(config: Config, evidence: support.Evidence, prefix: str) -> None:
     """Stop exact owned containers and daemon, then remove temporary roots."""
     script = f'''set -o errexit -o nounset -o pipefail
-if [ -S {config.remote_docker_socket} ]; then
+if [ -S {config.remote_docker_socket} ] &&
+  docker --host unix://{config.remote_docker_socket} info >/dev/null 2>&1; then
   ids="$(docker --host unix://{config.remote_docker_socket} ps -aq)"
   for id in $ids; do
     owner="$(docker --host unix://{config.remote_docker_socket} inspect "$id" --format '{{{{index .Config.Labels "{config.owner_label}"}}}}')"
@@ -578,6 +579,8 @@ if [ -S {config.remote_docker_socket} ]; then
   if [ -n "$ids" ]; then
     docker --host unix://{config.remote_docker_socket} rm --force $ids
   fi
+elif [ -S {config.remote_docker_socket} ]; then
+  printf 'stale_or_inactive_docker_socket=%s\n' {config.remote_docker_socket}
 fi
 if [ -f {config.remote_docker_pid} ]; then
   pid="$(cat {config.remote_docker_pid})"

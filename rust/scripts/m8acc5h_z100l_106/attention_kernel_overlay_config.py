@@ -32,9 +32,9 @@ class AttentionKernelOverlayConfig(AttentionKernelConfig):
             '/data/gpustack-rust-worker/'
             'z100l-segstride1-attention-kernel-differential'
         )
-        self.remote_run_root = PurePosixPath(
-            '/run/gpustack-rust-z100l-segstride1-attention-kernel-differential'
-        )
+        # containerd appends nested socket names under exec-root, so this path
+        # must stay well below the Linux Unix-domain socket length limit.
+        self.remote_run_root = PurePosixPath('/run/gs-z1-ak-s1')
         self.remote_docker_exec = self.remote_run_root / 'docker-exec'
         self.remote_docker_socket = self.remote_run_root / 'docker.sock'
         self.remote_docker_pid = self.remote_run_root / 'dockerd.pid'
