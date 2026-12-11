@@ -29,6 +29,7 @@ const DEFAULT_HSA_LIBRARY_DIRS: &[&str] = &[
 ];
 const COMMON_DEVICE_PATHS: &[&str] = &["/dev/kfd", "/dev/mkfd"];
 const HYGON_VISIBLE_DEVICES: &str = "HYGON_VISIBLE_DEVICES";
+const VLLM_DCU_BF16: &str = "VLLM_DCU_BF16";
 const VLLM_ROCM_USE_SKINNY_GEMM: &str = "VLLM_ROCM_USE_SKINNY_GEMM";
 const Z100_GRAPHICS_VERSION: &str = "gfx906";
 const HYGON_DRIVER_HOST_PATH: &str = "/usr/local/hyhal";
@@ -165,8 +166,9 @@ impl ContainerInjector for HygonContainerInjector {
         let mut environment =
             BTreeMap::from([(HYGON_VISIBLE_DEVICES.to_owned(), "void".to_owned())]);
         if device.compute_capability.as_deref() == Some(Z100_GRAPHICS_VERSION) {
-            // vLLM's skinny GEMM path targets newer ROCm architectures; gfx906 must
-            // stay on the generic kernel path to avoid selecting an invalid implementation.
+            // The audited gfx906 runtime preserves BF16 and avoids the skinny GEMM
+            // implementation that only targets newer ROCm architectures.
+            environment.insert(VLLM_DCU_BF16.to_owned(), "1".to_owned());
             environment.insert(VLLM_ROCM_USE_SKINNY_GEMM.to_owned(), "0".to_owned());
         }
 
@@ -645,6 +647,7 @@ mod tests {
             Some("void")
         );
         assert!(!plan.environment.contains_key(VLLM_ROCM_USE_SKINNY_GEMM));
+        assert!(!plan.environment.contains_key(VLLM_DCU_BF16));
         assert!(plan.device_requests.is_empty());
         assert_eq!(plan.runtime, None);
         assert_eq!(
@@ -662,7 +665,7 @@ mod tests {
     }
 
     #[test]
-    fn z100_injection_disables_the_unsupported_skinny_gemm_path() {
+    fn z100_injection_applies_the_audited_vllm_environment() {
         let mut z100 = device(0, "GPU-6f0cb08eb50618c1", 1, 128);
         z100.compute_capability = Some(Z100_GRAPHICS_VERSION.to_owned());
         let injector = injector(vec![z100], None);
@@ -676,6 +679,10 @@ mod tests {
                 .get(VLLM_ROCM_USE_SKINNY_GEMM)
                 .map(String::as_str),
             Some("0")
+        );
+        assert_eq!(
+            plan.environment.get(VLLM_DCU_BF16).map(String::as_str),
+            Some("1")
         );
     }
 

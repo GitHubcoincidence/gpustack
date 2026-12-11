@@ -465,7 +465,9 @@ find "$model" -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum
                 )
         evidence.text(
             'result.txt',
-            f'status={status}\nstage=M8-ACC.5H-Z100L-numpy1-managed-read-only-preflight\nfailed_step={failed_step}\nexpected_head={expected_head}\n',
+            f'status={status}\n'
+            'stage=M8-ACC.5H-Z100L-numpy1-segstride1-managed-read-only-preflight\n'
+            f'failed_step={failed_step}\nexpected_head={expected_head}\n',
         )
         manifest_sha = evidence.seal()
         print(f'preflight_status={status}')

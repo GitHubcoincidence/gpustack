@@ -38,12 +38,14 @@ assert manifest['model.safetensors'] == config.model_weight_sha256
 assert metadata['total_bytes'] == config.model_total_bytes
 assert metadata['weight_sha256'] == config.model_weight_sha256
 assert config.runner_image == (
-    'sha256:dd361e36a4744a1804ee78341fd3a77446cf8f1b28f4959352f4b4581147dbe2'
+    'sha256:6753bb55fa3528bd68a783c0c636a5c2ad62671b89c596c57af578a9ec420df0'
 )
-assert config.runner_tag == 'gpustack/z100l-vllm:gfx906-ea1623ed-numpy1'
-assert config.runner_size_bytes == 87_540_247_473
+assert config.runner_tag == (
+    'gpustack/z100l-vllm:gfx906-ea1623ed-numpy1-segstride1'
+)
+assert config.runner_size_bytes == 87_540_465_213
 assert config.runner_artifact_manifest_sha256 == (
-    '9993d83464f63f3a4f9f1311edf58057476d1995039d57326ec8080977226c0c'
+    '8e2fd87b0da05c9b5efef89dca713d9e7cb4cdd9a8323cd9082f39436e6c9ba9'
 )
 assert config.ssh_command()[-3:] == [config.hygon_host, 'bash', '-s']
 assert f'ControlPath={config.ssh_control_path}' in config.ssh_command()
@@ -56,6 +58,16 @@ assert config.worker_ifname == 'enp1s0'
 assert config.cluster_name == 'm8acc5h-z100l-cluster-a6'
 assert config.worker_name == 'm8acc5h-z100l-worker-a6'
 assert config.model_name == 'm8acc5h-z100l-qwen25-05b-a6'
+assert config.remote_root == Path(
+    '/data/gpustack-rust-worker/m8acc5h-z100l-segstride1-managed-a6'
+)
+assert config.remote_run_root == Path('/run/gs-z1-mgd-a6')
+assert len(
+    str(config.remote_docker_exec / 'containerd/containerd-debug.sock').encode(
+        'utf-8'
+    )
+) < 104
+assert config.authorization_stage.endswith('segstride1-managed-vllm-window')
 assert config.remote_docker_data.parent == config.remote_docker_cache
 assert config.remote_docker_cache.parent == Path('/data/gpustack-rust-worker/image-cache')
 assert config.remote_root not in config.remote_docker_data.parents
@@ -126,6 +138,7 @@ PY
 
 printf '[4/5] lifecycle and parser contract\n'
 python3 - "$SCRIPT_DIR" <<'PY'
+import json
 import subprocess
 import inspect
 import sys
@@ -272,24 +285,86 @@ except runtime_tool.support.GateError:
 else:
     raise SystemExit('flattened Managed manifest was accepted')
 
-valid_chat = {
-    'choices': [
-        {'message': {'role': 'assistant', 'content': ' HYGON_OK\n'}},
-    ]
+assert runtime_tool.NATURAL_CHAT_CASES == (
+    ('arithmetic', 'What is 2 + 2? Reply with only the number.', '4'),
+    (
+        'capital',
+        'What is the capital of France? Reply with only the city name.',
+        'Paris',
+    ),
+)
+
+
+class FakeChatResponse:
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, _kind, _value, _traceback):
+        return False
+
+    def read(self, _limit):
+        return b'{"choices":[{"message":{"content":"4"}}]}'
+
+
+captured_chat = {}
+original_urlopen = runtime_tool.urllib.request.urlopen
+
+
+def fake_urlopen(request, timeout):
+    captured_chat['body'] = json.loads(request.data)
+    captured_chat['destination'] = request.get_header('X-gpustack-model-instance')
+    captured_chat['timeout'] = timeout
+    return FakeChatResponse()
+
+
+runtime_tool.urllib.request.urlopen = fake_urlopen
+try:
+    code, response = runtime_tool.chat_request(
+        'https://example.invalid/v1/chat/completions',
+        'secret-token',
+        config.model_name,
+        runtime_tool.NATURAL_CHAT_CASES[0][1],
+        'model-41-73.static',
+    )
+finally:
+    runtime_tool.urllib.request.urlopen = original_urlopen
+assert code == 200
+assert response['choices'][0]['message']['content'] == '4'
+assert captured_chat == {
+    'body': {
+        'model': config.model_name,
+        'messages': [
+            {'role': 'user', 'content': runtime_tool.NATURAL_CHAT_CASES[0][1]}
+        ],
+        'temperature': 0,
+        'max_tokens': 16,
+        'seed': 368,
+    },
+    'destination': 'model-41-73.static',
+    'timeout': 180,
 }
-runtime_tool.validate_chat(valid_chat)
-for invalid_content in ('', 'HYGON_OK extra', 'unrelated output'):
-    invalid_chat = {
+
+for _case_id, _prompt, expected_content in runtime_tool.NATURAL_CHAT_CASES:
+    valid_chat = {
         'choices': [
-            {'message': {'role': 'assistant', 'content': invalid_content}},
+            {'message': {'role': 'assistant', 'content': f' {expected_content}\n'}},
         ]
     }
-    try:
-        runtime_tool.validate_chat(invalid_chat)
-    except runtime_tool.support.GateError:
-        pass
-    else:
-        raise SystemExit('semantic chat mismatch was accepted')
+    runtime_tool.validate_chat(valid_chat, expected_content)
+    for invalid_content in ('', f'{expected_content} extra', 'unrelated output'):
+        invalid_chat = {
+            'choices': [
+                {'message': {'role': 'assistant', 'content': invalid_content}},
+            ]
+        }
+        try:
+            runtime_tool.validate_chat(invalid_chat, expected_content)
+        except runtime_tool.support.GateError:
+            pass
+        else:
+            raise SystemExit('natural semantic chat mismatch was accepted')
 
 listener_namespace = {}
 exec(runtime_tool.support.UNIX_LISTENER_COUNTER, listener_namespace)
@@ -381,6 +456,12 @@ model_source = inspect.getsource(runtime_tool.create_model)
 assert "'--dtype=bfloat16'" in model_source
 container_source = inspect.getsource(runtime_tool.validate_container)
 assert "'VLLM_ROCM_USE_SKINNY_GEMM=0'" in container_source
+assert "'VLLM_DCU_BF16=1'" in container_source
+assert 'VLLM_GFX906_ATTN_EAGER_FALLBACK=' in container_source
+inference_source = inspect.getsource(runtime_tool.inference_gates)
+assert 'NATURAL_CHAT_CASES' in inference_source
+assert 'worker-direct-chat-' in inference_source
+assert 'repeated-chat-' in inference_source
 remove_source = inspect.getsource(runtime_tool.remove_remote_trees)
 assert "['umount', '--', str(namespace_mount)]" in remove_source
 assert "parts[separator + 1] != 'nsfs'" in remove_source
@@ -492,8 +573,8 @@ grep -q "IdentitiesOnly=yes" "$SCRIPT_DIR/config.py"
 grep -q "ConnectionAttempts=1" "$SCRIPT_DIR/config.py"
 grep -q "ControlMaster=yes" "$SCRIPT_DIR/config.py"
 grep -q "ssh_stability_samples = 5" "$SCRIPT_DIR/config.py"
-grep -q "M8-ACC.5H-Z100L-numpy1-managed-read-only-preflight" "$SCRIPT_DIR/preflight.py"
-grep -q "M8-ACC.5H-Z100L-numpy1-managed-vllm-window" "$SCRIPT_DIR/config.py"
+grep -q "M8-ACC.5H-Z100L-numpy1-segstride1-managed-read-only-preflight" "$SCRIPT_DIR/preflight.py"
+grep -q "M8-ACC.5H-Z100L-numpy1-segstride1-managed-vllm-window" "$SCRIPT_DIR/config.py"
 grep -q "M8ACC5H_AUTHORIZATION" "$SCRIPT_DIR/executor.sh"
 grep -q "M8ACC5H_WATCHDOG_CLEANUP_EVIDENCE" "$SCRIPT_DIR/watchdog.sh"
 printf 'm8acc5h_106_formal_tool_self_test=PASS\n'

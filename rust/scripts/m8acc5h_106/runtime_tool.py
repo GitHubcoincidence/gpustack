@@ -19,11 +19,18 @@ from config import Config
 import support
 
 
-FORMAL_STAGE = 'M8-ACC.5H-Z100L-numpy1-managed-vllm-formal'
-CLEANUP_STAGE = 'M8-ACC.5H-Z100L-numpy1-managed-vllm-cleanup'
-AUDIT_STAGE = 'M8-ACC.5H-Z100L-numpy1-managed-vllm-post-audit'
+FORMAL_STAGE = 'M8-ACC.5H-Z100L-numpy1-segstride1-managed-vllm-formal'
+CLEANUP_STAGE = 'M8-ACC.5H-Z100L-numpy1-segstride1-managed-vllm-cleanup'
+AUDIT_STAGE = 'M8-ACC.5H-Z100L-numpy1-segstride1-managed-vllm-post-audit'
 WORKER_STATE_SEQUENCE = ['pending', 'scheduled', 'initializing', 'starting', 'running']
-EXPECTED_CHAT_CONTENT = 'HYGON_OK'
+NATURAL_CHAT_CASES: Tuple[Tuple[str, str, str], ...] = (
+    ('arithmetic', 'What is 2 + 2? Reply with only the number.', '4'),
+    (
+        'capital',
+        'What is the capital of France? Reply with only the city name.',
+        'Paris',
+    ),
+)
 
 
 class ModelInstanceWatch:
@@ -539,9 +546,7 @@ docker --host unix://{config.remote_docker_socket} image inspect {config.runner_
     item = inspected[0]
     support.require(item.get('Architecture') == 'amd64', 'Runner architecture drifted')
     support.require(item.get('Os') == 'linux', 'Runner operating system drifted')
-    support.require(
-        item.get('Id') == config.runner_image, 'Runner image ID drifted'
-    )
+    support.require(item.get('Id') == config.runner_image, 'Runner image ID drifted')
     support.require(
         item.get('Size') == config.runner_size_bytes, 'Runner expanded size drifted'
     )
@@ -825,6 +830,17 @@ docker --host "$socket" inspect "$ids"
         'VLLM_ROCM_USE_SKINNY_GEMM=0' in environment,
         'Z100L skinny GEMM compatibility guard missing',
     )
+    support.require(
+        'VLLM_DCU_BF16=1' in environment,
+        'Z100L BF16 compatibility guard missing',
+    )
+    support.require(
+        not any(
+            value.startswith('VLLM_GFX906_ATTN_EAGER_FALLBACK=')
+            for value in environment
+        ),
+        'Z100L attention eager fallback must remain disabled',
+    )
     security = host.get('SecurityOpt') or []
     for option in ('no-new-privileges:true', 'seccomp=unconfined', 'label=disable'):
         support.require(
@@ -878,8 +894,7 @@ def validate_managed_manifest(
         spec.get('accelerator_backend') == 'dtk', 'manifest backend drifted'
     )
     support.require(
-        spec.get('gpus')
-        == [{'uuid': config.accelerator_stable_id, 'host_index': 0}],
+        spec.get('gpus') == [{'uuid': config.accelerator_stable_id, 'host_index': 0}],
         'manifest selected device drifted',
     )
     support.require(
@@ -889,19 +904,19 @@ def validate_managed_manifest(
 
 
 def chat_request(
-    url: str, token: str, model: str, destination: Optional[str] = None
+    url: str,
+    token: str,
+    model: str,
+    prompt: str,
+    destination: Optional[str] = None,
 ) -> Tuple[int, Any]:
-    """Send the fixed deterministic chat probe through one authenticated route."""
+    """Send one frozen natural prompt through an authenticated route."""
     body = {
         'model': model,
-        'messages': [
-            {
-                'role': 'user',
-                'content': f'Reply with exactly: {EXPECTED_CHAT_CONTENT}',
-            }
-        ],
+        'messages': [{'role': 'user', 'content': prompt}],
         'temperature': 0,
         'max_tokens': 16,
+        'seed': 368,
     }
     headers = {'Authorization': f'Bearer {token}', 'Accept': 'application/json'}
     if destination is not None:
@@ -922,8 +937,8 @@ def chat_request(
         return error.code, json.loads(payload or b'null')
 
 
-def validate_chat(value: Any) -> None:
-    """Require one non-empty OpenAI-compatible assistant response."""
+def validate_chat(value: Any, expected_content: str) -> None:
+    """Require one exact OpenAI-compatible natural answer."""
     support.require(isinstance(value, dict), 'chat response is not an object')
     choices = value.get('choices')
     support.require(
@@ -933,8 +948,8 @@ def validate_chat(value: Any) -> None:
     content = message.get('content') if isinstance(message, dict) else None
     support.require(isinstance(content, str), 'chat content is unavailable')
     support.require(
-        content.strip() == EXPECTED_CHAT_CONTENT,
-        'chat content does not match the deterministic marker',
+        content.strip() == expected_content,
+        'chat content does not match the frozen natural answer',
     )
 
 
@@ -948,22 +963,30 @@ def inference_gates(
 ) -> None:
     """Validate Server routing, direct Worker routing, logs, and idempotency."""
     operator_token = config.api_key_file.read_text(encoding='utf-8').strip()
-    code, server_value = chat_request(
-        f'{config.server_url}v1/chat/completions', operator_token, config.model_name
-    )
-    support.require(code == 200, f'Server chat returned HTTP {code}')
-    validate_chat(server_value)
-    evidence.json('server-chat.json', server_value)
     destination = f'model-{model_id}-{instance_id}.static'
-    code, direct_value = chat_request(
-        f'http://{config.worker_ip}:{config.worker_port}/v1/chat/completions',
-        cluster_token,
-        config.model_name,
-        destination,
-    )
-    support.require(code == 200, f'Worker direct chat returned HTTP {code}')
-    validate_chat(direct_value)
-    evidence.json('worker-direct-chat.json', direct_value)
+    for case_id, prompt, expected_content in NATURAL_CHAT_CASES:
+        code, server_value = chat_request(
+            f'{config.server_url}v1/chat/completions',
+            operator_token,
+            config.model_name,
+            prompt,
+        )
+        support.require(code == 200, f'Server {case_id} chat returned HTTP {code}')
+        validate_chat(server_value, expected_content)
+        evidence.json(f'server-chat-{case_id}.json', server_value)
+
+        code, direct_value = chat_request(
+            f'http://{config.worker_ip}:{config.worker_port}/v1/chat/completions',
+            cluster_token,
+            config.model_name,
+            prompt,
+            destination,
+        )
+        support.require(
+            code == 200, f'Worker direct {case_id} chat returned HTTP {code}'
+        )
+        validate_chat(direct_value, expected_content)
+        evidence.json(f'worker-direct-chat-{case_id}.json', direct_value)
     logs = evidence_remote(
         config,
         evidence,
@@ -977,12 +1000,19 @@ docker --host unix://{config.remote_docker_socket} logs --tail 500 {shlex.quote(
         bool(logs.stdout.strip() or logs.stderr.strip()), 'container logs are empty'
     )
     for attempt in range(1, 4):
-        code, value = chat_request(
-            f'{config.server_url}v1/chat/completions', operator_token, config.model_name
-        )
-        support.require(code == 200, f'repeated chat returned HTTP {code}')
-        validate_chat(value)
-        evidence.json(f'repeated-chat-{attempt}.json', value)
+        for case_id, prompt, expected_content in NATURAL_CHAT_CASES:
+            code, value = chat_request(
+                f'{config.server_url}v1/chat/completions',
+                operator_token,
+                config.model_name,
+                prompt,
+            )
+            support.require(
+                code == 200,
+                f'repeated {case_id} chat returned HTTP {code}',
+            )
+            validate_chat(value, expected_content)
+            evidence.json(f'repeated-chat-{attempt}-{case_id}.json', value)
         current = remote_json(
             config,
             evidence,
@@ -1107,9 +1137,7 @@ stop_exact {config.remote_docker_pid} {shlex.quote(str(config.remote_docker_data
 stop_exact {config.remote_proxy_pid} {shlex.quote(str(config.remote_proxy_script))}
 printf 'remote_runtime_stopped=true\n'
 '''
-    evidence_remote_direct(
-        config, evidence, 'remote-runtime-stop', script, timeout=300
-    )
+    evidence_remote_direct(config, evidence, 'remote-runtime-stop', script, timeout=300)
 
 
 def remove_remote_trees(config: Config, evidence: support.Evidence) -> None:

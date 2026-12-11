@@ -15,9 +15,7 @@ class Config:
         self.server_url = f'http://127.0.0.1:{self.server_port}/'
         self.remote_server_url = 'http://127.0.0.1:28091/'
         self.remote_server_port = 28091
-        self.remote_server_socket = Path(
-            '/run/gpustack-m8acc5h-server-forward.sock'
-        )
+        self.remote_server_socket = Path('/run/gpustack-m8acc5h-server-forward.sock')
         self.api_key_file = Path(
             '/home/wujiaxing/.config/gpustack-rust/m8acc5h-management-api-key'
         )
@@ -38,7 +36,9 @@ class Config:
         self.worker_port = 22150
         self.metrics_port = 22151
         self.cluster_name = 'm8acc5h-z100l-cluster-a6'
-        self.cluster_description = 'Isolated M8-ACC.5H Z100L managed vLLM gate'
+        self.cluster_description = (
+            'Isolated M8-ACC.5H Z100L Segment-stride managed vLLM gate'
+        )
         self.model_name = 'm8acc5h-z100l-qwen25-05b-a6'
         self.model_path = Path('/data/models/gpupilot-qwen25-05b')
         self.model_file_count = 10
@@ -50,35 +50,37 @@ class Config:
         self.model_metadata = (
             self.repo / 'rust/fixtures/m8acc5h/qwen25-05b.metadata.json'
         )
-        self.runner_tag = 'gpustack/z100l-vllm:gfx906-ea1623ed-numpy1'
+        self.runner_tag = 'gpustack/z100l-vllm:gfx906-ea1623ed-numpy1-segstride1'
         self.runner_image = (
-            'sha256:dd361e36a4744a1804ee78341fd3a77446cf8f1b28f4959352f4b4581147dbe2'
+            'sha256:6753bb55fa3528bd68a783c0c636a5c2ad62671b89c596c57af578a9ec420df0'
         )
-        self.runner_size_bytes = 87_540_247_473
+        self.runner_size_bytes = 87_540_465_213
         self.runner_artifact_root = Path(
-            '/data/gpustack-rust-worker/z100l-numpy-compat/build'
+            '/data/gpustack-rust-worker/z100l-numpy1-attention-overlay/build'
         )
         self.runner_artifact_manifest = (
             self.runner_artifact_root / 'artifact-files.sha256'
         )
         self.runner_artifact_manifest_sha256 = (
-            '9993d83464f63f3a4f9f1311edf58057476d1995039d57326ec8080977226c0c'
+            '8e2fd87b0da05c9b5efef89dca713d9e7cb4cdd9a8323cd9082f39436e6c9ba9'
         )
         self.minimum_data_available_bytes = 80_000_000_000
         self.accelerator_backend = 'dtk'
         self.accelerator_index = 0
         self.accelerator_stable_id = 'GPU-6f0cb08eb50618c1'
         self.product_commit = '0d31fdc833c3caad0a0806f1ade8cd2642a5aada'
-        self.remote_root = Path('/data/gpustack-rust-worker/m8acc5h-z100l-managed-a1')
-        self.remote_run_root = Path('/run/gpustack-rust-m8acc5h-z100l-managed-a1')
+        self.remote_root = Path(
+            '/data/gpustack-rust-worker/m8acc5h-z100l-segstride1-managed-a6'
+        )
+        self.remote_run_root = Path('/run/gs-z1-mgd-a6')
         self.remote_evidence = Path(
-            '/data/gpustack-rust-worker/evidence/m8acc5h-z100l-managed-formal-a1'
+            '/data/gpustack-rust-worker/evidence/'
+            'm8acc5h-z100l-segstride1-managed-formal-a6'
         )
         self.remote_docker_socket = self.remote_run_root / 'docker.sock'
         self.remote_docker_pid = self.remote_run_root / 'dockerd.pid'
         self.remote_docker_cache = Path(
-            '/data/gpustack-rust-worker/image-cache/'
-            'dtk26.04-z100l-source-build'
+            '/data/gpustack-rust-worker/image-cache/' 'dtk26.04-z100l-source-build'
         )
         self.remote_docker_data = self.remote_docker_cache / 'docker-data'
         self.remote_docker_exec = self.remote_run_root / 'docker-exec'
@@ -99,7 +101,7 @@ class Config:
         self.remote_worker_stdout = self.remote_root / 'worker.stdout'
         self.remote_worker_stderr = self.remote_root / 'worker.stderr'
         self.authorization_stage = (
-            'M8-ACC.5H-Z100L-numpy1-managed-vllm-window'
+            'M8-ACC.5H-Z100L-numpy1-segstride1-managed-vllm-window'
         )
 
     def ssh_common_options(self) -> List[str]:
