@@ -199,3 +199,8 @@ eager fallback的自然问题通过只证明unified-attention是当前语义分�
 DCU1必须始终不可见并在审计中保持空闲；主Docker、固定镜像缓存和Server都不得修改。若prefill单独失败，优先
 检查2D路径；若decode单独失败，优先检查3D/reduce；若单segment通过而默认segment失败，优先检查分段或reduce；
 若只有BF16失败，优先检查BF16 lowering。formal运行前仍须最终HEAD preflight和一次性授权。
+
+HEAD`195b08d15ec199a916ecf9d5b0ee9efd7888dc43`上的只读preflight a1已PASS，manifest文件SHA-256为
+`eaa99c6ba3294011c5a293dd97de2bac11c572d50d478a5a79a30cfb8c3ed7bd`。该运行没有启动Docker、
+容器或kernel。由于记录本检查点会产生新HEAD，a1只证明当时环境满足门禁，不作为formal授权输入；新最终HEAD
+必须重新运行只读preflight。

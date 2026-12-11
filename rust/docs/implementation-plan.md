@@ -2833,3 +2833,9 @@ HEAD在106通过216项Worker单测、3项characterization、6项package contract
 check和两套M8 self-test后，才允许运行只读preflight。当前状态为
 `z100l_attention_kernel_preflight_pending`；preflight不会启动容器或访问DCU，formal仍须绑定最终HEAD、清单和
 stage的新授权，Worker eager fallback注入与Managed attempt 6继续禁止。
+
+治理HEAD`195b08d15ec199a916ecf9d5b0ee9efd7888dc43`的完整质量门与只读preflight a1已经PASS，preflight
+manifest文件SHA-256为`eaa99c6ba3294011c5a293dd97de2bac11c572d50d478a5a79a30cfb8c3ed7bd`。该次没有
+启动Docker、容器或kernel。由于本检查点文档提交会改变HEAD，a1不得用于formal授权；当前状态为
+`z100l_attention_kernel_final_preflight_pending`。下一步只允许同步新的最终HEAD、复核质量门并重跑只读a2；
+a2通过后停止在`z100l_attention_kernel_formal_authorization_pending`等待用户明确授权。

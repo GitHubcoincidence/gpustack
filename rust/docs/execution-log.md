@@ -10877,3 +10877,9 @@
   单测、3项characterization、6项package contract、Clippy、离线workspace check和两套M8 self-test；未启动
   Docker或访问DCU。当前停止点为`z100l_attention_kernel_preflight_pending`，下一步在治理最终HEAD重跑完整
   质量门和只读preflight；formal仍须新授权，Worker fallback注入与Managed attempt 6继续禁止。
+- 治理HEAD`195b08d15ec199a916ecf9d5b0ee9efd7888dc43`在106重新通过相同完整质量门。只读preflight a1为
+  PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-attention-kernel-preflight-20261211-a1`，
+  manifest文件SHA-256为`eaa99c6ba3294011c5a293dd97de2bac11c572d50d478a5a79a30cfb8c3ed7bd`；没有启动
+  Docker、容器或kernel。为记录该解锁检查点而产生的下一治理提交会改变HEAD，因此a1只保留为有效环境证据，
+  不得签发formal授权；必须在新最终HEAD重跑a2。
