@@ -10883,3 +10883,32 @@
   manifest文件SHA-256为`eaa99c6ba3294011c5a293dd97de2bac11c572d50d478a5a79a30cfb8c3ed7bd`；没有启动
   Docker、容器或kernel。为记录该解锁检查点而产生的下一治理提交会改变HEAD，因此a1只保留为有效环境证据，
   不得签发formal授权；必须在新最终HEAD重跑a2。
+
+### 2026-12-11：attention kernel差分定位decode分段物理步长
+
+- 最终HEAD`9b90822698bb299144e4bd3174cc7fc3e232d161`重新通过216项Worker单测、3项characterization、
+  6项package contract、格式、Clippy、离线workspace check和两套M8 self-test。只读preflight a2为PASS，
+  证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-attention-kernel-preflight-20261211-a2`，
+  manifest文件SHA-256为`a5dfce98a546733b1f21c0bb092bd57fd34f33bb3747920d49b70076cc365b28`。
+- 用户明确授权后，watchdog只启动隔离dockerd和唯一model-free容器；容器为`network none`、非privileged，
+  只映射DCU0四个设备节点，不挂载模型，不创建Server资源。18个case全部完成，三次重复均确定性，所有输出
+  NaN/Inf均为0；因此formal工作流为有效`PASS`。正式证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-attention-kernel-formal-20261211-a1`，
+  manifest文件SHA-256为`e80a10ab11b0df621c4790f23188e68ccf64cb9bfbf35f205cce061416f39a0e`。
+- 数值矩阵为11项通过、7项不匹配。BF16 43-token prefill通过；FP16 prefill只有1个元素超过冻结容差，
+  最大绝对误差0.001953125。decode在KV 44/128/512上，BF16与FP16的默认多segment共6项大面积不匹配，
+  首错都为`[0,1,0]`；相同输入强制单segment后全部通过。KV 2048的默认与单segment在两种dtype下都通过。
+  该模式排除随机不稳定和BF16专属lowering，把主因限定到短上下文decode的分段工作区寻址。
+- 固定源码`triton_unified_attention.py`的只读审计确认：工作区第三维容量为256，短上下文活动segment为16；
+  `kernel_unified_attention_3d`用活动`NUM_SEGMENTS_PER_SEQ`计算writer物理偏移，而`reduce_segments`按
+  `segm_output.shape[2]`即容量256读取。head 0的基址偶然相同，head 1开始错位，解释了统一首错；KV 2048时
+  活动segment恰为256，writer与reader步长重新一致。`kernel_unified_attention_3d_mq2`存在同类写法，须同步
+  修正，但其他producer在修改前继续单独审计。
+- 独立post-audit为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-attention-kernel-post-audit-20261211-a1`，
+  manifest文件SHA-256为`2f8d32bbea7b510438c5ecb211c5f9824b2463bce1cfcd8d5797483de5ac3f2d`；授权文件已退休，
+  临时目录、容器、daemon、进程、mount均归零，主Docker未变，两张DCU恢复基线。
+- 当前停止点为`z100l_attention_segment_stride_fix_implementation_pending`。下一步只实现受哈希保护的最小
+  vLLM源码overlay、离线正反回归和构建计划；不得向Rust Worker注入eager fallback，不得直接重跑Managed
+  attempt 6。新的DCU正式差分仍须最终HEAD只读preflight和新的一次性授权。

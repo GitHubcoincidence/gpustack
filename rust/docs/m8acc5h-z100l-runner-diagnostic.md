@@ -204,3 +204,27 @@ HEAD`195b08d15ec199a916ecf9d5b0ee9efd7888dc43`上的只读preflight a1已PASS，
 `eaa99c6ba3294011c5a293dd97de2bac11c572d50d478a5a79a30cfb8c3ed7bd`。该运行没有启动Docker、
 容器或kernel。由于记录本检查点会产生新HEAD，a1只证明当时环境满足门禁，不作为formal授权输入；新最终HEAD
 必须重新运行只读preflight。
+
+最终HEAD`9b90822698bb299144e4bd3174cc7fc3e232d161`上的preflight a2和获授权formal a1均已完成。
+formal矩阵18/18项完整、每项三次输出确定、无NaN/Inf，工作流、cleanup和post-audit均PASS；数值分类为
+11项通过、7项不匹配。BF16 prefill通过，FP16 prefill仅1个元素轻微超过阈值。decode的决定性模式如下：
+
+- KV 44、128、512：BF16/FP16默认segment均失败，首错统一为`[0,1,0]`；
+- 相同KV、dtype和输入改为单segment后全部通过；
+- KV 2048：默认与单segment在BF16/FP16下全部通过。
+
+这不是随机kernel不稳定，也不是BF16专属问题。固定源码中segment工作区的第三维容量为256；短KV调度使用16个
+活动segment。3D writer用活动`NUM_SEGMENTS_PER_SEQ`作为`segm_output`、`segm_max`和`segm_expsum`的
+物理stride，reducer却按工作区真实第三维256读取。head 0的地址仍重合，head 1开始错位，与首错位置完全一致；
+KV 2048时活动数恰为256，因此默认路径恢复正确。单segment隔离臂同时把活动数和容量变为1，所以也通过。
+
+最小修复是在3D writer及mq2 writer中新增真实`SEG_STRIDE`并只用它计算三类临时张量的物理偏移；活动segment
+数继续控制网格和算法。不得通过全局强制256个活动segment掩盖问题，也不得把reducer改为紧密活动布局，因为
+实际缓冲区是容量固定的持久张量，其他producer仍需按真实tensor stride审计。修复须作为带目标基线哈希、补丁
+哈希和应用后哈希的Runner源码overlay进入离线构建；先完成离线地址回归，再以新授权重跑相同18项矩阵。
+
+preflight、formal和post-audit manifest文件SHA-256依次为
+`a5dfce98a546733b1f21c0bb092bd57fd34f33bb3747920d49b70076cc365b28`、
+`e80a10ab11b0df621c4790f23188e68ccf64cb9bfbf35f205cce061416f39a0e`和
+`2f8d32bbea7b510438c5ecb211c5f9824b2463bce1cfcd8d5797483de5ac3f2d`。当前停止点为
+`z100l_attention_segment_stride_fix_implementation_pending`；Managed attempt 6继续禁止运行。

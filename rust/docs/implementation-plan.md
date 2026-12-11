@@ -2839,3 +2839,26 @@ manifest文件SHA-256为`eaa99c6ba3294011c5a293dd97de2bac11c572d50d478a5a79a30cf
 启动Docker、容器或kernel。由于本检查点文档提交会改变HEAD，a1不得用于formal授权；当前状态为
 `z100l_attention_kernel_final_preflight_pending`。下一步只允许同步新的最终HEAD、复核质量门并重跑只读a2；
 a2通过后停止在`z100l_attention_kernel_formal_authorization_pending`等待用户明确授权。
+
+最终HEAD`9b90822698bb299144e4bd3174cc7fc3e232d161`的完整质量门和只读preflight a2均PASS，preflight
+manifest文件SHA-256为`a5dfce98a546733b1f21c0bb092bd57fd34f33bb3747920d49b70076cc365b28`。获授权的
+formal a1完成18/18项且清理、post-audit通过；formal与post-audit manifest文件SHA-256分别为
+`e80a10ab11b0df621c4790f23188e68ccf64cb9bfbf35f205cce061416f39a0e`和
+`2f8d32bbea7b510438c5ecb211c5f9824b2463bce1cfcd8d5797483de5ac3f2d`。数值结果为11项通过、7项
+不匹配：短KV默认多segment在两种dtype下都失败，同输入单segment全部通过，KV 2048两臂全部通过。
+
+源码审计把根因固定为decode writer与reducer对segment工作区物理步长的理解不一致：短KV活动segment为16，
+真实工作区容量为256；writer按16写，reducer按256读。D430冻结以下实现顺序：
+
+1. 生成受哈希保护的最小vLLM源码overlay，只修改`kernel_unified_attention_3d`和
+   `kernel_unified_attention_3d_mq2`的segment工作区写入寻址；
+2. 显式传入真实物理`SEG_STRIDE`，让三类segment临时张量使用相同物理布局；活动segment数继续只控制网格和
+   计算，不改变调度策略；
+3. 在离线self-test中以模拟地址或纯Python索引覆盖`active < capacity`、`active == capacity`、多KV head和
+   mq2分支，并拒绝把reducer改为活动步长或强制256活动segment；
+4. 把overlay源码、目标文件基线SHA-256、补丁SHA-256和应用后SHA-256加入Runner构建计划与制品清单；
+5. 离线门通过后，在新最终HEAD执行只读preflight并取得新授权，重跑同一18项model-free正式矩阵；
+6. 18项矩阵通过后才重建新的不可变Runner身份，依次重跑自然问题语义门和Rust Worker Managed门。
+
+当前状态为`z100l_attention_segment_stride_fix_implementation_pending`。本阶段不得把诊断用
+`VLLM_GFX906_ATTN_EAGER_FALLBACK=1`提升为Worker默认值，也不得直接执行Managed attempt 6。
