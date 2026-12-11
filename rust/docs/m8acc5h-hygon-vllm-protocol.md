@@ -132,3 +132,23 @@ formal attempt 5已经通过生命周期、容器和路由门，但旧NumPy1镜�
 Runner自动catalog选择不进入attempt 6。当前只允许完成离线工具验证、治理提交、同步106和最终HEAD的全新
 只读preflight。preflight PASS不授权启动隔离daemon、Worker、vLLM或DCU负载；正式Managed attempt 6必须
 绑定新的最终HEAD、manifest和上述segment-stride stage取得新的一次性明确授权。
+
+## Segment-stride Managed attempt 6结果
+
+最终HEAD`bdfd913a1ce4f367251a837b1cf3cc3ecd7d5522`的a2 preflight及用户授权formal均通过。Cluster 13、
+Worker 430、Model 37和Instance 129完成唯一Managed链路；WebSocket状态为完整五状态，轮询最终到running。
+容器只注入DCU0四个设备节点、非privileged、使用固定修复镜像和冻结环境，未设置attention eager fallback。
+
+Server与Worker直连均对两项自然问题精确返回`4`和`Paris`，Server重复三轮结果一致且容器未重启。正式
+cleanup与独立post-audit均PASS：Server资源、实验运行时、端口、mount和目录归零，两张DCU恢复idle，主
+Docker无漂移，固定Runner缓存保留；授权文件已退役，watchdog补救未触发。
+
+证据manifest SHA-256如下：
+
+- preflight：`30d9a47fd5101af42e6425ab433313572a0d585af0bc4927712fce9338900fff`；
+- formal：`593952a686bd2fbf9ad40955b1485159ffc9d099506287d420d08ba71bc71829`；
+- cleanup：`7edbdd5d2c107f39cc1adf7211d9960b2035157d36852d9d91450dc2c5fe200b`；
+- post-audit：`2ffbaf8729a6dbaae32e95c0f62d930da2e0798e32a92fdc0e8cd5cc1c37a8d6`。
+
+技术状态为`ready_for_review`。本协议没有把结果扩张到Runner自动catalog选择、多DCU、镜像分发或其他
+型号；这些能力仍须独立设计和验收。

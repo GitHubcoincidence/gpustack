@@ -375,3 +375,7 @@ Model Instance、Worker协调器、Managed持久manifest、容器生命周期、
 实现提交`d06ba034`已经把上述配方接入`m8acc5h_106` formal工具和Hygon注入器，并通过106完整离线质量门。
 这只是`tooling_ready_final_preflight_pending`，不属于新的DCU结果。后续证据和裁决记录在Managed协议及执行
 日志中；本Runner诊断协议继续保留D439的单体能力结论，不提前宣称Managed或自动选择完成。
+
+Managed attempt 6随后在最终授权HEAD完成完整五状态、容器、双路由自然语义、三轮幂等、cleanup和独立
+post-audit，技术结果为`ready_for_review`。这说明本诊断协议验收的修复镜像已被Rust Worker真实Managed链路
+成功驱动；用户正式接受前仍不改写为最终accepted，Runner自动选择继续不在本协议结论内。

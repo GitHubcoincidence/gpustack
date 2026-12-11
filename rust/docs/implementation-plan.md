@@ -3073,9 +3073,30 @@ check、全目标Clippy `-D warnings`、Python/Shell语法和五段工具self-te
 
 治理HEAD`3a0ee6acba0cfc7bf61fc1c2f897bdc2d4e92eb2`在106再次通过完整离线质量门；随后只读preflight a1
 为PASS，manifest SHA-256为`3ecc89858f67c3cff78a8331ed171006975962e92b238a336de82acd5a1c5639`，release
-Worker SHA-256为`4cc8c6476290a0e238b3d88b18e42256a9ad1fc90786102933eb89e39d922459`。46个证据文件全部为
-0600，独立清单复算与秘密文件名审计通过；结果绑定正确HEAD、正式Server health 200及冻结Runner缓存。
+Worker SHA-256为`4cc8c6476290a0e238b3d88b18e42256a9ad1fc90786102933eb89e39d922459`。55个证据文件全部为
+0600，54条manifest记录覆盖除manifest自身外的全部文件；独立清单复算与秘密文件名审计通过，结果绑定
+正确HEAD、正式Server health 200及冻结Runner缓存。此前根据截断终端列表得到的46项人工计数已纠正，
+不改变封存manifest或PASS状态。
 
 记录a1会产生新的治理HEAD，因此a1只作为工具与环境检查点，不能用于formal授权。当前状态保持
 `z100l_segstride1_managed_attempt6_final_authorization_preflight_pending`：提交并同步本记录后，在新的最终HEAD
 复跑离线门并使用此前不存在的a2证据目录重新执行只读preflight；a2通过后停止并等待用户正式授权。
+
+### Managed attempt 6正式结果
+
+最终授权HEAD`bdfd913a1ce4f367251a837b1cf3cc3ecd7d5522`再次通过全部离线门。a2只读preflight PASS后，用户
+明确授权唯一a6写入窗口；watchdog最终退出0，formal、cleanup和独立post-audit均PASS。
+
+正式链路创建Cluster 13、Worker 430、Model 37和Instance 129。WebSocket证据包含完整五状态，轮询证据从
+scheduled采样到running。Instance实际容器使用冻结Segment-stride镜像，非privileged、host网络、没有
+DeviceRequests，只映射`/dev/kfd`、`/dev/mkfd`、`/dev/dri/card1`和`/dev/dri/renderD128`。环境同时包含
+`VLLM_DCU_BF16=1`与`VLLM_ROCM_USE_SKINNY_GEMM=0`，且不含attention eager fallback。
+
+Server和Worker直连对两项冻结问题均精确返回`4`与`Paris`；Server路径再执行三轮，两题全部一致，容器ID
+保持不变且RestartCount为0。主cleanup PASS；独立post-audit证明Server对象不存在、两张DCU均idle、实验
+进程/端口/目录/mount归零、固定镜像缓存保留、主Docker与preflight基线逐项相同。一次性授权已删除，
+watchdog补救cleanup未触发。
+
+当前状态为`z100l_segstride1_managed_attempt6_result_ready_for_review`。下一步只允许用户审阅本次Managed
+结果；接受后才把海光单DCU显式Runner Managed能力标记为accepted，并另行冻结Runner自动catalog选择阶段。
+本次结果不覆盖自动选择、镜像分发、多DCU、其他海光型号或FP16 2D prefill精度问题。

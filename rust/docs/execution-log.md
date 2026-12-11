@@ -11181,9 +11181,39 @@
   `4cc8c6476290a0e238b3d88b18e42256a9ad1fc90786102933eb89e39d922459`，嵌入Git commit为
   `3a0ee6acba0c`。正式Server health为200，Hygon主机为`openeuler-dcu`，冻结Runner身份、artifact、模型、
   端口、隔离目录、主Docker基线和设备空闲门均通过。
-- 46个证据文件全部为0600。独立调用`support.verify_manifest`复算清单通过，证据目录不存在token、key或
-  authorization命名的文件；preflight已关闭临时SSH master和反向Socket。该过程没有创建Server资源、启动
-  Worker/隔离daemon/模型容器或运行DCU负载。
+- a1实际包含55个证据文件且全部为0600，54条manifest记录覆盖除manifest自身外的全部文件。早先根据截断
+  终端列表记录的46项计数已纠正；独立调用`support.verify_manifest`复算清单通过，封存哈希和PASS状态不变。
+  证据目录不存在token、key或authorization命名的文件；preflight已关闭临时SSH master和反向Socket。该过程
+  没有创建Server资源、启动Worker/隔离daemon/模型容器或运行DCU负载。
 - 本记录会改变Git HEAD，因此a1保留为`PASS/non-authorizing checkpoint`，不得直接生成formal授权。当前停止点
   为`z100l_segstride1_managed_attempt6_final_authorization_preflight_pending`；下一许可动作是提交并同步本记录，
   在新最终HEAD复跑离线门并以全新a2目录执行只读preflight，a2通过后停止等待用户授权。
+
+### 2026-12-12：Z100L Managed attempt 6正式通过并进入审阅
+
+- 最终授权HEAD为`bdfd913a1ce4f367251a837b1cf3cc3ecd7d5522`。106再次通过`cargo fmt`、Worker
+  216+3+6项测试、locked/offline workspace check、全目标Clippy、Python/Shell语法和Managed五段self-test。
+- a2只读preflight PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-segstride1-managed-preflight-20261212-a2`，
+  manifest文件SHA-256为`30d9a47fd5101af42e6425ab433313572a0d585af0bc4927712fce9338900fff`；release
+  Worker SHA-256为`57083273f0dc20a3ce562953a46af4a09348fdd4d2465de576d2a2d53bf9b9aa`。55个证据
+  文件均为0600，54条manifest完整覆盖除manifest自身外的所有文件，独立复算通过。
+- 用户确认正式范围后创建0600单链接一次性授权，精确绑定HEAD、a2 manifest和segment-stride stage。watchdog
+  退出0，创建Cluster 13、Worker 430、Model 37和Instance 129。事件链为
+  `pending/scheduled/initializing/starting/running`；轮询从scheduled采样到running。
+- 容器使用`sha256:6753bb55...ec420df0`，非privileged、host网络、DeviceRequests为空，只映射DCU0的
+  `/dev/kfd`、`/dev/mkfd`、`card1`和`renderD128`。环境含`VLLM_DCU_BF16=1`与
+  `VLLM_ROCM_USE_SKINNY_GEMM=0`，不含`VLLM_GFX906_ATTN_EAGER_FALLBACK`。
+- Server路由和Worker直连的算术题、法国首都题分别精确返回`4`、`Paris`；Server路径随后重复三轮，两题
+  全部一致。三次inspect证明容器ID不变且RestartCount为0。
+- formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-segstride1-managed-formal-20261212-a6`，
+  manifest文件SHA-256为`593952a686bd2fbf9ad40955b1485159ffc9d099506287d420d08ba71bc71829`；104个
+  证据文件全部为0600，`smoke_passed=true`且`cleanup_passed=true`。
+- 主cleanup PASS，manifest文件SHA-256为
+  `7edbdd5d2c107f39cc1adf7211d9960b2035157d36852d9d91450dc2c5fe200b`。独立post-audit PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-segstride1-managed-post-audit-20261212-a6`，
+  manifest文件SHA-256为`2ffbaf8729a6dbaae32e95c0f62d930da2e0798e32a92fdc0e8cd5cc1c37a8d6`。
+  两张DCU恢复idle，实验资源、进程、端口、目录和mount归零，主Docker与preflight基线一致，固定Runner缓存保留。
+- 一次性授权已按精确路径退役；watchdog补救cleanup未触发。四份manifest均独立复算通过。当前状态为
+  `z100l_segstride1_managed_attempt6_result_ready_for_review`；下一步仅为用户审阅，不自动开始Runner选择实现。
