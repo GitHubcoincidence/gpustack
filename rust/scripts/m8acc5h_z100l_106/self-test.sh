@@ -27,6 +27,7 @@ from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, sys.argv[1])
 from attention_kernel_config import AttentionKernelConfig
+from attention_kernel_overlay_config import AttentionKernelOverlayConfig
 from config import Config
 from cpu_reference_config import CpuReferenceConfig
 from differential_config import DifferentialConfig
@@ -44,11 +45,13 @@ import support
 
 config = Config()
 attention_config = AttentionKernelConfig()
+attention_overlay_config = AttentionKernelOverlayConfig()
 cpu_config = CpuReferenceConfig()
 diff_config = DifferentialConfig()
 eager_config = EagerFallbackConfig()
 plan = runtime_tool.plan_value(config)
 attention_plan = attention_kernel_tool.plan_value(attention_config)
+attention_overlay_plan = attention_kernel_tool.plan_value(attention_overlay_config)
 cpu_plan = cpu_reference_tool.plan_value(cpu_config)
 diff_plan = differential_tool.plan_value(diff_config)
 eager_plan = eager_fallback_tool.plan_value(eager_config)
@@ -141,6 +144,55 @@ assert attention_plan['matrix'] == {
         'float16': {'atol': 0.001, 'rtol': 0.001},
     },
 }
+assert attention_overlay_config.image_tag.endswith(
+    'gfx906-ea1623ed-numpy1-segstride1'
+)
+assert attention_overlay_config.image_id == (
+    'sha256:6753bb55fa3528bd68a783c0c636a5c2ad62671b89c596c57af578a9ec420df0'
+)
+assert attention_overlay_config.image_size_bytes == 87_540_465_213
+assert attention_overlay_config.artifact_manifest_sha256 == (
+    '8e2fd87b0da05c9b5efef89dca713d9e7cb4cdd9a8323cd9082f39436e6c9ba9'
+)
+assert attention_overlay_config.remote_root != attention_config.remote_root
+assert attention_overlay_config.remote_run_root != attention_config.remote_run_root
+assert attention_overlay_config.owner_label != attention_config.owner_label
+assert attention_overlay_config.owner_value != attention_config.owner_value
+assert attention_overlay_config.preflight_stage.endswith(
+    'numpy1-segstride1-attention-kernel-preflight'
+)
+assert attention_overlay_config.authorization_stage.endswith(
+    'numpy1-segstride1-attention-kernel-window'
+)
+assert attention_overlay_config.result_stage.endswith(
+    'numpy1-segstride1-attention-kernel-differential'
+)
+assert attention_overlay_plan['image_id'] == attention_overlay_config.image_id
+assert attention_overlay_plan['matrix'] == attention_plan['matrix']
+assert attention_overlay_plan['planned_cases'] == attention_plan['planned_cases']
+assert attention_overlay_plan['network'] == 'none'
+assert attention_overlay_plan['model_mount'] is False
+assert attention_overlay_plan['server_resources'] is False
+assert str(config.model_path) not in attention_overlay_plan['container_arguments']
+script_directory = Path(sys.argv[1])
+overlay_wrappers = {
+    name: (script_directory / name).read_text(encoding='utf-8')
+    for name in (
+        'attention-kernel-overlay-cleanup.sh',
+        'attention-kernel-overlay-executor.sh',
+        'attention-kernel-overlay-post-audit.sh',
+        'attention-kernel-overlay-preflight.sh',
+        'attention-kernel-overlay-watchdog.sh',
+    )
+}
+for wrapper in overlay_wrappers.values():
+    assert 'attention_kernel_overlay_tool.py' in wrapper or (
+        'attention-kernel-overlay-executor.sh' in wrapper
+    )
+    assert 'Z100L_ATTN_OVERLAY_' in wrapper
+assert 'timeout --foreground --signal=TERM --kill-after=300 18000' in (
+    overlay_wrappers['attention-kernel-overlay-watchdog.sh']
+)
 planned_attention = attention_kernel_probe.planned_cases()
 assert len(planned_attention) == 18
 assert planned_attention[0]['id'] == 'prefill-bfloat16-2d'

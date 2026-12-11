@@ -8,7 +8,7 @@ import os
 import re
 import shlex
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from attention_kernel_config import AttentionKernelConfig
 import attention_kernel_probe
@@ -128,9 +128,12 @@ def run_kernel_probe(
     return record
 
 
-def execute(args: argparse.Namespace) -> int:
+def execute(
+    args: argparse.Namespace, config: Optional[AttentionKernelConfig] = None
+) -> int:
     """Run the authorized kernel differential and always converge through cleanup."""
-    config = AttentionKernelConfig()
+    if config is None:
+        config = AttentionKernelConfig()
     evidence = support.Evidence(args.evidence)
     state: Dict[str, Any] = {'window_entered': False}
     status = 'FAIL'
@@ -229,22 +232,24 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> None:
-    """Dispatch the selected kernel differential stage."""
-    args = build_parser().parse_args()
-    config = AttentionKernelConfig()
+def dispatch(args: argparse.Namespace, config: AttentionKernelConfig) -> int:
+    """Dispatch one command against an explicitly frozen candidate config."""
     if args.command == 'plan':
         print(json.dumps(plan_value(config), indent=2, sort_keys=True))
-        raise SystemExit(0)
+        return 0
     if args.command == 'preflight':
-        raise SystemExit(
-            preflight.run_preflight(args.expected_head, args.evidence, config)
-        )
+        return preflight.run_preflight(args.expected_head, args.evidence, config)
     if args.command == 'execute':
-        raise SystemExit(execute(args))
+        return execute(args, config)
     if args.command == 'cleanup':
-        raise SystemExit(runtime_tool.cleanup_command(args, config))
-    raise SystemExit(runtime_tool.post_audit(args, config))
+        return runtime_tool.cleanup_command(args, config)
+    return runtime_tool.post_audit(args, config)
+
+
+def main() -> None:
+    """Dispatch the historical NumPy1 candidate command surface."""
+    args = build_parser().parse_args()
+    raise SystemExit(dispatch(args, AttentionKernelConfig()))
 
 
 if __name__ == '__main__':
