@@ -11167,3 +11167,23 @@
   `z100l_segstride1_managed_attempt6_tooling_ready_final_preflight_pending`。下一许可动作是提交并同步本治理
   检查点，在新的最终HEAD复跑离线门并使用全新目录执行只读preflight；preflight通过后必须停止，formal
   仍须用户按最终HEAD、manifest和`M8-ACC.5H-Z100L-numpy1-segstride1-managed-vllm-window`单独授权。
+
+### 2026-12-11：Z100L Managed attempt 6首次只读preflight通过
+
+- 治理提交`3a0ee6acba0cfc7bf61fc1c2f897bdc2d4e92eb2`同步106后再次通过`cargo fmt`、Worker
+  216+3+6项测试、locked/offline workspace check、全目标Clippy `-D warnings`、Python/Shell语法和
+  Managed五段self-test，远端工作树保持干净。
+- 只读preflight a1为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/m8acc5h-z100l-segstride1-managed-preflight-20261211-a1`，
+  manifest文件SHA-256为`3ecc89858f67c3cff78a8331ed171006975962e92b238a336de82acd5a1c5639`。结果文件绑定
+  stage `M8-ACC.5H-Z100L-numpy1-segstride1-managed-read-only-preflight`和正确40位HEAD，失败步骤为none。
+- preflight构建的release Worker SHA-256为
+  `4cc8c6476290a0e238b3d88b18e42256a9ad1fc90786102933eb89e39d922459`，嵌入Git commit为
+  `3a0ee6acba0c`。正式Server health为200，Hygon主机为`openeuler-dcu`，冻结Runner身份、artifact、模型、
+  端口、隔离目录、主Docker基线和设备空闲门均通过。
+- 46个证据文件全部为0600。独立调用`support.verify_manifest`复算清单通过，证据目录不存在token、key或
+  authorization命名的文件；preflight已关闭临时SSH master和反向Socket。该过程没有创建Server资源、启动
+  Worker/隔离daemon/模型容器或运行DCU负载。
+- 本记录会改变Git HEAD，因此a1保留为`PASS/non-authorizing checkpoint`，不得直接生成formal授权。当前停止点
+  为`z100l_segstride1_managed_attempt6_final_authorization_preflight_pending`；下一许可动作是提交并同步本记录，
+  在新最终HEAD复跑离线门并以全新a2目录执行只读preflight，a2通过后停止等待用户授权。

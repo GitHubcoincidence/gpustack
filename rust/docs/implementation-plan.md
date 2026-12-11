@@ -3070,3 +3070,12 @@ check、全目标Clippy `-D warnings`、Python/Shell语法和五段工具self-te
 创建Cluster/Worker/Model、启动隔离Docker、映射DCU0和运行vLLM仍须用户对最终HEAD、preflight manifest及
 `M8-ACC.5H-Z100L-numpy1-segstride1-managed-vllm-window`给出新的单次明确授权。Runner自动选择继续延期，
 不得用本门结果宣称已经实现。
+
+治理HEAD`3a0ee6acba0cfc7bf61fc1c2f897bdc2d4e92eb2`在106再次通过完整离线质量门；随后只读preflight a1
+为PASS，manifest SHA-256为`3ecc89858f67c3cff78a8331ed171006975962e92b238a336de82acd5a1c5639`，release
+Worker SHA-256为`4cc8c6476290a0e238b3d88b18e42256a9ad1fc90786102933eb89e39d922459`。46个证据文件全部为
+0600，独立清单复算与秘密文件名审计通过；结果绑定正确HEAD、正式Server health 200及冻结Runner缓存。
+
+记录a1会产生新的治理HEAD，因此a1只作为工具与环境检查点，不能用于formal授权。当前状态保持
+`z100l_segstride1_managed_attempt6_final_authorization_preflight_pending`：提交并同步本记录后，在新的最终HEAD
+复跑离线门并使用此前不存在的a2证据目录重新执行只读preflight；a2通过后停止并等待用户正式授权。
