@@ -2900,3 +2900,16 @@ D432把后续门修正为：
 提交`24f971c3`已实现并通过本机静态门及106的6组源码构建、6组NumPy1+Overlay和5组Z100L诊断自测。
 当前状态为`z100l_numpy1_attention_overlay_tooling_ready_final_preflight_pending`；该状态不授权构建、DCU
 或Server写入。
+
+最终HEAD`23372e52a4f1c5533cd1b3be0ce5dea78e8cbedb`的只读compat preflight a1和用户授权的零设备
+formal build a1均PASS；两者manifest文件SHA-256分别为
+`0adfd790c50a35f946b7800cb5dcf9c870122790d53eaae32b1451279fdd5398`和
+`168bbf5b0d58b6ce739d1d4709369d2de65faa029a9e703236b6d2f626ca06cf`。候选镜像固定为
+`gpustack/z100l-vllm:gfx906-ea1623ed-numpy1-segstride1`、
+`sha256:6753bb55fa3528bd68a783c0c636a5c2ad62671b89c596c57af578a9ec420df0`；零设备ABI、依赖差分、
+Overlay三哈希、制品清单、cleanup、post-audit和主Docker恒等门全部通过。
+
+当前状态为`z100l_numpy1_attention_overlay_build_ready_for_review`。用户接受前不得把该镜像作为已验证
+DCU Runner；接受后下一实现边界仅为复制并重绑定既有18项kernel矩阵工具到新镜像身份、独立路径和新stage，
+先完成无设备self-test与只读preflight。真正映射DCU0、运行18项矩阵、自然问题语义门和Managed均继续需要
+各自后续门禁。

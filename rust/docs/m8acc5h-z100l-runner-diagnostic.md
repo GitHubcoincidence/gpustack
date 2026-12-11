@@ -261,3 +261,16 @@ D432保留三哈希与最小源码修改，但把Overlay移动到NumPy1兼容构
 Python/Triton JIT文件；Torch、Triton wheel和vLLM扩展不重新编译。新工具使用独立路径和授权stage，历史
 `numpy1`镜像及artifact保持不变。当前仍是`tooling_ready`，下一步为最终HEAD的只读compat preflight；
 任何构建和设备测试仍未获授权。
+
+### 9.2 零设备构建结果
+
+最终HEAD的只读preflight和获授权构建均通过。新镜像为
+`gpustack/z100l-vllm:gfx906-ea1623ed-numpy1-segstride1`，精确ID为
+`sha256:6753bb55fa3528bd68a783c0c636a5c2ad62671b89c596c57af578a9ec420df0`，linux/amd64展开大小
+87,540,465,213字节。运行包审计保留NumPy 1.26.4、OpenCV 4.11.0.86、Torch 2.11.0、Triton 3.6.0和
+vLLM 0.1.3+dtk2604；Overlay目标文件哈希为`8e58fb53...dfe0`，与冻结结果完全一致。
+
+构建和审计全程没有设备映射：正式审计容器为非privileged、`network=none`、设备列表空。成功cleanup与
+post-audit已经停止隔离daemon并清除容器、进程、mount和临时目录，主Docker保持不变。该结果只证明镜像
+构建、NumPy ABI与Overlay交付正确，状态为`ready_for_review`；没有运行真实DCU attention kernel，也不能
+替代新的18项矩阵。

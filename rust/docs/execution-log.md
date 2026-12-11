@@ -10959,3 +10959,32 @@
   当前停止点为`z100l_numpy1_attention_overlay_tooling_ready_final_preflight_pending`。下一步只允许在包含本
   治理记录的新最终HEAD运行只读compat preflight；零设备构建仍须独立的一次性授权，DCU差分和Managed
   attempt 6继续禁止。
+
+### 2026-12-11：NumPy1 segment stride候选完成零设备构建
+
+- 最终HEAD`23372e52a4f1c5533cd1b3be0ce5dea78e8cbedb`在106重新通过源码构建6/6、NumPy1+Overlay
+  6/6、既有Z100L诊断5/5、compileall和工作树门。只读compat preflight a1为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-attention-overlay-preflight-20261211-a1`，
+  manifest文件SHA-256为`0adfd790c50a35f946b7800cb5dcf9c870122790d53eaae32b1451279fdd5398`。
+  固定源码、原目标文件、历史基础镜像、两枚wheel、共享隔离缓存、GNU patch、99,739,664,384字节可用
+  空间、零设备和主Docker基线全部通过；预检没有启动daemon、容器或DCU任务。
+- 用户明确授权后，formal a1绑定上述HEAD和manifest并消费模式`600`的一次性授权文件。独立watchdog以
+  3900秒延迟武装；主流程在时限内完成后立即取消，watchdog没有触发。正式证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-numpy1-attention-overlay-build-20261211-a1`，
+  manifest文件SHA-256为`168bbf5b0d58b6ce739d1d4709369d2de65faa029a9e703236b6d2f626ca06cf`，
+  结果为`PASS`且`failed_step=none`。
+- 新候选标签为`gpustack/z100l-vllm:gfx906-ea1623ed-numpy1-segstride1`，镜像ID为
+  `sha256:6753bb55fa3528bd68a783c0c636a5c2ad62671b89c596c57af578a9ec420df0`，平台linux/amd64，
+  展开大小87,540,465,213字节。镜像label同时绑定基础镜像ID、固定源码commit和overlay SHA-256。
+- 零设备审计确认NumPy 1.26.4、OpenCV 4.11.0.86、Torch 2.11.0、Triton 3.6.0、vLLM分发版
+  0.1.3+dtk2604以及Torch/NumPy往返；`cupy-cuda12x==14.0.1`被精确移除。完整`pip check`从基础
+  19项变为候选17项，只消除D405冻结的两条NumPy 2.2.6旧冲突。
+- Overlay原文件、补丁和应用后文件SHA-256分别为`a0ab1ecf...5758a`、`5b968f4c...109a5`和
+  `8e58fb53...dfe0`；构建时、镜像内审计、制品提取和独立post-audit均匹配。受保护artifact位于
+  `/data/gpustack-rust-worker/z100l-numpy1-attention-overlay/build`，约1,000,711字节，清单中全部文件
+  复核通过。
+- 正式audit容器为非privileged、`network=none`、设备列表空、DeviceRequests为空，只挂载artifact目录。
+  cleanup和post-audit均PASS；隔离daemon、容器、进程、mount、运行目录和临时目录归零，主Docker前后
+  恒等，可用空间为99,449,548,800字节。该结果只达到`ready_for_review`，尚未证明真实DCU kernel修复。
+  当前停止点为`z100l_numpy1_attention_overlay_build_ready_for_review`；用户接受后才允许为新镜像重绑定
+  同一18项DCU0矩阵工具并执行新的只读preflight，正式DCU运行仍须独立授权，Managed attempt 6继续禁止。
