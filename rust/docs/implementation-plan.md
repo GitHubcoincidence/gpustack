@@ -3014,3 +3014,17 @@ daemon、创建容器或占用DCU。
 6. 只有两题均精确通过且恢复审计PASS，才评审是否进入Managed attempt 6和Runner选择接线。
 
 本记录不授权第5步；FP16 2D prefill精度问题继续保持独立，不阻塞该BF16自然语义门，也不得在本门修改容差。
+
+最终HEAD`21abc293dfaef3d48e3e1893ccb25b3bbc53d989`在106通过无设备质量门后，只读preflight a1为
+PASS。用户确认正式范围后，formal a1完成两项自然问题并自动清理，独立post-audit也为PASS：
+
+- arithmetic响应精确为`4`，capital响应精确为`Paris`；
+- 实际容器使用固定镜像ID`sha256:6753bb55...0df0`，命令导出BF16和关闭skinny GEMM变量，且没有
+  `VLLM_GFX906_ATTN_EAGER_FALLBACK`；
+- 容器非privileged，只映射DCU0的四个设备节点，三个bind mount均为只读，DCU1保持0%；
+- 授权文件已退役，watchdog补救清理未触发；自动cleanup后隔离运行时归零；
+- post-audit确认两张DCU恢复0%、主Docker与preflight基线一致、目标进程/端口/目录/容器均不存在。
+
+当前状态为`z100l_segstride1_natural_semantic_result_ready_for_review`。下一步只有用户结果审阅：接受后才把自然
+语义门标记为`accepted`，并另行讨论Managed attempt 6及Runner自动选择接线；本次授权已经消费，不能用于
+任何后续模型容器、Worker或Server资源操作。

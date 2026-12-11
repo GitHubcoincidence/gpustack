@@ -342,3 +342,17 @@ HTTP路径。新配置固定精确镜像ID、artifact、模型清单、BF16参�
 工具提交`187171ce`已通过本机静态门和106完整5/5 self-test，当前只达到
 `tooling_ready_final_preflight_pending`，没有启动任何模型或DCU负载。真实执行前必须以包含本记录的最终HEAD
 生成全新只读preflight；preflight通过后仍须新的单次明确授权。
+
+### 9.8 自然语义formal结果
+
+最终HEAD的只读preflight、用户授权formal和独立post-audit均通过。修复镜像的vLLM模型列表身份正确，算术题
+响应精确为`4`，法国首都题响应精确为`Paris`。容器真实启动命令导出BF16和关闭skinny GEMM变量，没有设置
+attention eager fallback；`--enforce-eager`仅让vLLM不使用图捕获，不会替换unified-attention kernel。
+
+容器非privileged，只映射DCU0四个设备节点，DCU1没有映射且运行期间保持0%。模型、探针和hyhal都是只读
+挂载。DCU0加载模型时显存为51%。自动cleanup、一次性授权退役和独立post-audit均成功，两张DCU最终恢复
+0%，实验daemon、容器、进程、端口、mount和临时目录归零，主Docker无变化。
+
+该技术结果证明修复镜像在单Z100L显式vLLM路径上恢复了D427冻结的自然语义，当前状态为
+`ready_for_review`。它尚不等同于Rust Worker Managed生命周期或自动Runner选择通过，需用户审阅接受后再
+为下一阶段制定独立范围和授权。

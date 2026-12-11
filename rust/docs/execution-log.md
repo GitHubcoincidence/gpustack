@@ -11108,3 +11108,28 @@
 - 当前停止点为`z100l_segstride1_natural_semantic_tooling_ready_final_preflight_pending`。下一步提交本记录后，
   在新最终HEAD复跑无设备门并运行只读preflight；通过后必须停止等待用户新授权，不能直接启动模型容器，
   Managed attempt 6继续禁止。
+
+### 2026-12-11：修复镜像通过两项自然语义formal
+
+- 最终HEAD`21abc293dfaef3d48e3e1893ccb25b3bbc53d989`在106通过compileall、全部Shell语法、Z100L
+  5/5 self-test、最终plan身份和干净工作树门。只读preflight a1为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-segstride1-natural-semantic-preflight-20261211-a1`，
+  manifest文件SHA-256为`2aa1563ad064b0235d73985c3d86c68ba46f73cb496505fd116aa416f614d7d5`；
+  14项清单全部独立复算通过。两张Z100L均为`0% / Normal`，目标容器、进程和端口为0。
+- 用户确认上一条完整授权范围后，一次性授权绑定最终HEAD、preflight manifest和自然语义stage。formal a1状态为
+  PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-segstride1-natural-semantic-formal-20261211-a1`，
+  manifest文件SHA-256为`29f6bc00e3eaf40a46825a0df6359a8edf4756c75add0c33106ef8353fcca64e`；
+  54项清单全部复算通过，授权文件已经退役，watchdog补救清理没有触发。
+- vLLM模型列表包含`z100l-segstride1-natural-qwen25-05b`。两项真实HTTP响应分别为`4`和`Paris`，与冻结
+  预期逐字一致。实际容器镜像ID为`sha256:6753bb55...0df0`，启动命令导出
+  `VLLM_DCU_BF16=1 VLLM_ROCM_USE_SKINNY_GEMM=0`，没有`VLLM_GFX906_ATTN_EAGER_FALLBACK`。
+  命令中的`--enforce-eager`是vLLM执行模式参数，不启用attention eager fallback。
+- 容器为非privileged、host网络、DeviceRequests为空，只映射`/dev/kfd`、`/dev/mkfd`、`card1`和
+  `renderD128`；模型、探针和hyhal挂载均为只读。运行期间DCU0显存51%，DCU1显存和利用率均为0%。
+- 自动cleanup返回`remote_trees_removed=true`。独立post-audit为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-segstride1-natural-semantic-post-audit-20261211-a1`，
+  manifest文件SHA-256为`557b1ed298f5d9e6e20471de8a81c7ee066daf21486aa2c9ba3b7bf00ee939e1`；
+  7项清单复算通过。两张DCU恢复`0% / Normal`，实验运行时归零，主Docker前后恒等。
+- 当前状态为`z100l_segstride1_natural_semantic_result_ready_for_review`。D438不提前代替用户接受结果，
+  也不授权Managed attempt 6、Runner自动选择、多DCU或Server资源操作。
