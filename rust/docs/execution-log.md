@@ -10864,3 +10864,16 @@
   Transformers BF16和其余保持不变的vLLM路径能够生成正确短答案。eager fallback仍只作诊断旁路，尚未验证
   长上下文、连续解码、并发、吞吐和显存，不直接注入Rust Worker生产路径。当前停止点为
   `z100l_unified_attention_fix_design_pending`；在确定修复或受限fallback验收方案前，Managed attempt 6继续禁止。
+
+### 2026-12-11：冻结真实Qwen形状的attention kernel差分
+
+- 只读源码审计确认当前候选Triton已经包含历史gfx906 VEGA/CDNA分类与DPP reduction修订；活动镜像实际从
+  `/opt/triton-gfx906`加载该构建，不存在旧Triton或持久JIT cache混用。当前专项测试没有覆盖Qwen2.5-0.5B的
+  `14 Q heads / 2 KV heads / head_dim 64 / GQA 7`因果prefill/decode，因此不重复应用旧补丁。
+- D429冻结18个model-free case：BF16/FP16各一个43-token prefill，以及四个decode KV长度分别使用默认和单
+  segment；每个case运行3次并记录有限性、误差、首错位置、错位数和输出哈希。单case由子进程隔离，kernel
+  错误或超时保留为诊断结果；容器本身仍为network none、无模型挂载、无Server资源且只映射DCU0。
+- 产品提交`dd3e1e75cb335b637eb460340fb3a3fc66dbcf3c`新增完整工具与回归自测。106同步后通过格式、216项Worker
+  单测、3项characterization、6项package contract、Clippy、离线workspace check和两套M8 self-test；未启动
+  Docker或访问DCU。当前停止点为`z100l_attention_kernel_preflight_pending`，下一步在治理最终HEAD重跑完整
+  质量门和只读preflight；formal仍须新授权，Worker fallback注入与Managed attempt 6继续禁止。

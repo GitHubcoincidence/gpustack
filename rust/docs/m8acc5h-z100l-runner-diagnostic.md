@@ -176,3 +176,26 @@ formal a1已经完成上述单变量验证：同一镜像、模型、BF16、DCU0
 Managed门。formal与post-audit manifest文件SHA-256分别为
 `7c6be99af17760dc9304e1a647319d2f83943f1365b82a0e9dd4d7e9f983c5a9`和
 `8926588f380cefeaf103446985c8e5ee14a89d861365d1286161cdec05d63753`。
+
+## 8. 真实Qwen形状的attention kernel差分
+
+eager fallback的自然问题通过只证明unified-attention是当前语义分歧的必要条件，不能说明应当把慢速参考路径
+产品化。下一门直接比较kernel与同一源码树内的eager参考，不加载模型权重，也不创建Server资源。
+
+冻结矩阵如下：
+
+- query heads 14、KV heads 2、head size 64、GQA 7、KV block size 16；
+- prefill query/KV长度均为43，明确走2D kernel；
+- decode query长度1，KV长度为44、128、512、2048；
+- 每个decode长度分别使用平台默认segment容量和单segment，后者用于区分3D主kernel与segment reduction；
+- BF16与FP16分别运行，每个case在相同输入上重复3次；
+- BF16分类阈值为`atol=0.03, rtol=0.03`，FP16为`atol=0.001, rtol=0.001`。
+
+每个case记录NaN、Inf、最大绝对误差、最大相对误差、首个超过阈值的位置、错位元素数和三次输出SHA-256。
+阈值只用于定位和分类，不会把kernel错值改写成工具失败；子进程错误或超时同样进入完整结果。只有case身份或数量
+漂移、容器隔离失效、证据不完整、DCU1被使用或恢复失败，才把该次formal判为无效。
+
+执行容器使用固定NumPy1镜像ID、`network none`、只映射DCU0四个设备节点和只读HYHAL，不挂载模型目录。
+DCU1必须始终不可见并在审计中保持空闲；主Docker、固定镜像缓存和Server都不得修改。若prefill单独失败，优先
+检查2D路径；若decode单独失败，优先检查3D/reduce；若单segment通过而默认segment失败，优先检查分段或reduce；
+若只有BF16失败，优先检查BF16 lowering。formal运行前仍须最终HEAD preflight和一次性授权。

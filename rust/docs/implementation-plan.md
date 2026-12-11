@@ -2817,3 +2817,19 @@ D428把下一状态更新为`z100l_unified_attention_fix_design_pending`。本�
 fallback直接当作生产修复。下一步须在“修复gfx906 Triton unified-attention”与“仅gfx906启用树内eager
 fallback”之间形成验收方案；至少覆盖多轮连续解码、不同prompt/output长度、长上下文、并发、显存与吞吐，
 并重新运行独立Runner语义门。只有候选方案通过且进入不可变Runner身份后，才重启Managed attempt 6。
+
+源码与镜像层审计确认，当前候选已经应用历史gfx906 VEGA/CDNA分类和DPP reduction修订，不能把相同补丁再次
+作为候选修复；同时现有专项测试没有覆盖Qwen2.5-0.5B的`14 Q heads / 2 KV heads / head_dim 64 / GQA 7`。
+D429因此把下一门调整为model-free kernel差分，而不是先做fallback性能或Worker环境注入：
+
+1. prefill固定真实输入长度43，直接比较2D unified kernel和树内eager参考；
+2. decode固定KV长度44、128、512、2048，分别比较默认split-KV segment和单segment；
+3. BF16与FP16各执行，每个case在相同Q/K/V上重复3次，记录有限性、误差、首错位置和bitwise输出哈希；
+4. 工具完成全部18个case即可形成有效诊断，kernel错值、超时或子进程崩溃作为结果保存，矩阵缺失才判工具失败；
+5. formal仍只允许DCU0、独立dockerd、network none、无模型挂载和无Server资源，并必须完成watchdog与post-audit。
+
+产品提交`dd3e1e75`实现独立配置、kernel探针、executor、watchdog、cleanup、post-audit和回归自测。最终治理
+HEAD在106通过216项Worker单测、3项characterization、6项package contract、格式、Clippy、离线workspace
+check和两套M8 self-test后，才允许运行只读preflight。当前状态为
+`z100l_attention_kernel_preflight_pending`；preflight不会启动容器或访问DCU，formal仍须绑定最终HEAD、清单和
+stage的新授权，Worker eager fallback注入与Managed attempt 6继续禁止。
