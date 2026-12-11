@@ -2879,3 +2879,24 @@ Triton、vLLM扩展或NumPy兼容层。
 6. 以新镜像、同一18项矩阵取得新的DCU0授权并重跑正式差分；矩阵全部通过后才进入自然问题语义门和Managed。
 
 本检查点不授权第3步以后的任何可变操作；Managed attempt 6继续禁止。
+
+首次执行第3步时，旧source-build preflight因`/data`可用空间低于120 GB门而`STOP`。随后按漂移审计
+复核父链，确认旧计划还存在方法错误：`gfx906-ea1623ed-segstride1`直接继承原始源码Runner，没有包含
+已经通过真实单卡推理验收的NumPy1/OpenCV兼容层。该候选即使通过构建也会重新暴露已知NumPy ABI失败，
+因此不能通过降低空间门继续；旧preflight和标签保留为失效方案证据。
+
+D432把后续门修正为：
+
+1. 原始源码构建工具恢复为已验收的`gfx906-ea1623ed`身份，不再承担Overlay交付；
+2. 继续以固定源码镜像、两枚固定wheel和既有`pip check`差分契约重建NumPy1薄层；
+3. 只有在NumPy/OpenCV安装、CuPy清理、vLLM元数据重生成和零设备ABI审计完成后，才以三哈希和
+   GNU patch `--fuzz=0`生成并复制Overlay目标文件；
+4. 输出使用新标签`gpustack/z100l-vllm:gfx906-ea1623ed-numpy1-segstride1`和独立目录、标签、容器及
+   授权stage，不覆盖已接受的`numpy1`镜像与artifact；
+5. 最终HEAD先执行只读compat preflight，验证固定源码、旧镜像身份、wheel可达性、三哈希、共享隔离缓存、
+   空间、主Docker基线和零设备边界；通过后停止等待新的零设备构建授权；
+6. 新镜像构建和post-audit通过后，仍须以其精确ID重跑18项DCU0矩阵，再进入自然问题语义门和Managed。
+
+提交`24f971c3`已实现并通过本机静态门及106的6组源码构建、6组NumPy1+Overlay和5组Z100L诊断自测。
+当前状态为`z100l_numpy1_attention_overlay_tooling_ready_final_preflight_pending`；该状态不授权构建、DCU
+或Server写入。

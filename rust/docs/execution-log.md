@@ -10936,3 +10936,26 @@
 - 当前停止点为`z100l_attention_overlay_tooling_ready_final_preflight_pending`。本阶段没有启动Docker、构建
   镜像、访问DCU或创建Server资源。下一步须先提交本治理检查点并在新的最终HEAD运行只读source-build
   preflight；离线薄层构建仍需要单独的一次性授权，18项DCU差分和Managed attempt 6均继续禁止。
+
+### 2026-12-11：纠正segment stride overlay的NumPy1父链
+
+- 治理HEAD`2430eaadc797124fb925482fc1682b28609382d5`的只读source-build preflight a1在
+  `remote_host`失败关闭：Hygon `/data`可用空间为99,739,664,384字节，低于旧全量源码构建固定的
+  120,000,000,000字节门。证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-attention-segstride-source-build-preflight-20261211-a1`，
+  manifest文件SHA-256为`72a7fbdf6aeaf09f98f9dda2780d7ac664a0eccbdf93ea211d1c497ebd749b51`。
+  该次没有启动Docker、构建镜像、访问DCU或修改Server；全部证据文件清单复核通过。
+- 失败后的漂移审计发现更重要的父链错误：D431把Overlay接到原始源码Runner
+  `gfx906-ea1623ed`，因此候选不会继承已验收`numpy1`镜像的NumPy 1.26.4、OpenCV 4.11.0.86和
+  CuPy清理。降低120 GB门会构建一个重新暴露NumPy ABI问题的错误候选。a1及旧标签
+  `gfx906-ea1623ed-segstride1`因此标记为失效方案的`STOP`证据，不重试、不授权，也不删除。
+- 产品提交`24f971c351c57f571644953454a6f1756deb0885`精确恢复原始源码构建工具到Overlay引入前的内容，
+  并把相同三哈希Overlay迁到NumPy1兼容链末尾。新候选标签为
+  `gpustack/z100l-vllm:gfx906-ea1623ed-numpy1-segstride1`；它使用独立远端目录、运行目录、owner label、
+  审计容器和授权stage。构建上下文仍先在临时副本执行GNU patch `--fuzz=0`，Dockerfile只在NumPy1
+  ABI审计之后替换目标文件，并在镜像内、制品提取和post-audit再次验证哈希。
+- 本机Black、Flake8、compileall、生成计划契约和`git diff --check`均通过。106同步该提交后，原始源码
+  构建自测6/6、新NumPy1+Overlay自测6/6、既有Z100L诊断自测5/5、compileall和工作树审计全部PASS。
+  当前停止点为`z100l_numpy1_attention_overlay_tooling_ready_final_preflight_pending`。下一步只允许在包含本
+  治理记录的新最终HEAD运行只读compat preflight；零设备构建仍须独立的一次性授权，DCU差分和Managed
+  attempt 6继续禁止。

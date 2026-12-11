@@ -249,3 +249,15 @@ segment数量策略、eager fallback和Rust Worker均不变。
 候选镜像名为`gpustack/z100l-vllm:gfx906-ea1623ed-segstride1`，并携带overlay SHA label。该实现目前只达到
 `tooling_ready`，尚未构建镜像、运行DCU或证明18项矩阵通过。下一步先在最终治理HEAD执行只读preflight；
 任何零设备构建、DCU正式差分或Managed运行仍须各自独立授权。
+
+### 9.1 父链纠正
+
+首次只读预检证明上述`gfx906-ea1623ed-segstride1`方案接错了父链：它从原始源码Runner构建，未继承
+已经验收的NumPy 1.26.4、OpenCV 4.11.0.86和CuPy清理。该标签只代表失效的设计目标，从未构建，不能作为
+诊断候选。预检同时因旧全量构建120 GB空间门而`STOP`，且没有Docker、DCU或Server副作用。
+
+D432保留三哈希与最小源码修改，但把Overlay移动到NumPy1兼容构建的最后一步。有效候选标签改为
+`gpustack/z100l-vllm:gfx906-ea1623ed-numpy1-segstride1`：先完成并审计NumPy1兼容层，再替换单一
+Python/Triton JIT文件；Torch、Triton wheel和vLLM扩展不重新编译。新工具使用独立路径和授权stage，历史
+`numpy1`镜像及artifact保持不变。当前仍是`tooling_ready`，下一步为最终HEAD的只读compat preflight；
+任何构建和设备测试仍未获授权。
