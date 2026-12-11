@@ -2913,3 +2913,17 @@ Overlay三哈希、制品清单、cleanup、post-audit和主Docker恒等门全�
 DCU Runner；接受后下一实现边界仅为复制并重绑定既有18项kernel矩阵工具到新镜像身份、独立路径和新stage，
 先完成无设备self-test与只读preflight。真正映射DCU0、运行18项矩阵、自然问题语义门和Managed均继续需要
 各自后续门禁。
+
+用户已经接受D433候选。提交`92a19366`采用D434的配置注入方案完成矩阵重绑定：历史配置和入口保持不变，
+新配置固定`sha256:6753bb55...420df0`、新artifact manifest、独立路径和stage；探针与18项判定逻辑没有复制
+或修改。下一门顺序为：
+
+1. 提交治理记录，形成新的最终HEAD并同步106；
+2. 重跑完整Z100L自测、compileall、计划身份和工作树门；
+3. 使用全新证据目录运行只读Overlay候选kernel preflight，检查镜像缓存、artifact、模型manifest、设备节点、
+   两张DCU空闲、主Docker基线、目标端口/进程/路径零残留；
+4. preflight通过后停止，等待用户明确授权；
+5. 正式窗口只映射DCU0并运行同一18项矩阵，全部case必须完成，随后cleanup和独立post-audit；
+6. 只有18项数值全部满足冻结容差，才允许以该镜像进入自然问题语义门；否则保存矩阵并回到源码分析。
+
+当前状态为`z100l_segstride1_attention_kernel_tooling_ready_final_preflight_pending`。本记录不授权第5步。

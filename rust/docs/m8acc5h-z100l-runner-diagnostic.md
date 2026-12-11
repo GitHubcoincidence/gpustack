@@ -274,3 +274,16 @@ vLLM 0.1.3+dtk2604；Overlay目标文件哈希为`8e58fb53...dfe0`，与冻结�
 post-audit已经停止隔离daemon并清除容器、进程、mount和临时目录，主Docker保持不变。该结果只证明镜像
 构建、NumPy ABI与Overlay交付正确，状态为`ready_for_review`；没有运行真实DCU attention kernel，也不能
 替代新的18项矩阵。
+
+### 9.3 新镜像的18项矩阵入口
+
+用户已接受上述零设备候选进入真实DCU差分。新入口不修改历史矩阵工具，而是以独立配置绑定新镜像ID、
+artifact、容器标签、路径和stage；探针源码和数值规则完全复用。矩阵仍包含：
+
+- BF16和FP16的43-token prefill；
+- BF16和FP16下KV 44、128、512、2048的默认segment与单segment decode；
+- 每项三次重复、固定seed 20261211和原容差，共18项。
+
+计划不挂载模型、不创建Server资源、`network=none`。正式运行只映射DCU0四个设备节点，DCU1必须保持
+空闲；新配置使用独立远端目录和owner label，不会清理旧实验或已验收镜像。当前仅完成无设备工具自测，
+下一步是最终HEAD的只读preflight，尚未获得DCU执行授权。

@@ -10988,3 +10988,21 @@
   恒等，可用空间为99,449,548,800字节。该结果只达到`ready_for_review`，尚未证明真实DCU kernel修复。
   当前停止点为`z100l_numpy1_attention_overlay_build_ready_for_review`；用户接受后才允许为新镜像重绑定
   同一18项DCU0矩阵工具并执行新的只读preflight，正式DCU运行仍须独立授权，Managed attempt 6继续禁止。
+
+### 2026-12-11：接受Overlay候选并重绑定18项kernel矩阵
+
+- 用户确认零设备构建结果没有问题，D433将精确镜像ID、标签、展开大小和artifact manifest固定为真实DCU
+  差分候选。接受范围不包含DCU kernel、自然问题语义或Managed结果。
+- 产品提交`92a19366abf494f6fd923454f74046b0d36a4bae`新增`AttentionKernelOverlayConfig`及独立的
+  preflight、executor、watchdog、cleanup和post-audit入口。旧`AttentionKernelConfig`、旧镜像和旧入口保持
+  不变；公共工具改为显式config dispatch，默认历史入口仍创建旧配置。
+- 新配置只替换候选镜像、artifact、容器前缀、owner label、端口、远端目录和stage。它继续复用同一
+  `attention_kernel_probe.py`：BF16/FP16各一个43-token prefill，以及KV 44/128/512/2048的默认与单segment
+  decode，共18项；Q heads 14、KV heads 2、head size 64、seed 20261211、三次重复和冻结容差均未变化。
+  计划继续为`network=none`、无模型挂载、无Server资源，只在正式窗口映射DCU0四个设备节点并要求DCU1
+  全程空闲。
+- 本机Black、Flake8、compileall、计划契约和`git diff --check`通过。106同步后完整Z100L自测5/5、
+  compileall、18项计划身份和工作树审计全部PASS；没有访问Hygon、启动容器或占用DCU。
+- 当前停止点为`z100l_segstride1_attention_kernel_tooling_ready_final_preflight_pending`。下一步只允许提交本
+  治理检查点，在新最终HEAD重跑相同无设备门并执行只读preflight；preflight通过后停止等待DCU0 formal
+  的新一次性授权，Managed attempt 6继续禁止。
