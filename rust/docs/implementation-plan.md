@@ -2927,3 +2927,23 @@ DCU Runner；接受后下一实现边界仅为复制并重绑定既有18项kerne
 6. 只有18项数值全部满足冻结容差，才允许以该镜像进入自然问题语义门；否则保存矩阵并回到源码分析。
 
 当前状态为`z100l_segstride1_attention_kernel_tooling_ready_final_preflight_pending`。本记录不授权第5步。
+
+首次Overlay formal绑定HEAD`35d94d66ed57308b498b91488f242547bc5310b2`和通过的只读preflight，但在
+`start_docker`阶段因隔离`exec-root`派生的containerd debug socket超过Linux 104字节限制而退出。任何容器、
+DCU kernel case和Server资源都未启动，因此该attempt为非评分基础设施失败，不改变D430的修复假设或18项门禁。
+watchdog cleanup暴露了失效socket幂等性缺口；精确人工收敛后独立post-audit为PASS。
+
+D435只修改执行基础设施：Overlay阶段运行根缩短为`/run/gs-z1-ak-s1`，并让cleanup在daemon不可响应时跳过
+容器枚举、继续执行原有的路径、所有权、进程和mount安全收敛。提交`16e4de62`和`edd5c269`已在106通过完整
+Z100L 5/5 self-test、compileall和Shell语法门；18项矩阵、镜像、artifact、probe、seed、容差和设备映射均未
+改变。
+
+当前状态更新为`z100l_segstride1_attention_kernel_repaired_final_preflight_pending`。后续严格按以下顺序：
+
+1. 提交本非评分失败与修复记录，形成新的最终HEAD并同步106；
+2. 在106复跑无设备质量门，确认Git工作树干净；
+3. 使用全新证据目录运行只读Overlay kernel preflight，重新绑定最终HEAD与新短运行根；
+4. preflight通过后停止，等待新的18项DCU0 formal授权；
+5. 新formal完成后独立验证矩阵清单、数值分类、DCU1空闲和post-audit，再由用户审阅是否进入自然语义门。
+
+旧preflight、授权、formal与cleanup证据只用于解释失败，均不得提升为新attempt输入；Managed attempt 6继续禁止。

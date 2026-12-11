@@ -11006,3 +11006,33 @@
 - 当前停止点为`z100l_segstride1_attention_kernel_tooling_ready_final_preflight_pending`。下一步只允许提交本
   治理检查点，在新最终HEAD重跑相同无设备门并执行只读preflight；preflight通过后停止等待DCU0 formal
   的新一次性授权，Managed attempt 6继续禁止。
+
+### 2026-12-11：Overlay kernel formal因Unix socket路径过长而非评分退出
+
+- 最终HEAD`35d94d66ed57308b498b91488f242547bc5310b2`上的只读preflight a1为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-segstride1-attention-kernel-preflight-20261211-a1`，
+  manifest文件SHA-256为`4db5160bacc685a91d34ec2c3176d1bfdb9f64ac62192e82b49c663ad46621f0`。
+  用户随后明确授权只映射DCU0、无模型、无网络、无Server资源的18项formal。
+- formal a1在`start_docker`阶段失败关闭。隔离dockerd把长`remote_run_root`继续扩展为
+  `docker-exec/containerd/containerd-debug.sock`，超过Linux Unix-domain socket的104字节限制；containerd
+  在任何容器或kernel case启动前退出。因此本次没有产生18项数值结果，不能计为修复通过或失败，只是
+  `non-scoring infrastructure failure`。formal证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-segstride1-attention-kernel-formal-20261211-a1`，
+  manifest文件SHA-256为`09190632c353cb936b029efe2e4093dc6e998ae926c00c4bd88e74d48303e4da`。
+- watchdog cleanup因失效socket存在而执行`docker info`失败，结果为FAIL；其证据manifest文件SHA-256为
+  `5fad000e4bc0e5c6ce886926d3e9adcb2aa88d4c818c4082e390205e11cf3cee`。只读审计确认目标容器、dockerd、
+  containerd、进程和mount均为0，仅剩本阶段的两个精确临时目录及失效socket。验证规范路径、零进程和零mount
+  后只删除这两个实验专用目录；镜像缓存、主Docker、DCU1和Server均未修改。
+- 独立post-audit为PASS，证据目录为
+  `/home/wujiaxing/.local/state/gpustack-rust-worker/evidence/z100l-segstride1-attention-kernel-post-audit-20261211-a1`，
+  manifest文件SHA-256为`6bce78fb33a94e6d6b3bd9c0d2cd02cae1a26b119f9191511d45b769af5b75bd`。
+  两张DCU均回到0%且只有2 MiB基础占用，实验目录、进程、mount和容器归零，主Docker与preflight基线一致。
+- 提交`16e4de62`把Overlay阶段运行根缩短为`/run/gs-z1-ak-s1`，并让cleanup仅在daemon可响应时枚举容器；
+  失效socket被明确记录后继续执行受路径、所有权、进程和mount约束的目录清理。提交`edd5c269`修正对应的
+  生成脚本回归断言。新增自测同时约束containerd debug socket编码长度小于104字节。
+- 106在`edd5c2691c72f182fa0ff0866321d8e5a7f13d0b`上通过Python compileall、全部Shell语法和Z100L工具
+  5/5 self-test；本机`git diff --check`、compileall和Overlay plan JSON门通过。修复没有改变镜像、artifact、
+  probe、18项case、seed、容差、三次重复或设备映射。
+- 当前停止点为`z100l_segstride1_attention_kernel_repaired_final_preflight_pending`。旧preflight、授权和formal
+  均不得复用；下一步只能在包含本记录的新最终HEAD重新执行只读preflight。通过后仍须用户给出新的DCU0
+  formal授权，Managed attempt 6继续禁止。

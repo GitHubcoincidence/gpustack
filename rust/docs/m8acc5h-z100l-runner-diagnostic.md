@@ -287,3 +287,18 @@ artifact、容器标签、路径和stage；探针源码和数值规则完全复�
 计划不挂载模型、不创建Server资源、`network=none`。正式运行只映射DCU0四个设备节点，DCU1必须保持
 空闲；新配置使用独立远端目录和owner label，不会清理旧实验或已验收镜像。当前仅完成无设备工具自测，
 下一步是最终HEAD的只读preflight，尚未获得DCU执行授权。
+
+### 9.4 首次formal的基础设施退出与修复
+
+HEAD`35d94d66ed57308b498b91488f242547bc5310b2`上的只读preflight通过并获用户授权，但formal在
+`start_docker`停止：长运行根使containerd的`containerd-debug.sock`完整路径超过Linux Unix-domain socket
+104字节限制。此时尚未创建容器，也没有运行18项中的任何case，因此该attempt不能用于判断Segment stride
+修复的数值正确性。
+
+失败后的自动cleanup因失效Docker socket返回连接错误而自身标记FAIL；只读审计确认没有容器、daemon、进程
+或mount，仅存在两个精确实验目录。精确收敛后独立post-audit通过，两张DCU、主Docker和Server均未改变。
+
+D435将Overlay阶段运行根缩短为`/run/gs-z1-ak-s1`，并要求测试验证嵌套containerd debug socket少于104字节。
+cleanup仍只处理精确owner和固定规范路径，但会先探测daemon；socket存在而daemon不可响应时记录该状态并继续
+安全收敛目录。该变化不触及镜像、kernel源码、探针、矩阵或数值阈值。下一次formal必须先在新的最终HEAD运行
+全新只读preflight，并取得新的用户授权。
