@@ -1735,3 +1735,12 @@ M8-A.1现有行为特征测试；不得跳到统一入口、CLI删除、Dockerfi
 |---|---|---|---|
 | D442 | 接受Z100L修复镜像Managed attempt 6 | 用户审阅D441后确认结果没有问题，`z100l_segstride1_managed_attempt6`更新为`accepted`。接受范围严格保持为固定Segment-stride镜像、Qwen2.5-0.5B、单DCU0、显式不可变镜像ID和Rust Worker Managed完整生命周期；Runner自动选择、镜像分发、多DCU、其他海光型号和FP16 2D prefill精度均未被接受。 | formal、cleanup和post-audit均PASS，四份manifest已独立复算，一次性资源和授权已经退役。把技术PASS与用户审阅分别记录，既闭合本门，又不提前解锁尚未实现的自动选择能力。 |
 | D443 | 在Runner自动选择设计前建立非正式常驻海光联调节点 | 在106建立系统级`gpustack-z100l-tunnel.service`，以`wujiaxing`身份维持到海光的反向Unix Socket；海光建立隔离Docker、loopback代理和Rust Worker三个root systemd服务。长期Cluster为`hygon-z100l-cluster`（ID 14），Worker为`hygon-z100l-worker`（ID 431），注册地址`192.168.10.15:22150/22151`，服务端状态为`ready`。Worker继续使用受保护的隔离Docker缓存和显式镜像ID，不把常驻节点当作formal证据，也不自动启动模型容器。 | 用户需要在前端持续看到DCU节点并在Runner自动选择实现前进行显式镜像联调。106的用户systemd未启用linger，因此隧道必须由系统级unit托管；海光不能直连106的18091，故沿用已验收的Unix Socket加127.0.0.1:28091代理拓扑。最终跨机health/ready/metrics均为200，四个unit均enabled/active，隔离容器为0，两张DCU保持idle。 |
+
+## 2026-12-21 M8-DL 远程模型来源与 Worker 架构
+
+| ID | 决策项 | 已接受方案 | 理由 |
+|---|---|---|---|
+| D444 | 扩展 D008 的模型来源 | 保留 D318 的本地路径语义。Managed 增加公开 ModelScope 完整仓库，支持独立预下载和部署时自动下载。暂缓 Hugging Face、私有认证、模型库和单文件筛选。 | 先打通组内机器可访问的来源，预下载可独立验证网络和磁盘行为。 |
+| D445 | 隔离文件准备与实例协调 | 新增纯 Rust 的 `gpustack-model-hub`，使用 reqwest、Tokio 和 SHA-256 处理仓库协议与传输。Worker 内的 `ModelFileManager` 统一管理本地解析和远程任务，订阅现有 `DesiredState`。沿用 `worker run` 与现有 Supervisor。 | 独立异步任务限制模型和文件两级并发，避免长下载阻塞实例协调。先用回归测试固定本地行为，再迁移职责，不增加 Watch 或启动模式。 |
+| D446 | 缓存与恢复 | 下载前把版本解析为固定 commit，按来源、仓库、版本隔离缓存。临时数据与正式目录分开，支持流式传输、Range 续传、去重、取消和重启恢复。逐文件校验大小与 SHA-256，完整发布后才上报 ready。 | Server 决定任务是否有效，磁盘证据决定可复用字节。防止不同版本混用、半成品挂载和重复下载。 |
+| D447 | Server 与 Worker 并行推进 | Worker 负责文件准备和运行时，Server 负责资源、实例关联与状态推进。独立预下载和自动部署分别验证，先分离两端开发依赖。 | 独立创建 ModelFile 缺少 HTTP 入口时仍可进行离线开发。接口细节、CLI 参数和验收阶段见[讨论稿](m8dl-modelscope-contract.md)，尚未冻结。 |

@@ -13,6 +13,7 @@
 - [server-contract-v2.2.3.md](server-contract-v2.2.3.md)：M3 固定的 Server endpoint、schema、认证、分页、watch 与错误契约。
 - [worker-contract-v2.2.3.md](worker-contract-v2.2.3.md)：M4 固定的 Worker HTTP、认证、文件/日志/配置、资源 schema、metrics 与依赖版本契约。
 - [implementation-plan.md](implementation-plan.md)：带门禁的里程碑、验证矩阵、证据要求与回滚约束。
+- [m8dl-modelscope-contract.md](m8dl-modelscope-contract.md) 汇总 M8-DL 已确认的 Worker 架构、Rust Server 接口缺口、CLI 与联调验收讨论稿。
 - [environment-baseline.md](environment-baseline.md)：M1 验证过的 90 主机、GPU、Docker、部署、镜像、模型与网络身份。
 - [decisions.md](decisions.md)：已接受的架构决策与被否决的替代方案。
 - [execution-log.md](execution-log.md)：关键检查点、当前停止位置与下一项允许执行的工作。

@@ -11239,3 +11239,15 @@
   `0% / Normal`。因此常驻注册没有启动模型或占用设备。
 - 当前停止点为`hygon_z100l_persistent_worker_active`。用户可在前端刷新查看节点；自动选择实现前，部署模型
   必须显式填写固定镜像ID。下一许可动作是讨论并冻结Runner自动选择阶段，不把本次常驻运行当作formal证据。
+
+### 2026-12-21 M8-DL 公开 ModelScope 方案讨论
+
+- 本轮按用户指定的新任务推进，M8-ACC.5H 常驻节点与 Runner 自动选择的既有进度独立保留。
+  用户接受 D444–D447 的来源和架构。D008 的本地限制仅在该范围内扩展，D318 继续适用。
+- 核对本地、fork 分支和 106 源码基线 `b91adbcab0e92e9bd31754e706e6e270037a23a2`。
+  Python 参照为 v2.2.3 的 `1cfcbbff02aacdb51f0a390378dd7bcddd9bf365`。
+  106 运行中 Rust Server 的 OpenAPI 和路由 Allow 只读观察显示，集合 `/v2/model-files` 仅开放
+  GET/HEAD。独立预下载缺少创建入口。自动部署的控制器行为、租户可见性和状态写回仍待验证。
+- [接口与验收讨论稿](m8dl-modelscope-contract.md) 将已确认边界和待议契约分开。
+  当前停在 `m8dl_architecture_accepted_contract_proposed`。下一步确认 CLI、版本复用、重试取消、
+  Server 对接和分阶段验收。未实现下载器，未创建模型、下载整仓、启动工作负载或修改服务。

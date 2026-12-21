@@ -29,7 +29,7 @@ R1 包含：
 - 原生 Rust 实现的 `gpustack-runtime` 子集，负责系统信息、加速卡 Provider 与 Docker Engine 工作负载生命周期。生产路径不依赖 Python subprocess 或 PyO3；厂商 SDK 只能通过隔离适配层受控加载。
 - vLLM 是唯一推理后端。
 - Docker 是唯一工作负载运行时。
-- 本地模型目录是唯一模型来源。
+- 保留现有本地模型路径。M8-DL 将 Server 托管的模型来源扩展到公开 ModelScope 完整仓库，支持独立预下载和部署时自动下载。两条路径都由目标 Worker 准备文件，vLLM 只读取已验证的本地模型。
 - NVIDIA 基线支持一个 Worker 使用一张或两张本地 GPU，包括跨两张 GPU 的 tensor parallelism；国产卡首期只要求单 Worker、单一加速卡后端和单设备实例，多卡扩展另立门禁。
 - 复用现有厂商兼容的 `gpustack/runner` 镜像作为 vLLM 执行环境，不重写镜像载荷。
 - Runner 选择行为以固定 GPUStack v2.2.3 Python Worker 为兼容标准：模型显式镜像优先，其次推理后端版本配置，最后由 Worker 根据设备后端、变体、运行时、服务版本与平台查询固定 Runner catalog；无兼容项时直接报错。选定镜像拉取后锁定不可变 digest 再创建容器。
@@ -47,7 +47,7 @@ R1 不包含：
 - 通用 AMD ROCm、MUSA、MetaX、Iluvatar、Cambricon、T-Head 或 M8-ACC 首批 CUDA/DTK/CANN 之外的其他加速器后端。
 - SGLang、VoxBox、MindIE、自定义后端或任意命令。
 - 跨 Worker 分布式推理或 Ray 集群。
-- Hugging Face 或 ModelScope 下载、缓存管理或下载进度。
+- Hugging Face 下载、私有仓库认证、模型库接入和按文件筛选远程仓库。ModelScope 的缓存、进度与恢复属于 M8-DL 范围。
 - LoRA、GGUF 解析、speculative decoding 或扩展 KV cache 服务。
 - Benchmark Manager 或 Cache Service Manager。
 - Worker 推理代理、tunnel 模式或 cluster proxy。
