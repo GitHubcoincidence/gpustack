@@ -11251,3 +11251,13 @@
 - [接口与验收讨论稿](m8dl-modelscope-contract.md) 将已确认边界和待议契约分开。
   当前停在 `m8dl_architecture_accepted_contract_proposed`。下一步确认 CLI、版本复用、重试取消、
   Server 对接和分阶段验收。未实现下载器，未创建模型、下载整仓、启动工作负载或修改服务。
+
+### 2026-12-21 M8-DL 方案确认与 Rust Server 交接
+
+- 用户确认 CLI、自动复用、三种文件状态、默认删除语义、内部固定 commit 及 DL.1–6 顺序，见 D448–D449。
+  在编码前按用户要求交付[独立对接文档](m8dl-rust-server-requirements.md)，由用户转发。
+- 基于 `1159e51db74dfd3ab3558ef2ddbedcdd43c63261` 和 Python v2.2.3 核对完整 PUT、来源索引、
+  Model 创建、实例状态及 Watch 格式。再次只读核对 106 的 OpenAPI 与 Allow，文件集合仍缺 POST。
+  `POST /v2/models` 的请求引用未定义、成功响应声明为分页对象，属于需核实的文档差异。
+- 当前为 `m8dl_plan_accepted_server_handoff_ready`。Server 未执行 A01–A12 本轮验收。后续从 DL.1
+  本地行为特征测试开始，再迁移文件管理职责。此次没有改动程序、运行服务或实验资源。
