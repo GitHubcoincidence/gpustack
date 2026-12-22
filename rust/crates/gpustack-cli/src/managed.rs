@@ -26,6 +26,11 @@ use url::Url;
 
 use crate::{EXIT_SUCCESS, Execution, OutputFormat};
 
+mod files;
+pub use files::{ModelFileArgs, ModelFileSubcommand};
+#[cfg(test)]
+use files::{ModelFileDeleteArgs, ModelFileListArgs, ModelFileSelectorArgs};
+
 pub(crate) type ServerStreamSink<'a> = &'a mut dyn FnMut(&[u8]);
 
 #[derive(Debug, Args)]
@@ -94,7 +99,7 @@ pub enum ModelSubcommand {
     Status(ModelSelectorArgs),
     /// Stream logs for the model's single R1 ModelInstance through Server.
     Logs(ModelLogsArgs),
-    /// Inspect or remove Server ModelFile metadata.
+    /// Pre-download models and inspect Server ModelFile records.
     File(ModelFileArgs),
     /// Delete a model by numeric ID or exact name.
     Delete(ModelDeleteArgs),
@@ -175,44 +180,6 @@ impl EmbeddingEncodingFormat {
             Self::Base64 => "base64",
         }
     }
-}
-
-#[derive(Debug, Args)]
-pub struct ModelFileArgs {
-    #[command(subcommand)]
-    pub command: ModelFileSubcommand,
-}
-
-#[derive(Debug, Subcommand)]
-pub enum ModelFileSubcommand {
-    /// List ModelFiles assigned to one exact Worker.
-    List(ModelFileListArgs),
-    /// Get a ModelFile by numeric ID.
-    Get(ModelFileSelectorArgs),
-    /// Delete local-path ModelFile metadata while preserving local files.
-    Delete(ModelFileDeleteArgs),
-}
-
-#[derive(Debug, Args)]
-pub struct ModelFileListArgs {
-    /// Numeric Worker ID or exact Worker name.
-    #[arg(long)]
-    pub worker: String,
-}
-
-#[derive(Debug, Args)]
-pub struct ModelFileSelectorArgs {
-    /// Positive numeric ModelFile ID.
-    pub model_file_id: i64,
-}
-
-#[derive(Debug, Args)]
-pub struct ModelFileDeleteArgs {
-    /// Positive numeric ModelFile ID.
-    pub model_file_id: i64,
-    /// Skip the interactive confirmation.
-    #[arg(long)]
-    pub yes: bool,
 }
 
 #[derive(Debug, Args)]
@@ -410,7 +377,7 @@ pub async fn run_model_command<T: Transport>(
     client: &ServerClient<T>,
     token: &SecretToken,
     arguments: ModelArgs,
-    transition_sink: Option<&mut dyn FnMut(&ModelTransition)>,
+    transition_sink: Option<&mut dyn FnMut(ModelProgress<'_>)>,
 ) -> Result<Execution, ManagedError> {
     run_model_command_with_stream(
         output_format,
@@ -430,7 +397,7 @@ pub async fn run_model_command_with_stream<T: Transport>(
     client: &ServerClient<T>,
     token: &SecretToken,
     arguments: ModelArgs,
-    transition_sink: Option<&mut dyn FnMut(&ModelTransition)>,
+    transition_sink: Option<&mut dyn FnMut(ModelProgress<'_>)>,
     stream_sink: Option<ServerStreamSink<'_>>,
 ) -> Result<Execution, ManagedError> {
     match arguments.command {
@@ -514,37 +481,16 @@ pub async fn run_model_command_with_stream<T: Transport>(
                 .await?;
             render_stream(stream, stream_sink).await
         }
-        ModelSubcommand::File(arguments) => match arguments.command {
-            ModelFileSubcommand::List(arguments) => {
-                let worker = resolve_worker(client, token, &arguments.worker).await?;
-                let mut model_files = client.list_model_files(token, worker.id).await?.items;
-                model_files.sort_by_key(|model_file| model_file.id);
-                render_model_files(output_format, &model_files)
-            }
-            ModelFileSubcommand::Get(arguments) => {
-                validate_model_file_id(arguments.model_file_id)?;
-                let model_file = client
-                    .get_model_file(token, arguments.model_file_id)
-                    .await?;
-                render_model_file(output_format, &model_file)
-            }
-            ModelFileSubcommand::Delete(arguments) => {
-                validate_model_file_id(arguments.model_file_id)?;
-                if !arguments.yes {
-                    return Err(ManagedError::ConfirmationRequired(
-                        "model file delete requires confirmation or --yes",
-                    ));
-                }
-                let model_file = client
-                    .get_model_file(token, arguments.model_file_id)
-                    .await?;
-                validate_deletable_model_file(&model_file)?;
-                client
-                    .delete_model_file_metadata(token, model_file.id)
-                    .await?;
-                render_deleted_model_file(output_format, &model_file)
-            }
-        },
+        ModelSubcommand::File(arguments) => files::run(
+            output_format,
+            timeout,
+            client,
+            token,
+            arguments.command,
+            transition_sink,
+        )
+        .await
+        .map_err(|error| files::public_error(error, token)),
         ModelSubcommand::Delete(arguments) => {
             if !arguments.yes {
                 return Err(ManagedError::ConfirmationRequired(
@@ -815,34 +761,6 @@ pub async fn run_worker_get_command<T: Transport>(
     render_worker(output_format, &worker)
 }
 
-fn validate_model_file_id(model_file_id: i64) -> Result<(), ManagedError> {
-    if model_file_id <= 0 {
-        return Err(ManagedError::InvalidArgument(
-            "ModelFile ID must be a positive integer".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
-fn validate_deletable_model_file(model_file: &ModelFilePublic) -> Result<(), ManagedError> {
-    if model_file.source.0 != "local_path" {
-        return Err(ManagedError::UnsafeModelFile(
-            "only local_path metadata is supported by the R1 cleanup command".to_owned(),
-        ));
-    }
-    if model_file.worker_id.is_none() {
-        return Err(ManagedError::UnsafeModelFile(
-            "the record has no Worker assignment".to_owned(),
-        ));
-    }
-    if model_file.local_path.as_deref().is_none_or(str::is_empty) {
-        return Err(ManagedError::UnsafeModelFile(
-            "the record has no local model path".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
 pub async fn run_worker_maintenance_command<T: Transport>(
     output_format: OutputFormat,
     client: &ServerClient<T>,
@@ -1100,16 +1018,26 @@ async fn resolve_worker<T: Transport>(
                 "Worker ID must be a positive integer".to_owned(),
             ));
         }
-        return client.get_worker(token, id).await.map_err(Into::into);
+        let worker = client.get_worker(token, id).await?;
+        if worker.id != id {
+            return Err(
+                ClientError::Contract("Server returned a different Worker ID".into()).into(),
+            );
+        }
+        return Ok(worker);
     }
-    let exact: Vec<WorkerPublic> = client
-        .list_workers(token)
-        .await?
+    let page = client.list_workers(token).await?;
+    let complete = page.pagination.total == page.items.len() as u64;
+    let exact: Vec<WorkerPublic> = page
         .items
         .into_iter()
         .filter(|worker| worker.name == selector)
         .collect();
     match exact.as_slice() {
+        // Duplicate names already prove ambiguity. A partial page cannot prove uniqueness.
+        [_] | [] if !complete => {
+            Err(ClientError::Contract("incomplete Worker list for exact name lookup".into()).into())
+        }
         [worker] => Ok(worker.clone()),
         [] => Err(ManagedError::NotFound("Worker", selector.to_owned())),
         _ => Err(ManagedError::Ambiguous("Worker", selector.to_owned())),
@@ -1122,7 +1050,7 @@ async fn wait_for_model<T: Transport>(
     model_id: i64,
     timeout: Duration,
     mut instance_watch: WatchConnection<ModelInstancePublic>,
-    mut transition_sink: Option<&mut dyn FnMut(&ModelTransition)>,
+    mut transition_sink: Option<&mut dyn FnMut(ModelProgress<'_>)>,
 ) -> Result<(Vec<ModelInstancePublic>, Vec<ModelTransition>), ManagedError> {
     let deadline = Instant::now() + timeout.max(Duration::from_secs(1));
     let mut last_states = BTreeMap::<i64, String>::new();
@@ -1166,7 +1094,7 @@ async fn wait_for_model<T: Transport>(
                             last_states.insert(instance.id, instance.state.0.clone());
                             let transition = ModelTransition::from(&instance);
                             if let Some(sink) = transition_sink.as_mut() {
-                                sink(&transition);
+                                sink(ModelProgress::Instance(&transition));
                             }
                             transitions.push(transition);
                         }
@@ -1366,78 +1294,6 @@ fn render_model(
     success(output)
 }
 
-fn render_model_file(
-    output_format: OutputFormat,
-    model_file: &ModelFilePublic,
-) -> Result<Execution, ManagedError> {
-    let output = match output_format {
-        OutputFormat::Json => to_json(model_file)?,
-        OutputFormat::Table => {
-            let resolved_paths = model_file
-                .resolved_paths
-                .iter()
-                .map(|path| table_value(path))
-                .collect::<Vec<_>>()
-                .join(",");
-            format!(
-                "id: {}\nworker_id: {}\nsource: {}\nstate: {}\nlocal_path: {}\nsize: {}\ncleanup_on_delete: {}\nresolved_paths: {}\n",
-                model_file.id,
-                model_file
-                    .worker_id
-                    .map_or_else(|| "-".to_owned(), |id| id.to_string()),
-                table_value(&model_file.source.0),
-                table_value(&model_file.state.0),
-                table_value(model_file.local_path.as_deref().unwrap_or("-")),
-                model_file
-                    .size
-                    .map_or_else(|| "-".to_owned(), |size| size.to_string()),
-                model_file
-                    .cleanup_on_delete
-                    .map_or_else(|| "-".to_owned(), |cleanup| cleanup.to_string()),
-                resolved_paths
-            )
-        }
-    };
-    success(output)
-}
-
-fn render_model_files(
-    output_format: OutputFormat,
-    model_files: &[ModelFilePublic],
-) -> Result<Execution, ManagedError> {
-    let output = match output_format {
-        OutputFormat::Json => to_json(&model_files)?,
-        OutputFormat::Table => {
-            let mut output = String::from(
-                "ID\tWORKER_ID\tSOURCE\tSTATE\tLOCAL_PATH\tSIZE\tPROGRESS\tUPDATED_AT\n",
-            );
-            for model_file in model_files {
-                writeln!(
-                    output,
-                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                    model_file.id,
-                    model_file
-                        .worker_id
-                        .map_or_else(|| "-".to_owned(), |id| id.to_string()),
-                    table_value(&model_file.source.0),
-                    table_value(&model_file.state.0),
-                    table_value(model_file.local_path.as_deref().unwrap_or("-")),
-                    model_file
-                        .size
-                        .map_or_else(|| "-".to_owned(), |size| size.to_string()),
-                    model_file
-                        .download_progress
-                        .map_or_else(|| "-".to_owned(), |progress| progress.to_string()),
-                    table_value(&model_file.updated_at)
-                )
-                .expect("write to String");
-            }
-            output
-        }
-    };
-    success(output)
-}
-
 #[derive(Serialize)]
 struct ModelStatusView<'a> {
     model: &'a ModelPublic,
@@ -1478,6 +1334,25 @@ fn render_model_status(
         }
     };
     success(output)
+}
+
+pub enum ModelProgress<'a> {
+    Instance(&'a ModelTransition),
+    File(&'a ModelFilePublic),
+}
+
+impl ModelProgress<'_> {
+    pub fn event_line(&self) -> String {
+        match self {
+            Self::Instance(transition) => transition.event_line(),
+            Self::File(file) => format!(
+                "model_file={} state={} progress={}%",
+                file.id,
+                table_value(&file.state.0),
+                file.download_progress.unwrap_or_default()
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1578,46 +1453,6 @@ fn render_deleted_model(
             "deleted: true\nid: {}\nname: {}\n",
             model.id,
             table_value(&model.name)
-        ),
-    };
-    success(output)
-}
-
-#[derive(Serialize)]
-struct DeletedModelFileView<'a> {
-    deleted: bool,
-    id: i64,
-    worker_id: i64,
-    source: &'a str,
-    local_path: &'a str,
-    local_files_preserved: bool,
-}
-
-fn render_deleted_model_file(
-    output_format: OutputFormat,
-    model_file: &ModelFilePublic,
-) -> Result<Execution, ManagedError> {
-    let view = DeletedModelFileView {
-        deleted: true,
-        id: model_file.id,
-        worker_id: model_file
-            .worker_id
-            .expect("deletable ModelFile has a Worker assignment"),
-        source: &model_file.source.0,
-        local_path: model_file
-            .local_path
-            .as_deref()
-            .expect("deletable ModelFile has a local path"),
-        local_files_preserved: true,
-    };
-    let output = match output_format {
-        OutputFormat::Json => to_json(&view)?,
-        OutputFormat::Table => format!(
-            "deleted: true\nid: {}\nworker_id: {}\nsource: {}\nlocal_path: {}\nlocal_files_preserved: true\n",
-            view.id,
-            view.worker_id,
-            table_value(view.source),
-            table_value(view.local_path)
         ),
     };
     success(output)
@@ -1836,6 +1671,12 @@ pub enum ManagedError {
     ModelLogInstanceCount { model: String, count: usize },
     #[error("timed out waiting for Model to run; last states: {states}")]
     WaitTimeout { states: String },
+    #[error(
+        "ModelFile {0} failed. Inspect with 'model file status {0}' and retry with 'model file retry {0}'"
+    )]
+    DownloadFailed(i64),
+    #[error("timed out waiting for ModelFile {0}. Resume with 'model file status {0} --wait'")]
+    DownloadTimeout(i64),
     #[error("refusing ModelFile deletion: {0}")]
     UnsafeModelFile(String),
     #[error("failed to serialize command output")]
@@ -1854,6 +1695,8 @@ impl ManagedError {
                 | Self::ModelFailed { .. }
                 | Self::ModelLogInstanceCount { .. }
                 | Self::WaitTimeout { .. }
+                | Self::DownloadFailed(_)
+                | Self::DownloadTimeout(_)
                 | Self::UnsafeModelFile(_)
         )
     }
@@ -1861,6 +1704,8 @@ impl ManagedError {
 
 #[cfg(test)]
 mod tests {
+    mod downloads;
+
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
@@ -3317,7 +3162,10 @@ mod tests {
 
         let mut observed = Vec::new();
         let execution = {
-            let mut transition_sink = |transition: &ModelTransition| {
+            let mut transition_sink = |progress: ModelProgress<'_>| {
+                let ModelProgress::Instance(transition) = progress else {
+                    panic!("expected instance event")
+                };
                 observed.push(transition.state.clone());
             };
             run_model_command(

@@ -329,6 +329,41 @@ pub struct ModelCreate {
     pub enable_model_route: bool,
 }
 
+/// Only the Server may assign ownership, status and output paths.
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelFileCreate {
+    worker_id: i64,
+    source: &'static str,
+    model_scope_model_id: String,
+}
+
+impl ModelFileCreate {
+    pub fn model_scope(worker_id: i64, repository: String) -> Result<Self, ClientError> {
+        if worker_id <= 0 || !is_model_scope_repository(&repository) {
+            return Err(ClientError::Contract(
+                "invalid ModelScope download request".into(),
+            ));
+        }
+        Ok(Self {
+            worker_id,
+            source: "model_scope",
+            model_scope_model_id: repository,
+        })
+    }
+}
+
+pub fn is_model_scope_repository(id: &str) -> bool {
+    let valid = |part: &str| {
+        (1..=255).contains(&part.len())
+            && !matches!(part, "." | "..")
+            && part
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+    };
+    id.split_once('/')
+        .is_some_and(|(owner, name)| valid(owner) && valid(name))
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelFilePublic {
     pub id: i64,
@@ -381,17 +416,8 @@ impl ModelFileUpdate {
     /// A repository download cannot select a single file, a local destination or a second source.
     pub fn model_scope_repository(&self) -> Result<&str, ClientError> {
         let id = self.model_scope_model_id.as_deref().unwrap_or_default();
-        let valid = |part: &str| {
-            (1..=255).contains(&part.len())
-                && !matches!(part, "." | "..")
-                && part
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-        };
         if self.source.0 != "model_scope"
-            || !id
-                .split_once('/')
-                .is_some_and(|(owner, name)| valid(owner) && valid(name))
+            || !is_model_scope_repository(id)
             || self.model_scope_file_path.is_some()
             || self.local_path.is_some()
             || self.local_dir.is_some()
@@ -420,7 +446,12 @@ impl ModelFileUpdate {
             let valid = match (self.state.0.as_str(), self.download_progress) {
                 ("ready", Some(100.0)) => {
                     self.resolved_paths.len() == 1
-                        && std::path::Path::new(&self.resolved_paths[0]).is_absolute()
+                        // The directory belongs to the Linux Worker, even for a Windows CLI.
+                        && self.resolved_paths[0].starts_with('/')
+                        && self.resolved_paths[0].len() > 1
+                        && !self.resolved_paths[0].chars().any(char::is_control)
+                        && self.resolved_paths[0].split('/').skip(1)
+                            .all(|part| !matches!(part, "" | "." | ".."))
                         && self.size.is_some_and(|n| n >= 0)
                         && self.state_message.is_none()
                 }

@@ -10,9 +10,9 @@ use crate::{
     ClientError, SecretToken,
     http::{ByteStream, HttpRequest, HttpResponse, Method, StreamResponse, Transport},
     types::{
-        ErrorResponse, ModelCreate, ModelFilePublic, ModelFileUpdate, ModelInstancePublic,
-        ModelInstanceUpdate, ModelPublic, Paginated, ServerVersion, WorkerCreate, WorkerPublic,
-        WorkerRegistrationPublic, WorkerStatusReport, WorkerUpdate,
+        ErrorResponse, ModelCreate, ModelFileCreate, ModelFilePublic, ModelFileUpdate,
+        ModelInstancePublic, ModelInstanceUpdate, ModelPublic, Paginated, ServerVersion,
+        WorkerCreate, WorkerPublic, WorkerRegistrationPublic, WorkerStatusReport, WorkerUpdate,
     },
     watch::WatchConnection,
 };
@@ -463,6 +463,47 @@ impl<T: Transport> ServerClient<T> {
         self.decode_json(response, "ModelInstance response", Some(worker_token))
     }
 
+    pub async fn create_model_file(
+        &self,
+        operator_token: &SecretToken,
+        file: &ModelFileCreate,
+    ) -> Result<ModelFilePublic, ClientError> {
+        let body = encode_json(file, "ModelFile create request")?;
+        let response = self
+            .transport
+            .execute(self.request(
+                Method::Post,
+                "v2/model-files",
+                Some(operator_token),
+                Some(body),
+                JSON_CONTENT_TYPE,
+            )?)
+            .await?;
+        self.decode_json(response, "ModelFile create response", Some(operator_token))
+    }
+
+    /// Reset an existing failed download without creating a second resource.
+    pub async fn reset_model_file(
+        &self,
+        operator_token: &SecretToken,
+        id: i64,
+    ) -> Result<ModelFilePublic, ClientError> {
+        if id <= 0 {
+            return Err(ClientError::Contract("invalid ModelFile ID".into()));
+        }
+        let response = self
+            .transport
+            .execute(self.request(
+                Method::Post,
+                &format!("v2/model-files/{id}/reset"),
+                Some(operator_token),
+                None,
+                JSON_CONTENT_TYPE,
+            )?)
+            .await?;
+        self.decode_json(response, "ModelFile reset response", Some(operator_token))
+    }
+
     pub async fn list_model_files(
         &self,
         worker_token: &SecretToken,
@@ -496,7 +537,14 @@ impl<T: Transport> ServerClient<T> {
                 JSON_CONTENT_TYPE,
             )?)
             .await?;
-        self.decode_json(response, "ModelFile response", Some(worker_token))
+        let file: ModelFilePublic =
+            self.decode_json(response, "ModelFile response", Some(worker_token))?;
+        if file.id != model_file_id {
+            return Err(ClientError::Contract(
+                "Server returned a different ModelFile ID".into(),
+            ));
+        }
+        Ok(file)
     }
 
     /// Deletes the Server record while forcing Worker-side model data preservation.

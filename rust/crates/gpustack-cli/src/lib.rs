@@ -184,7 +184,7 @@ async fn execute_inner(
                 ));
             }
             let (client, token) = operator_client(context_name.as_deref(), timeout)?;
-            let mut transition_sink = |transition: &managed::ModelTransition| {
+            let mut transition_sink = |transition: managed::ModelProgress<'_>| {
                 if !quiet {
                     eprintln!("{}", transition.event_line());
                 }

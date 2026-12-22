@@ -48,7 +48,9 @@ impl SecretToken {
         expected.len() == candidate.len() && bool::from(expected.ct_eq(candidate))
     }
 
-    pub(crate) fn redact(&self, value: &str) -> String {
+    /// Remove an echoed credential from a Server-supplied diagnostic.
+    #[must_use]
+    pub fn redact(&self, value: &str) -> String {
         value.replace(&self.0, REDACTED)
     }
 }

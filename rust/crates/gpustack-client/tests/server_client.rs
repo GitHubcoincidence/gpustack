@@ -549,6 +549,9 @@ fn modelscope_rejects_conflicting_sources_and_premature_ready() {
         json!({"size":null}),
         json!({"resolved_paths":[]}),
         json!({"resolved_paths":["relative"]}),
+        json!({"resolved_paths":["/"]}),
+        json!({"resolved_paths":["/models/../other"]}),
+        json!({"resolved_paths":["/models/a\nb"]}),
         json!({"resolved_paths":["/a","/b"]}),
         json!({"state":"error","download_progress":50,"resolved_paths":[]}),
     ] {
@@ -560,4 +563,30 @@ fn modelscope_rejects_conflicting_sources_and_premature_ready() {
         let update: ModelFileUpdate = serde_json::from_value(value).unwrap();
         assert!(update.validate_for_worker(101).is_err(), "{change}");
     }
+}
+
+#[tokio::test]
+async fn invalid_download_and_reset_arguments_cannot_reach_the_transport() {
+    use gpustack_client::types::ModelFileCreate;
+    for (worker, repo) in [
+        (0, "org/model"),
+        (-1, "org/model"),
+        (101, "../../model"),
+        (101, "org/repo/file"),
+        (101, "a/.."),
+    ] {
+        assert!(ModelFileCreate::model_scope(worker, repo.to_owned()).is_err());
+    }
+    let transport = MockTransport::default();
+    let client = ServerClient::new(
+        Url::parse("http://example.invalid").unwrap(),
+        transport.clone(),
+    )
+    .unwrap();
+    let token = SecretToken::new("mock").unwrap();
+    assert!(matches!(
+        client.reset_model_file(&token, 0).await,
+        Err(ClientError::Contract(_))
+    ));
+    assert!(transport.requests().is_empty());
 }
