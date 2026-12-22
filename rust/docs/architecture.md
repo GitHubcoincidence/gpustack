@@ -35,9 +35,12 @@ rust/
 ### M8-DL 文件准备与下载库
 
 统一 `worker run` 的 Supervisor 分别管理 `managed_instances` 和 `managed_files`，
-二者订阅同一份 DesiredState。DL.1 的 ModelFileManager 仍只接受本机的本地文件任务。
-DL.2 新增独立 Linux 库 [gpustack-model-hub](../crates/gpustack-model-hub/src/lib.rs)，
-DL.3 将负责把下载库接入任务管理。库不接收 GPUStack 资源 ID、业务凭据或 GPU 选择参数。
+二者订阅同一份 DesiredState。Linux 下 [ModelFileManager](../crates/gpustack-worker/src/managed/file_manager.rs)
+并行处理 local_path 和 model_scope。两条处理路径沿用同一控制面与关停信号。远程文件准备使用
+[gpustack-model-hub](../crates/gpustack-model-hub/src/lib.rs)，库不接收 GPUStack 资源 ID、业务凭据或 GPU 选择参数。
+DL.3 仅处理已分配的 ModelFile，远程实例初始化和 Runner 挂载留给 DL.5。
+
+#### 快照下载库
 
 1. 调用方提供按授权范围隔离的、属于当前用户的私有缓存根目录（0700）。`ModelScope::resolve`
    先取 master 的 40 位提交号，再用该提交号递归查询文件，逐项检查路径、字节数和 SHA-256。
@@ -52,7 +55,27 @@ DL.3 将负责把下载库接入任务管理。库不接收 GPUStack 资源 ID�
    通过校验后用 Linux 的 RENAME_NOREPLACE 将 partial 原子改名为 model，保留已有发布目标。
    返回 Published 后才允许调用方按 Server 契约再核验归属并上报 ready。已发布目录损坏时保留原内容并报错。
 
-模型级并发、磁盘预算、任务取消与 Server 进度写回由 Worker 管理。库级互斥不替代 Server 条件写入。
+#### Worker 下载任务
+
+1. [任务协调](../crates/gpustack-worker/src/managed/file_manager/remote.rs)只接收分配给本机、
+   归属明确、状态为 downloading 的公开 ModelScope 整仓任务。重复事件按文件 ID 合并。
+   Worker 在接单、订阅传输及写回前重新读取资源，核对创建时间、Worker、归属、仓库、状态和进度，
+   并比对 Server 提供的集群与任务代次。删除、改派、换源和关停会中止对应的订阅。
+2. [任务记录](../crates/gpustack-worker/src/managed/file_manager/storage.rs)存放在
+   `<data_dir>/managed/model-scope/<scope>/task-<identity>.json`。scope 对 Server 地址、Worker UUID、
+   Worker ID、归属主体和可用的集群 ID 做摘要。identity 还包含文件 ID、创建时间和仓库。
+   私有目录用 0700，任务记录用 0600。首次传输前原子保存 Pin，重启按 Server 仍授权的记录恢复。
+   Pin 损坏、进度大于零却找不到 Pin、传输结束时 Pin 丢失或不一致均拒绝上报 ready。
+   进度为零且无 Pin 时按新任务解析，无法区分首次下载和本地记录已丢失的零进度任务。
+3. [传输池](../crates/gpustack-worker/src/managed/file_manager/transfer.rs)按 scope 目录、仓库、
+   commit 与清单摘要共享传输。最后一个订阅退出时停止该传输，保留断点和发布目录。
+   元数据解析和传输合用 2 个名额，每份快照最多并发传输 4 个文件。锁定快照后按剩余字节准入，
+   扣除进程内其他预留及 64 MiB 余量。已发布快照只需复核。其他进程仍可消耗磁盘空间。
+4. 按各文件绝对偏移汇总字节，进度只增不减。首次约 250 ms 后采样，随后每秒检查一次变化，
+   无进展时约每 5 秒复核任务。发布前最多 99%。校验与发布成功后写入 ready、100%、总字节和
+   单个绝对目录。下载失败写入脱敏错误并清空输出路径。通信失败或缓存忙时等待后续协调。
+   写入响应也须匹配任务和结果。最后一次 GET 与 PUT 之间仍需 Server 原子校验归属与代次。
+
 真实联调还须检查缓存路径在 Worker 与 Runner 中的可见性和读取权限。
 
 ## 运行模式

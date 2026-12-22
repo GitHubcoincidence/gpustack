@@ -11314,3 +11314,33 @@
   或 Docker，未更换运行中的服务。真实清单、CDN 域名和部署环境的文件可读性仍需验证。
   如需撤回可回退实现提交并重跑工作区检查，无线上资源需要清理。
   用户验收后按[实施计划](implementation-plan.md#m8-dl)进入 DL.3，沿用同一快照和控制面订阅。
+
+<a id="m8dl3-verification"></a>
+### 2026-12-22 M8-DL.3 文件任务管理与重启恢复
+
+- 用户验收 DL.2 后，从 90 的 `codex/rust-worker` 分支 `16db1ddb36152f21cb360f2c110ff3ce4848381d` 开始。
+  实现提交 `e465531f25606a1f40a727ca256fc23aad029a1d`。Linux x86_64，Rust/Cargo 1.99.1。
+  Cargo.lock SHA-256 为 `57e49bf92b3057286c3015e112d870b77062388b1c0b7ae6d98258ae471d4f5c`。
+  锁文件仅增加 Worker 对工作区下载库的依赖，Linux 生产代码复用 tempfile，第三方版本未变。
+- [下载任务](architecture.md#m8dl-hub)接入既有 Supervisor。模拟 Server 与受控传输确认两个文件 ID
+  共享同一授权快照时仅传输一次，删除一个后继续，最后一个退出后停止。跨主体和跨集群不共享。
+  覆盖重复快照、同 ID 换源、无 Watch 时归属或代次变化、PUT 失败再协调、异常版本记录、磁盘不足、
+  下载失败和重启恢复。阻塞传输期间本地文件正常 ready，控制面至少发出 3 次模拟心跳。
+  已有实例协调与关闭隔离回归也通过。
+- 在临时目录构造已发布快照，经生产文件管理器和下载库复核。正常文件返回单一目录及实际大小，
+  同长度损坏文件被拒绝，原文件仍在。没有连接业务 Server 或真实模型站点，没有使用 Docker 或 GPU。
+- 首次编译复用了过期的加速器构建产物，定向清理并重建 gpustack-accelerator-smi 后通过，未修改其源码。
+  阻塞测试夹具最初漏增快照 revision，补齐真实控制面的递增行为后通过。仅记录最终通过结果。
+- 在 rust/ 执行 `cargo test --locked --offline -p gpustack-worker --lib managed::file_manager`，
+  16 项连续 5 轮通过。下载库 21 项通过。相较 DL.2 新增 16 项 Worker、2 项 Client 和 1 项下载库测试。
+  `cargo test --workspace --locked --offline` 通过 341 项，增加 `--all-targets` 通过 347 项，
+  均 0 失败、0 忽略。以上统计范围重叠。
+  `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings`、
+  `cargo build --workspace --locked --offline` 和 Git 差异检查均通过。
+- 90 根目录 `make lint` 缺少 uv。Windows 在独立工作树补跑全仓 pre-commit，已有 M8 脚本格式、
+  json_tool.py 的 C901 以及 ShellCheck 检查未通过。未引入这些脚本的格式化改动。
+  在干净工作树对本次 14 个实现文件单独运行 pre-commit 通过，Rust 质量检查以 Cargo 结果为准。
+- 当前 `m8dl3_ready_for_review`。未验证真实 ModelScope、业务 Server、远程模型初始化和挂载。
+  最后一次读取与写入之间仍有竞态。零进度且无本地 Pin 时只能按新任务解析。
+  本轮没有更新运行中的服务，无线上资源需清理。需要撤回时可回退实现提交并重跑离线检查。
+  用户验收后按[计划](implementation-plan.md#m8-dl)进入 DL.4，核实 P0-A，再验证独立预下载。
