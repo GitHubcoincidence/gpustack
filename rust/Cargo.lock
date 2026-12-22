@@ -741,6 +741,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpustack-model-hub"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "http",
+ "reqwest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "gpustack-runtime"
 version = "0.1.0"
 dependencies = [

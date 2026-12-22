@@ -3,6 +3,7 @@ members = [
     "crates/gpustack-accelerator-smi",
     "crates/gpustack-cli",
     "crates/gpustack-client",
+    "crates/gpustack-model-hub",
     "crates/gpustack-runtime",
     "crates/gpustack-worker",
 ]
