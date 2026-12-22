@@ -1046,6 +1046,134 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn file_only_snapshot_uses_latest_fields_and_does_not_rewrite_ready() {
+        let root = tempfile::tempdir().expect("model directory");
+        fs::write(root.path().join("weights"), b"abc").expect("weights");
+        let (instance, mut file) = fixtures();
+        file.local_path = Some(root.path().display().to_string());
+        let api = FakeApi::new(instance, file.clone());
+        let mut latest = file.clone();
+        latest.cleanup_on_delete = None;
+        latest.state_message = Some("preparing".to_owned());
+        {
+            let mut state = api.state.lock().expect("fake lock");
+            state.model_file_reads = VecDeque::from([file.clone(), latest.clone()]);
+        }
+        let mut expected = ModelFileUpdate::from(&latest);
+        expected.state = ModelFileState("ready".to_owned());
+        expected.state_message = None;
+        expected.resolved_paths = vec![root.path().canonicalize().unwrap().display().to_string()];
+        expected.download_progress = Some(100.0);
+        expected.size = Some(3);
+        let desired = DesiredState {
+            model_files: BTreeMap::from([(file.id, file)]),
+            ..DesiredState::default()
+        };
+        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let first = worker.reconcile_snapshot(&desired).await;
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].observed_state.as_deref(), Some("downloading"));
+        // A repeated watch snapshot can lag behind the authoritative GET.
+        let replay = worker.reconcile_snapshot(&desired).await;
+        assert!(matches!(replay[0].outcome, ManagedOutcome::Noop { .. }));
+        let state = api.state.lock().expect("fake lock");
+        assert_eq!(state.model_file_updates, [expected]);
+        assert_eq!(state.get_instance_count, 0);
+        assert!(state.instance_updates.is_empty());
+    }
+
+    #[tokio::test]
+    async fn file_rejects_foreign_terminal_and_unsupported_inputs_before_resolution() {
+        let root = tempfile::tempdir().expect("model directory");
+        let (instance, file) = fixtures();
+        for case in [
+            "foreign",
+            "unassigned",
+            "ready",
+            "error",
+            "remote",
+            "lora",
+            "missing",
+        ] {
+            let mut observed = file.clone();
+            match case {
+                "foreign" => observed.worker_id = Some(202),
+                "unassigned" => observed.worker_id = None,
+                "ready" | "error" => observed.state = ModelFileState(case.to_owned()),
+                "remote" => observed.source.0 = "model_scope".to_owned(),
+                "lora" => observed.is_lora = true,
+                "missing" => observed.local_path = None,
+                _ => unreachable!(),
+            }
+            let api = FakeApi::new(instance.clone(), observed);
+            let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+            let results = worker
+                .reconcile_targets([ManagedTarget::ModelFile(file.id)])
+                .await;
+            assert!(
+                matches!(results[0].outcome, ManagedOutcome::Noop { .. }),
+                "{case}"
+            );
+            let state = api.state.lock().expect("fake lock");
+            assert_eq!(state.get_model_file_count, 1, "{case}");
+            assert!(state.model_file_updates.is_empty(), "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn changed_file_inputs_suppress_both_success_and_error_writes() {
+        let root = tempfile::tempdir().expect("model directory");
+        let (instance, mut file) = fixtures();
+        for path in [root.path().to_path_buf(), root.path().join("missing")] {
+            file.local_path = Some(path.display().to_string());
+            let mut latest = file.clone();
+            latest.local_path = Some(root.path().join("replacement").display().to_string());
+            let api = FakeApi::new(instance.clone(), file.clone());
+            api.state.lock().expect("fake lock").model_file_reads =
+                VecDeque::from([file.clone(), latest]);
+            let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+            let results = worker
+                .reconcile_targets([ManagedTarget::ModelFile(file.id)])
+                .await;
+            assert!(matches!(results[0].outcome, ManagedOutcome::Noop { .. }));
+            let state = api.state.lock().expect("fake lock");
+            assert_eq!(state.get_model_file_count, 2);
+            assert!(state.model_file_updates.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn incomplete_shards_never_publish_partial_paths() {
+        let root = tempfile::tempdir().expect("model directory");
+        let path = root.path().join("model-00001-of-00002.safetensors");
+        fs::write(&path, b"partial").expect("one shard");
+        let (instance, mut file) = fixtures();
+        file.local_path = Some(path.display().to_string());
+        let api = FakeApi::new(instance, file.clone());
+        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let results = worker
+            .reconcile_targets([ManagedTarget::ModelFile(file.id)])
+            .await;
+        assert!(matches!(
+            results[0].outcome,
+            ManagedOutcome::ModelFileErrored { .. }
+        ));
+        let state = api.state.lock().expect("fake lock");
+        assert_eq!(state.model_file_updates.len(), 1);
+        let update = &state.model_file_updates[0];
+        assert_eq!(update.state.0, "error");
+        assert!(update.resolved_paths.is_empty());
+        assert_ne!(update.download_progress, Some(100.0));
+        assert!(
+            !update
+                .state_message
+                .as_deref()
+                .unwrap()
+                .contains("safetensors")
+        );
+    }
+
+    #[tokio::test]
     async fn starting_and_ready_resources_never_write() {
         let root = tempfile::tempdir().expect("model root");
         let (mut instance, mut model_file) = fixtures();
