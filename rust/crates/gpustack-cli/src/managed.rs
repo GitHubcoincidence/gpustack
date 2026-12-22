@@ -89,7 +89,7 @@ pub struct ModelArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum ModelSubcommand {
-    /// Create a Server-managed local-path vLLM model.
+    /// Deploy a vLLM model from --local-path or --source model_scope with --model-id.
     Deploy(ModelDeployArgs),
     /// List Server-managed models visible to the active context.
     List,

@@ -10,6 +10,13 @@ fn parse(source: &str) -> Result<Cli, clap::Error> {
 
 #[test]
 fn source_is_exclusive_and_requires_a_whole_modelscope_repository() {
+    let help = parse("--help").unwrap_err().to_string();
+    assert!(
+        help.lines()
+            .next()
+            .unwrap()
+            .contains("--source model_scope")
+    );
     for args in [
         "",
         "--source model_scope",
