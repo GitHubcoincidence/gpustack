@@ -1,22 +1,21 @@
-//! Managed-file-only reconciliation from desired-state triggers.
+//! Managed instance initialization and shared desired-state dispatch.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::net::IpAddr;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpustack_client::http::Transport;
 use gpustack_client::types::{
-    ModelFilePublic, ModelFileState, ModelFileUpdate, ModelInstancePublic, ModelInstanceState,
-    ModelInstanceUpdate,
+    ModelFilePublic, ModelFileUpdate, ModelInstancePublic, ModelInstanceState, ModelInstanceUpdate,
 };
 use gpustack_client::{ClientError, SecretToken, ServerClient};
 use tokio::sync::watch;
 
 use crate::control::DesiredState;
 
-use super::model_file::{LocalModelResolver, ResolveError, ResolvedModelFile};
+use super::file_manager::ModelFileManager;
+use super::model_file::LocalModelResolver;
 use super::port::{ManagedPortAllocator, PortAllocationError, PortProbe};
 use super::runtime::managed_gpu_indexes_in_scope;
 
@@ -143,11 +142,15 @@ pub struct ManagedResult {
 }
 
 pub struct ManagedCoordinator<A, P> {
+    instances: InstanceCoordinator<A, P>,
+    files: ModelFileManager<A>,
+}
+
+pub(crate) struct InstanceCoordinator<A, P> {
     api: Arc<A>,
     worker_token: SecretToken,
     worker_id: i64,
     worker_ip: IpAddr,
-    resolver: LocalModelResolver,
     ports: ManagedPortAllocator<P>,
 }
 
@@ -160,107 +163,162 @@ impl<A: ManagedApi, P: PortProbe> ManagedCoordinator<A, P> {
         resolver: LocalModelResolver,
         ports: ManagedPortAllocator<P>,
     ) -> Self {
+        let api = Arc::new(api);
         Self {
-            api: Arc::new(api),
-            worker_token,
-            worker_id,
-            worker_ip,
-            resolver,
-            ports,
+            files: ModelFileManager::new(
+                Arc::clone(&api),
+                worker_token.clone(),
+                worker_id,
+                resolver,
+            ),
+            instances: InstanceCoordinator {
+                api,
+                worker_token,
+                worker_id,
+                worker_ip,
+                ports,
+            },
         }
     }
 
+    // Consuming the combined driver prevents it from writing alongside the two supervised tasks.
+    pub(crate) fn into_parts(self) -> (InstanceCoordinator<A, P>, ModelFileManager<A>) {
+        (self.instances, self.files)
+    }
+
     pub async fn reconcile_snapshot(&self, desired: &DesiredState) -> Vec<ManagedResult> {
-        let targets = desired
-            .model_instances
-            .iter()
-            .map(|(id, instance)| {
-                (
-                    ManagedTarget::ModelInstance(*id),
-                    Some(instance.state.0.clone()),
-                )
-            })
-            .chain(desired.model_files.iter().map(|(id, model_file)| {
-                (
-                    ManagedTarget::ModelFile(*id),
-                    Some(model_file.state.0.clone()),
-                )
-            }));
-        self.reconcile_entries(targets).await
+        let mut results = Vec::new();
+        for (target, state) in Self::targets(desired) {
+            let mut result = self.reconcile(target).await;
+            result.observed_state = Some(state);
+            results.push(result);
+        }
+        results
     }
 
     pub async fn reconcile_targets<I>(&self, targets: I) -> Vec<ManagedResult>
     where
         I: IntoIterator<Item = ManagedTarget>,
     {
-        self.reconcile_entries(targets.into_iter().map(|target| (target, None)))
-            .await
-    }
-
-    async fn reconcile_entries<I>(&self, targets: I) -> Vec<ManagedResult>
-    where
-        I: IntoIterator<Item = (ManagedTarget, Option<String>)>,
-    {
-        let unique = targets.into_iter().collect::<BTreeMap<_, _>>();
+        let unique = targets.into_iter().collect::<BTreeSet<_>>();
         let mut results = Vec::with_capacity(unique.len());
-        for (target, observed_state) in unique {
-            let outcome = match target {
-                ManagedTarget::ModelInstance(id) => self.reconcile_instance(id).await,
-                ManagedTarget::ModelFile(id) => self.reconcile_model_file(id).await,
-            };
-            results.push(ManagedResult {
-                target,
-                observed_state,
-                outcome,
-            });
+        for target in unique {
+            results.push(self.reconcile(target).await);
         }
         results
     }
 
-    pub async fn run<F>(
-        &self,
-        mut desired: watch::Receiver<DesiredState>,
-        mut shutdown: watch::Receiver<bool>,
-        mut observe: F,
-    ) where
-        F: FnMut(ManagedResult),
-    {
-        let mut last_revision = None;
-        loop {
-            if *shutdown.borrow() {
-                return;
-            }
-            let snapshot = desired.borrow().clone();
-            if last_revision != Some(snapshot.revision) {
-                let reconciliation = self.reconcile_snapshot(&snapshot);
-                tokio::pin!(reconciliation);
-                let results = tokio::select! {
-                    results = &mut reconciliation => results,
-                    changed = shutdown.changed() => {
-                        if changed.is_err() || *shutdown.borrow() {
-                            return;
-                        }
-                        continue;
-                    }
-                };
-                for result in results {
-                    observe(result);
-                }
-                last_revision = Some(snapshot.revision);
-            }
+    fn targets(desired: &DesiredState) -> Vec<(ManagedTarget, String)> {
+        InstanceCoordinator::<A, P>::targets(desired)
+            .into_iter()
+            .map(|(id, state)| (ManagedTarget::ModelInstance(id), state))
+            .chain(
+                ModelFileManager::<A>::targets(desired)
+                    .into_iter()
+                    .map(|(id, state)| (ManagedTarget::ModelFile(id), state)),
+            )
+            .collect()
+    }
 
-            tokio::select! {
-                changed = desired.changed() => {
-                    if changed.is_err() {
-                        return;
-                    }
-                }
-                changed = shutdown.changed() => {
-                    if changed.is_err() || *shutdown.borrow() {
-                        return;
-                    }
+    async fn reconcile(&self, target: ManagedTarget) -> ManagedResult {
+        match target {
+            ManagedTarget::ModelInstance(id) => self.instances.reconcile(id).await,
+            ManagedTarget::ModelFile(id) => self.files.reconcile(id).await,
+        }
+    }
+
+    pub async fn run(
+        &self,
+        desired: watch::Receiver<DesiredState>,
+        shutdown: watch::Receiver<bool>,
+        observe: impl FnMut(ManagedResult),
+    ) {
+        run_revisions(
+            desired,
+            shutdown,
+            Self::targets,
+            |target| self.reconcile(target),
+            observe,
+        )
+        .await;
+    }
+}
+
+// Copy only the IDs and observed states while holding the watch borrow. All
+// Server reads, filesystem work and writes happen after releasing that borrow.
+pub(super) async fn run_revisions<T, Fut>(
+    mut desired: watch::Receiver<DesiredState>,
+    mut shutdown: watch::Receiver<bool>,
+    targets: fn(&DesiredState) -> Vec<(T, String)>,
+    reconcile: impl Fn(T) -> Fut,
+    mut observe: impl FnMut(ManagedResult),
+) where
+    Fut: Future<Output = ManagedResult>,
+{
+    let mut last_revision = None;
+    loop {
+        if *shutdown.borrow() {
+            return;
+        }
+        let batch = {
+            let snapshot = desired.borrow_and_update();
+            if last_revision == Some(snapshot.revision) {
+                Vec::new()
+            } else {
+                last_revision = Some(snapshot.revision);
+                targets(&snapshot)
+            }
+        };
+        for (id, state) in batch {
+            let mut result = tokio::select! {
+                biased;
+                _ = shutdown.wait_for(|stop| *stop) => return,
+                result = reconcile(id) => result,
+            };
+            result.observed_state = Some(state);
+            observe(result);
+        }
+        tokio::select! {
+            _ = shutdown.wait_for(|stop| *stop) => return,
+            changed = desired.changed() => {
+                if changed.is_err() {
+                    return;
                 }
             }
+        }
+    }
+}
+
+impl<A: ManagedApi, P: PortProbe> InstanceCoordinator<A, P> {
+    pub(crate) async fn run(
+        &self,
+        desired: watch::Receiver<DesiredState>,
+        shutdown: watch::Receiver<bool>,
+        observe: impl FnMut(ManagedResult),
+    ) {
+        run_revisions(
+            desired,
+            shutdown,
+            Self::targets,
+            |id| self.reconcile(id),
+            observe,
+        )
+        .await;
+    }
+
+    fn targets(snapshot: &DesiredState) -> Vec<(i64, String)> {
+        snapshot
+            .model_instances
+            .iter()
+            .map(|(&id, instance)| (id, instance.state.0.clone()))
+            .collect()
+    }
+
+    async fn reconcile(&self, id: i64) -> ManagedResult {
+        ManagedResult {
+            target: ManagedTarget::ModelInstance(id),
+            observed_state: None,
+            outcome: self.reconcile_instance(id).await,
         }
     }
 
@@ -372,106 +430,6 @@ impl<A: ManagedApi, P: PortProbe> ManagedCoordinator<A, P> {
         }
         None
     }
-
-    async fn reconcile_model_file(&self, id: i64) -> ManagedOutcome {
-        let observed = match self.api.get_model_file(&self.worker_token, id).await {
-            Ok(model_file) => model_file,
-            Err(error) => return failed(error),
-        };
-        if let Some(outcome) = self.model_file_precondition(&observed) {
-            return outcome;
-        }
-
-        let path = PathBuf::from(observed.local_path.as_deref().unwrap_or_default());
-        let resolver = self.resolver;
-        let resolution = tokio::task::spawn_blocking(move || resolver.resolve(&path)).await;
-        let resolution = match resolution {
-            Ok(result) => result,
-            Err(_) => {
-                return ManagedOutcome::Failed {
-                    message: "local model resolver task failed".to_owned(),
-                };
-            }
-        };
-
-        let latest = match self.api.get_model_file(&self.worker_token, id).await {
-            Ok(model_file) => model_file,
-            Err(error) => return failed(error),
-        };
-        if let Some(outcome) = self.model_file_precondition(&latest) {
-            return outcome;
-        }
-        if !same_model_file_inputs(&observed, &latest) {
-            return ManagedOutcome::Noop {
-                reason: "ModelFile inputs changed during refresh",
-            };
-        }
-
-        match resolution.and_then(resolved_wire_values) {
-            Ok((resolved, paths)) => {
-                let mut update = ModelFileUpdate::from(&latest);
-                update.state = ModelFileState("ready".to_owned());
-                update.state_message = None;
-                update.download_progress = Some(100.0);
-                update.resolved_paths = paths;
-                update.size = Some(resolved.size as i64);
-                match self
-                    .api
-                    .update_model_file(&self.worker_token, self.worker_id, id, &update)
-                    .await
-                {
-                    Ok(_) => ManagedOutcome::ModelFileReady {
-                        path_count: resolved.paths.len(),
-                        size: resolved.size,
-                    },
-                    Err(error) => failed(error),
-                }
-            }
-            Err(error) => self.report_model_file_error(id, &latest, error).await,
-        }
-    }
-
-    async fn report_model_file_error(
-        &self,
-        id: i64,
-        latest: &ModelFilePublic,
-        error: ResolveError,
-    ) -> ManagedOutcome {
-        let message = public_message("Local model resolution failed", &error);
-        let mut update = ModelFileUpdate::from(latest);
-        update.state = ModelFileState("error".to_owned());
-        update.state_message = Some(message.clone());
-        match self
-            .api
-            .update_model_file(&self.worker_token, self.worker_id, id, &update)
-            .await
-        {
-            Ok(_) => ManagedOutcome::ModelFileErrored { message },
-            Err(error) => failed(error),
-        }
-    }
-
-    fn model_file_precondition(&self, model_file: &ModelFilePublic) -> Option<ManagedOutcome> {
-        if model_file.worker_id != Some(self.worker_id) {
-            return Some(ManagedOutcome::Noop {
-                reason: "ModelFile is assigned to another Worker",
-            });
-        }
-        if model_file.state.0 != "downloading" {
-            return Some(ManagedOutcome::Noop {
-                reason: "ModelFile state is not downloading",
-            });
-        }
-        if !model_file.source.is_local_path()
-            || model_file.local_path.as_deref().is_none_or(str::is_empty)
-            || model_file.is_lora
-        {
-            return Some(ManagedOutcome::Noop {
-                reason: "ModelFile is outside the R1 Managed scope",
-            });
-        }
-        None
-    }
 }
 
 fn same_instance_inputs(left: &ModelInstancePublic, right: &ModelInstancePublic) -> bool {
@@ -493,41 +451,14 @@ fn same_instance_inputs(left: &ModelInstancePublic, right: &ModelInstancePublic)
         && left.ports == right.ports
 }
 
-fn same_model_file_inputs(left: &ModelFilePublic, right: &ModelFilePublic) -> bool {
-    left.worker_id == right.worker_id
-        && left.state == right.state
-        && left.source == right.source
-        && left.local_path == right.local_path
-        && left.is_lora == right.is_lora
-        && left.base_model == right.base_model
-}
-
-fn resolved_wire_values(
-    resolved: ResolvedModelFile,
-) -> Result<(ResolvedModelFile, Vec<String>), ResolveError> {
-    if resolved.size > i64::MAX as u64 {
-        return Err(ResolveError::SizeOverflow);
-    }
-    let paths = resolved
-        .paths
-        .iter()
-        .map(|path| {
-            path.to_str()
-                .map(str::to_owned)
-                .ok_or(ResolveError::NonUtf8Path)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok((resolved, paths))
-}
-
-fn public_message(prefix: &str, error: &impl std::fmt::Display) -> String {
+pub(super) fn public_message(prefix: &str, error: &impl std::fmt::Display) -> String {
     format!("{prefix}: {error}")
         .chars()
         .take(PUBLIC_MESSAGE_LIMIT)
         .collect()
 }
 
-fn failed(error: ClientError) -> ManagedOutcome {
+pub(super) fn failed(error: ClientError) -> ManagedOutcome {
     ManagedOutcome::Failed {
         message: public_message("Managed reconciliation request failed", &error),
     }
@@ -543,12 +474,13 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use gpustack_client::types::Paginated;
+    use gpustack_client::types::{ModelFileState, Paginated};
 
     use super::*;
 
     #[derive(Clone)]
     struct FakeApi {
+        file_read_started: Option<Arc<tokio::sync::Notify>>,
         state: Arc<Mutex<FakeState>>,
     }
 
@@ -568,6 +500,7 @@ mod tests {
         fn new(instance: ModelInstancePublic, model_file: ModelFilePublic) -> Self {
             let listed_instances = vec![instance.clone()];
             Self {
+                file_read_started: None,
                 state: Arc::new(Mutex::new(FakeState {
                     instance,
                     model_file,
@@ -630,6 +563,10 @@ mod tests {
             _worker_token: &SecretToken,
             _model_file_id: i64,
         ) -> Result<ModelFilePublic, ClientError> {
+            if let Some(started) = &self.file_read_started {
+                started.notify_one();
+                std::future::pending::<()>().await;
+            }
             let mut state = self.state.lock().expect("fake lock");
             state.get_model_file_count += 1;
             Ok(state
@@ -685,7 +622,6 @@ mod tests {
 
     fn coordinator(
         api: FakeApi,
-        _root: PathBuf,
         range: RangeInclusive<u16>,
     ) -> ManagedCoordinator<FakeApi, FakeProbe> {
         ManagedCoordinator::new(
@@ -704,7 +640,7 @@ mod tests {
         let (mut instance, model_file) = fixtures();
         instance.local_path = Some(root.path().to_string_lossy().into_owned());
         let api = FakeApi::new(instance, model_file);
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api.clone(), 40_000..=40_003);
 
         let first = worker
             .reconcile_targets([
@@ -743,7 +679,7 @@ mod tests {
             "subordinate_workers": null
         }));
         let api = FakeApi::new(instance, model_file);
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api.clone(), 40_000..=40_003);
 
         let result = worker
             .reconcile_targets([ManagedTarget::ModelInstance(301)])
@@ -769,7 +705,7 @@ mod tests {
         instance.gpu_indexes = Some(vec![0, 1]);
         instance.gpu_addresses = Some(vec!["worker:0".to_string(), "worker:1".to_string()]);
         let api = FakeApi::new(instance, model_file);
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api.clone(), 40_000..=40_003);
 
         let result = worker
             .reconcile_targets([ManagedTarget::ModelInstance(301)])
@@ -796,7 +732,7 @@ mod tests {
         instance.gpu_indexes = Some(vec![1, 0]);
         instance.gpu_addresses = Some(vec!["worker:1".to_string(), "worker:0".to_string()]);
         let api = FakeApi::new(instance, model_file);
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api.clone(), 40_000..=40_003);
 
         let result = worker
             .reconcile_targets([ManagedTarget::ModelInstance(301)])
@@ -824,7 +760,7 @@ mod tests {
         instance.local_path = Some(root.path().to_string_lossy().into_owned());
         instance.mounted_loras = Some(serde_json::json!([]));
         let api = FakeApi::new(instance, model_file);
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api.clone(), 40_000..=40_003);
 
         let result = worker
             .reconcile_targets([ManagedTarget::ModelInstance(301)])
@@ -849,7 +785,7 @@ mod tests {
         instance.local_path = Some(root.path().to_string_lossy().into_owned());
         instance.mounted_loras = Some(serde_json::json!([{"model_id": 202}]));
         let api = FakeApi::new(instance, model_file);
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api.clone(), 40_000..=40_003);
 
         let result = worker
             .reconcile_targets([ManagedTarget::ModelInstance(301)])
@@ -881,7 +817,7 @@ mod tests {
             "subordinate_workers": [{"worker_id": 202}]
         }));
         let api = FakeApi::new(instance, model_file);
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api.clone(), 40_000..=40_003);
 
         let result = worker
             .reconcile_targets([ManagedTarget::ModelInstance(301)])
@@ -914,7 +850,7 @@ mod tests {
             let mut state = api.state.lock().expect("fake lock");
             state.instance_reads = VecDeque::from([instance, moved]);
         }
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api.clone(), 40_000..=40_003);
 
         let result = worker
             .reconcile_targets([ManagedTarget::ModelInstance(301)])
@@ -941,7 +877,7 @@ mod tests {
         other.ports = Some(vec![40_000]);
         let api = FakeApi::new(instance.clone(), model_file);
         api.state.lock().expect("fake lock").listed_instances = vec![instance, other];
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_000);
+        let worker = coordinator(api.clone(), 40_000..=40_000);
 
         let result = worker
             .reconcile_targets([ManagedTarget::ModelInstance(301)])
@@ -967,7 +903,7 @@ mod tests {
         let (instance, mut model_file) = fixtures();
         model_file.local_path = Some(first.to_string_lossy().into_owned());
         let api = FakeApi::new(instance, model_file);
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api.clone(), 40_000..=40_003);
 
         let first_result = worker
             .reconcile_targets([ManagedTarget::ModelFile(401), ManagedTarget::ModelFile(401)])
@@ -1002,7 +938,7 @@ mod tests {
         let (instance, mut model_file) = fixtures();
         model_file.local_path = Some(missing.to_string_lossy().into_owned());
         let api = FakeApi::new(instance, model_file);
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api.clone(), 40_000..=40_003);
 
         let result = worker
             .reconcile_targets([ManagedTarget::ModelFile(401)])
@@ -1029,7 +965,7 @@ mod tests {
         moved.worker_id = Some(202);
         let api = FakeApi::new(instance, model_file.clone());
         api.state.lock().expect("fake lock").model_file_reads = VecDeque::from([model_file, moved]);
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api.clone(), 40_000..=40_003);
 
         let result = worker
             .reconcile_targets([ManagedTarget::ModelFile(401)])
@@ -1069,7 +1005,7 @@ mod tests {
             model_files: BTreeMap::from([(file.id, file)]),
             ..DesiredState::default()
         };
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api.clone(), 40_000..=40_003);
         let first = worker.reconcile_snapshot(&desired).await;
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].observed_state.as_deref(), Some("downloading"));
@@ -1084,7 +1020,6 @@ mod tests {
 
     #[tokio::test]
     async fn file_rejects_foreign_terminal_and_unsupported_inputs_before_resolution() {
-        let root = tempfile::tempdir().expect("model directory");
         let (instance, file) = fixtures();
         for case in [
             "foreign",
@@ -1106,7 +1041,7 @@ mod tests {
                 _ => unreachable!(),
             }
             let api = FakeApi::new(instance.clone(), observed);
-            let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+            let worker = coordinator(api.clone(), 40_000..=40_003);
             let results = worker
                 .reconcile_targets([ManagedTarget::ModelFile(file.id)])
                 .await;
@@ -1131,7 +1066,7 @@ mod tests {
             let api = FakeApi::new(instance.clone(), file.clone());
             api.state.lock().expect("fake lock").model_file_reads =
                 VecDeque::from([file.clone(), latest]);
-            let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+            let worker = coordinator(api.clone(), 40_000..=40_003);
             let results = worker
                 .reconcile_targets([ManagedTarget::ModelFile(file.id)])
                 .await;
@@ -1150,7 +1085,7 @@ mod tests {
         let (instance, mut file) = fixtures();
         file.local_path = Some(path.display().to_string());
         let api = FakeApi::new(instance, file.clone());
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api.clone(), 40_000..=40_003);
         let results = worker
             .reconcile_targets([ManagedTarget::ModelFile(file.id)])
             .await;
@@ -1174,13 +1109,121 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn refreshed_file_must_match_resource_and_tenant_before_writeback() {
+        let root = tempfile::tempdir().expect("model directory");
+        let (instance, mut file) = fixtures();
+        file.local_path = Some(root.path().display().to_string());
+        let mut other_id = file.clone();
+        other_id.id += 1;
+        let mut other_owner = file.clone();
+        other_owner.owner_principal_id = Some(999);
+        for refreshed in [other_id, other_owner] {
+            let api = FakeApi::new(instance.clone(), file.clone());
+            api.state.lock().expect("fake lock").model_file_reads =
+                VecDeque::from([file.clone(), refreshed]);
+            let worker = coordinator(api.clone(), 40_000..=40_003);
+            let result = worker
+                .reconcile_targets([ManagedTarget::ModelFile(file.id)])
+                .await;
+            assert!(matches!(
+                result[0].outcome,
+                ManagedOutcome::Noop { .. } | ManagedOutcome::Failed { .. }
+            ));
+            let state = api.state.lock().expect("fake lock");
+            assert_eq!(state.get_model_file_count, 2);
+            assert!(state.model_file_updates.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn stalled_file_read_does_not_block_instance_updates_or_shutdown() {
+        let (instance, file) = fixtures();
+        let mut api = FakeApi::new(instance.clone(), file.clone());
+        let started = Arc::new(tokio::sync::Notify::new());
+        api.file_read_started = Some(Arc::clone(&started));
+        let worker = coordinator(api.clone(), 40_000..=40_003);
+        let (desired, rx) = watch::channel(DesiredState {
+            model_files: BTreeMap::from([(file.id, file)]),
+            ..DesiredState::default()
+        });
+        let mut supervisor = crate::supervisor::WorkerSupervisor::new();
+        let mut results = crate::run::supervise_preparation(&mut supervisor, worker, rx);
+
+        // Deliver an instance only after the file request is known to be stuck.
+        let progress = async {
+            started.notified().await;
+            desired.send_modify(|snapshot| {
+                snapshot.model_instances.insert(instance.id, instance);
+                snapshot.revision += 1;
+            });
+            let result = results.recv().await.expect("instance result");
+            assert!(matches!(
+                result.outcome,
+                ManagedOutcome::InstanceInitialized { .. }
+            ));
+            assert_eq!(result.observed_state.as_deref(), Some("scheduled"));
+        };
+        tokio::select! {
+            exit = supervisor.next_exit() => panic!("unexpected exit: {:?}", exit.map(|e| e.name)),
+            result = tokio::time::timeout(Duration::from_secs(2), progress) => result.expect("instance progress"),
+        }
+        let exits = supervisor
+            .shutdown(Duration::from_secs(1))
+            .await
+            .expect("shutdown");
+        assert_eq!(exits.len(), 2);
+        assert!(exits.iter().all(|exit| exit.result.is_ok()));
+        let state = api.state.lock().expect("fake lock");
+        assert_eq!(state.instance_updates.len(), 1);
+        assert!(state.model_file_updates.is_empty());
+    }
+
+    #[tokio::test]
+    async fn supervised_file_manager_is_the_only_writer_across_snapshot_replays() {
+        let root = tempfile::tempdir().expect("model directory");
+        let (instance, mut file) = fixtures();
+        file.local_path = Some(root.path().display().to_string());
+        let api = FakeApi::new(instance, file.clone());
+        let worker = coordinator(api.clone(), 40_000..=40_003);
+        let (desired, rx) = watch::channel(DesiredState {
+            model_files: BTreeMap::from([(file.id, file)]),
+            ..DesiredState::default()
+        });
+        let mut supervisor = crate::supervisor::WorkerSupervisor::new();
+        let mut results = crate::run::supervise_preparation(&mut supervisor, worker, rx);
+        let progress = async {
+            let first = results.recv().await.expect("initial result");
+            assert_eq!(first.target, ManagedTarget::ModelFile(401));
+            assert_eq!(first.observed_state.as_deref(), Some("downloading"));
+            assert!(matches!(
+                first.outcome,
+                ManagedOutcome::ModelFileReady { .. }
+            ));
+            desired.send_modify(|state| state.revision += 1);
+            let replay = results.recv().await.expect("replay result");
+            assert!(matches!(replay.outcome, ManagedOutcome::Noop { .. }));
+        };
+        tokio::select! {
+            exit = supervisor.next_exit() => panic!("unexpected exit: {:?}", exit.map(|e| e.name)),
+            result = tokio::time::timeout(Duration::from_secs(2), progress) => result.expect("file progress"),
+        }
+        supervisor
+            .shutdown(Duration::from_secs(1))
+            .await
+            .expect("shutdown");
+        let state = api.state.lock().expect("fake lock");
+        assert_eq!(state.get_model_file_count, 3);
+        assert_eq!(state.model_file_updates.len(), 1);
+        assert!(state.instance_updates.is_empty());
+    }
+
+    #[tokio::test]
     async fn starting_and_ready_resources_never_write() {
-        let root = tempfile::tempdir().expect("model root");
         let (mut instance, mut model_file) = fixtures();
         instance.state = ModelInstanceState("starting".to_owned());
         model_file.state = ModelFileState("ready".to_owned());
         let api = FakeApi::new(instance.clone(), model_file.clone());
-        let worker = coordinator(api.clone(), root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api.clone(), 40_000..=40_003);
         let desired = DesiredState {
             models: BTreeMap::new(),
             model_instances: BTreeMap::from([(instance.id, instance)]),
@@ -1205,12 +1248,11 @@ mod tests {
 
     #[tokio::test]
     async fn run_observes_desired_state_and_stops_on_shutdown() {
-        let root = tempfile::tempdir().expect("model root");
         let (mut instance, mut model_file) = fixtures();
         instance.state = ModelInstanceState("starting".to_owned());
         model_file.state = ModelFileState("ready".to_owned());
         let api = FakeApi::new(instance.clone(), model_file.clone());
-        let worker = coordinator(api, root.path().to_path_buf(), 40_000..=40_003);
+        let worker = coordinator(api, 40_000..=40_003);
         let desired = DesiredState {
             models: BTreeMap::new(),
             model_instances: BTreeMap::from([(instance.id, instance)]),

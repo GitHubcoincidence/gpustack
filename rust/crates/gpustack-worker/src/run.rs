@@ -22,15 +22,15 @@ use tokio::sync::{mpsc, watch};
 
 use crate::accelerator::{AcceleratorBackend, AcceleratorRegistry, ContainerInjectorRegistry};
 use crate::config::WorkerConfig;
-use crate::control::{ControlLoopConfig, ControlLoopConfigError, WorkerControlPlane};
+use crate::control::{ControlLoopConfig, ControlLoopConfigError, DesiredState, WorkerControlPlane};
 use crate::identity::{
     CredentialStore, IdentityBootstrap, IdentityError, IdentityRecordStore, IdentitySource,
     WorkerIdentity, worker_credential_path, worker_identity_path,
 };
 use crate::managed::{
-    LocalModelResolver, ManagedCoordinator, ManagedOutcome, ManagedPortAllocator, ManagedResult,
-    ManagedRuntimeError, ManagedRuntimeOutcome, ManagedRuntimeRegistry, ManagedRuntimeResult,
-    ManagedTarget, ResolveError, run_production_managed_runtime,
+    LocalModelResolver, ManagedApi, ManagedCoordinator, ManagedOutcome, ManagedPortAllocator,
+    ManagedResult, ManagedRuntimeError, ManagedRuntimeOutcome, ManagedRuntimeRegistry,
+    ManagedRuntimeResult, ManagedTarget, PortProbe, ResolveError, run_production_managed_runtime,
 };
 use crate::metrics::{MetricIdentity, MetricsState, router as metrics_router};
 use crate::readiness::{ReadinessGate, WorkerReadiness};
@@ -341,7 +341,9 @@ pub enum WorkerRunError {
     EndpointServe(&'static str, #[source] io::Error),
     #[error("Worker control plane stopped unexpectedly")]
     ControlPlaneStopped,
-    #[error("Managed coordinator stopped unexpectedly")]
+    #[error("Managed file manager stopped unexpectedly")]
+    ModelFileManagerStopped,
+    #[error("Managed instance coordinator stopped unexpectedly")]
     ManagedCoordinatorStopped,
     #[error("Managed runtime coordinator stopped unexpectedly")]
     ManagedRuntimeCoordinatorStopped,
@@ -632,16 +634,7 @@ where
         resolver,
         ManagedPortAllocator::production(),
     );
-    let (managed_tx, mut managed_rx) = mpsc::unbounded_channel();
-    let managed_shutdown = supervisor.subscribe();
-    supervisor.add("managed_files", async move {
-        coordinator
-            .run(desired_managed, managed_shutdown, |result| {
-                let _ = managed_tx.send(result);
-            })
-            .await;
-        Ok(())
-    });
+    let mut managed_rx = supervise_preparation(&mut supervisor, coordinator, desired_managed);
     let (runtime_tx, mut runtime_rx) = mpsc::unbounded_channel();
     let runtime_shutdown = supervisor.subscribe();
     let runtime_config = config.clone();
@@ -897,6 +890,36 @@ fn reset_readiness(readiness: &WorkerReadiness) {
     readiness.reset();
 }
 
+pub(crate) fn supervise_preparation<A: ManagedApi, P: PortProbe + 'static>(
+    supervisor: &mut WorkerSupervisor<'_, WorkerRunError>,
+    coordinator: ManagedCoordinator<A, P>,
+    desired_managed: watch::Receiver<DesiredState>,
+) -> mpsc::UnboundedReceiver<ManagedResult> {
+    let (instances, files) = coordinator.into_parts();
+    let (managed_tx, managed_rx) = mpsc::unbounded_channel();
+    let instance_tx = managed_tx.clone();
+    let desired_instances = desired_managed.clone();
+    let instance_shutdown = supervisor.subscribe();
+    supervisor.add("managed_instances", async move {
+        instances
+            .run(desired_instances, instance_shutdown, |result| {
+                let _ = instance_tx.send(result);
+            })
+            .await;
+        Ok(())
+    });
+    let managed_shutdown = supervisor.subscribe();
+    supervisor.add("managed_files", async move {
+        files
+            .run(desired_managed, managed_shutdown, |result| {
+                let _ = managed_tx.send(result);
+            })
+            .await;
+        Ok(())
+    });
+    managed_rx
+}
+
 fn unexpected_task_exit(exit: SupervisedTaskExit<WorkerRunError>) -> WorkerRunError {
     match exit.result {
         Err(error) => error,
@@ -904,7 +927,8 @@ fn unexpected_task_exit(exit: SupervisedTaskExit<WorkerRunError>) -> WorkerRunEr
             "worker_api" => WorkerRunError::EndpointStopped("Worker API"),
             "metrics" => WorkerRunError::EndpointStopped("metrics"),
             "control_plane" => WorkerRunError::ControlPlaneStopped,
-            "managed_files" => WorkerRunError::ManagedCoordinatorStopped,
+            "managed_instances" => WorkerRunError::ManagedCoordinatorStopped,
+            "managed_files" => WorkerRunError::ModelFileManagerStopped,
             "managed_runtime" => WorkerRunError::ManagedRuntimeCoordinatorStopped,
             _ => WorkerRunError::SafetyInvariant("unknown critical Worker task stopped"),
         },

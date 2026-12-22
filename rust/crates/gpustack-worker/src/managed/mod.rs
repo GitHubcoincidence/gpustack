@@ -1,6 +1,7 @@
 //! Managed workload preparation without a container runtime.
 
 mod coordinator;
+mod file_manager;
 mod model_file;
 mod port;
 mod reconciler;
