@@ -11403,6 +11403,12 @@
   两种口径重叠，均 0 失败、0 忽略。格式检查、全目标全特性 Clippy 拒绝警告、锁定离线构建、
   Git 差异检查通过。重建后 version 为 `2e20c9de42ca`，model deploy --help 同时列出两种来源。
   90 的根目录 `make lint` 因未安装 uv 退出 2。
+- Windows 在独立临时检出 `fedab99d` 上使用本机已缓存的 pre-commit 环境副本，
+  修正副本中的 Python 启动器后单独运行检查。23 个改动文件适用的文件末尾检查通过。
+  全仓 YAML、debug-statements、Black 通过。全仓未通过项包括
+  rust/scripts/m8emb6_106/runtime_tool.py 的文件结尾、同目录 json_tool.py 的两个 C901
+  （复杂度 18 和 24，限制 15），以及 hack/install.sh 等既有脚本的 ShellCheck 报告。
+  已核对从 `a9555b63` 到 `fedab99d` 的 hack 与 rust/scripts 无差异。未修改这些脚本。
 - 停在 `m8dl5_offline_ready_for_review`。真实联调须按[实施计划](implementation-plan.md#m8-dl)
   单独核验 P0-A、P0-B 与资源恢复方案。尚无真实仓库字节、服务端关联、容器或推理证据。
   本轮无线上资源需清理，必要时可按相反顺序回退帮助与实现提交并重跑离线测试。
