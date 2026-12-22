@@ -196,8 +196,14 @@ pub struct ModelDeployArgs {
     #[arg(long)]
     pub worker: String,
     /// Absolute model path shared by the Worker and vLLM container.
-    #[arg(long)]
-    pub local_path: PathBuf,
+    #[arg(long, required_unless_present = "source", conflicts_with_all = ["source", "model_id"])]
+    pub local_path: Option<PathBuf>,
+    /// Deploy a complete public repository through the Server.
+    #[arg(long, requires = "model_id", value_parser = ["model_scope"])]
+    pub source: Option<String>,
+    /// ModelScope repository in namespace/name form.
+    #[arg(long, requires = "source", value_parser = files::repository)]
+    pub model_id: Option<String>,
     /// Immutable or explicitly selected Runner image.
     #[arg(long)]
     pub image: String,
@@ -421,12 +427,23 @@ pub async fn run_model_command_with_stream<T: Transport>(
             } else {
                 None
             };
-            let model = client.create_model(token, &request).await?;
+            let mut model = client
+                .create_model(token, &request)
+                .await
+                .map_err(|e| files::public_error(e.into(), token))?;
+            prepare_model_output(&mut model);
             if wait {
+                let mut transition_sink = transition_sink;
+                if request.model_scope_model_id.is_some()
+                    && let Some(sink) = transition_sink.as_mut()
+                {
+                    sink(ModelProgress::Created(model.id));
+                }
                 let (instances, transitions) = wait_for_model(
                     client,
                     token,
-                    model.id,
+                    &model,
+                    worker.id,
                     timeout,
                     instance_watch.expect("wait mode opens an instance watch"),
                     transition_sink,
@@ -438,19 +455,25 @@ pub async fn run_model_command_with_stream<T: Transport>(
             }
         }
         ModelSubcommand::List => {
-            let models = client.list_models(token).await?.items;
+            let mut models = client.list_models(token).await?.items;
+            models.iter_mut().for_each(prepare_model_output);
             render_models(output_format, &models)
         }
         ModelSubcommand::Get(arguments) => {
-            let model = resolve_model(client, token, &arguments.model).await?;
+            let mut model = resolve_model(client, token, &arguments.model).await?;
+            prepare_model_output(&mut model);
             render_model(output_format, &model)
         }
         ModelSubcommand::Status(arguments) => {
-            let model = resolve_model(client, token, &arguments.model).await?;
-            let instances = client
+            let mut model = resolve_model(client, token, &arguments.model).await?;
+            prepare_model_output(&mut model);
+            let mut instances = client
                 .list_model_instances_for_model(token, model.id)
                 .await?
                 .items;
+            for instance in &mut instances {
+                prepare_instance_output(instance, token);
+            }
             render_model_status(output_format, &model, &instances)
         }
         ModelSubcommand::Logs(arguments) => {
@@ -820,7 +843,11 @@ fn prepare_model_create(arguments: ModelDeployArgs) -> Result<PreparedModelCreat
             "Worker name must be non-empty, trimmed, and contain no ':'".to_owned(),
         ));
     }
-    if !arguments.local_path.is_absolute() {
+    if arguments
+        .local_path
+        .as_ref()
+        .is_some_and(|path| !path.is_absolute())
+    {
         return Err(ManagedError::InvalidArgument(
             "--local-path must be absolute".to_owned(),
         ));
@@ -888,9 +915,10 @@ fn prepare_model_create(arguments: ModelDeployArgs) -> Result<PreparedModelCreat
         request: ModelCreate {
             cluster_id: None,
             name: arguments.name,
-            source: ModelSource("local_path".to_owned()),
+            source: ModelSource(arguments.source.unwrap_or_else(|| "local_path".into())),
             categories,
-            local_path: arguments.local_path.display().to_string(),
+            local_path: arguments.local_path.map(|p| p.display().to_string()),
+            model_scope_model_id: arguments.model_id,
             replicas: 1,
             backend: "vLLM".to_owned(),
             image_name: arguments.image,
@@ -1047,13 +1075,34 @@ async fn resolve_worker<T: Transport>(
 async fn wait_for_model<T: Transport>(
     client: &ServerClient<T>,
     token: &SecretToken,
-    model_id: i64,
+    model: &ModelPublic,
+    worker_id: i64,
     timeout: Duration,
     mut instance_watch: WatchConnection<ModelInstancePublic>,
     mut transition_sink: Option<&mut dyn FnMut(ModelProgress<'_>)>,
 ) -> Result<(Vec<ModelInstancePublic>, Vec<ModelTransition>), ManagedError> {
     let deadline = Instant::now() + timeout.max(Duration::from_secs(1));
+    let model_id = model.id;
+    let validate = |instance: &ModelInstancePublic| -> Result<(), ClientError> {
+        if model.source.0 == "model_scope" && instance.state.0 == "running" {
+            model.validate_model_scope_instance(instance, worker_id)?;
+        }
+        Ok(())
+    };
+    let check_snapshot = |items: &mut [ModelInstancePublic]| -> Result<(), ManagedError> {
+        for instance in items.iter_mut() {
+            validate(instance)?;
+            prepare_instance_output(instance, token);
+        }
+        if items.iter().any(|i| i.state.0 == "error") {
+            return Err(ManagedError::ModelFailed {
+                states: summarize_states(items),
+            });
+        }
+        Ok(())
+    };
     let mut last_states = BTreeMap::<i64, String>::new();
+    let mut last_progress = BTreeMap::new();
     let mut transitions = Vec::new();
     let mut latest_instances = Vec::new();
     let mut poll = tokio::time::interval(Duration::from_millis(500));
@@ -1073,14 +1122,7 @@ async fn wait_for_model<T: Transport>(
                     .list_model_instances_for_model(token, model_id)
                     .await?
                     .items;
-                if latest_instances
-                    .iter()
-                    .any(|instance| instance.state.0 == "error")
-                {
-                    return Err(ManagedError::ModelFailed {
-                        states: summarize_states(&latest_instances),
-                    });
-                }
+                check_snapshot(&mut latest_instances)?;
                 if observed_running(&latest_instances, &last_states) {
                     return Ok((latest_instances, transitions));
                 }
@@ -1090,9 +1132,15 @@ async fn wait_for_model<T: Transport>(
                     Some(WatchEvent::Created(instance) | WatchEvent::Updated(instance))
                         if instance.model_id == model_id =>
                     {
-                        if last_states.get(&instance.id) != Some(&instance.state.0) {
+                        validate(&instance)?;
+                        let mut instance = instance;
+                        prepare_instance_output(&mut instance, token);
+                        let transition = ModelTransition::from(&instance);
+                        let changed = transition.download_progress.is_some_and(|percent| {
+                            last_progress.insert(instance.id, percent) != Some(percent)
+                        });
+                        if changed || last_states.get(&instance.id) != Some(&instance.state.0) {
                             last_states.insert(instance.id, instance.state.0.clone());
-                            let transition = ModelTransition::from(&instance);
                             if let Some(sink) = transition_sink.as_mut() {
                                 sink(ModelProgress::Instance(&transition));
                             }
@@ -1120,6 +1168,7 @@ async fn wait_for_model<T: Transport>(
                             .list_model_instances_for_model(token, model_id)
                             .await?
                             .items;
+                        check_snapshot(&mut latest_instances)?;
                         if observed_running(&latest_instances, &last_states) {
                             return Ok((latest_instances, transitions));
                         }
@@ -1249,6 +1298,39 @@ fn render_removed_context(
     success(output)
 }
 
+// A remote resource can carry arbitrary Server extensions, including storage URLs.
+fn prepare_model_output(model: &mut ModelPublic) {
+    if model.source.0 == "model_scope" {
+        model.env = None;
+        model.extensions.retain(|k, v| match k.as_str() {
+            "model_scope_model_id" => v
+                .as_str()
+                .is_some_and(gpustack_client::types::is_model_scope_repository),
+            "cluster_id" | "owner_principal_id" | "replicas" | "ready_replicas" => v.is_number(),
+            _ => false,
+        });
+    }
+}
+
+fn prepare_instance_output(instance: &mut ModelInstancePublic, token: &SecretToken) {
+    if instance.source.0 == "model_scope" {
+        instance
+            .extensions
+            .retain(|k, v| k == "model_file_id" && v.is_number());
+        if let Some(message) = &mut instance.state_message {
+            *message = files::safe_diagnostic(message, token);
+        }
+    }
+}
+
+fn model_location(model: &ModelPublic) -> &str {
+    if model.source.0 == "model_scope" {
+        model.model_scope_repository().unwrap_or("-")
+    } else {
+        model.local_path.as_deref().unwrap_or("-")
+    }
+}
+
 fn render_models(
     output_format: OutputFormat,
     models: &[ModelPublic],
@@ -1256,7 +1338,11 @@ fn render_models(
     let output = match output_format {
         OutputFormat::Json => to_json(&models)?,
         OutputFormat::Table => {
-            let mut output = String::from("ID\tNAME\tSOURCE\tBACKEND\tLOCAL_PATH\n");
+            let mut output = if models.iter().any(|m| m.source.0 == "model_scope") {
+                String::from("ID\tNAME\tSOURCE\tBACKEND\tPATH_OR_REPOSITORY\n")
+            } else {
+                String::from("ID\tNAME\tSOURCE\tBACKEND\tLOCAL_PATH\n")
+            };
             for model in models {
                 writeln!(
                     output,
@@ -1265,7 +1351,7 @@ fn render_models(
                     table_value(&model.name),
                     table_value(&model.source.0),
                     table_value(model.backend.as_deref().unwrap_or("unknown")),
-                    table_value(model.local_path.as_deref().unwrap_or("-"))
+                    table_value(model_location(model))
                 )
                 .expect("write to String");
             }
@@ -1282,12 +1368,17 @@ fn render_model(
     let output = match output_format {
         OutputFormat::Json => to_json(model)?,
         OutputFormat::Table => format!(
-            "id: {}\nname: {}\nsource: {}\nbackend: {}\nlocal_path: {}\nimage: {}\n",
+            "id: {}\nname: {}\nsource: {}\nbackend: {}\n{}: {}\nimage: {}\n",
             model.id,
             table_value(&model.name),
             table_value(&model.source.0),
             table_value(model.backend.as_deref().unwrap_or("unknown")),
-            table_value(model.local_path.as_deref().unwrap_or("-")),
+            if model.source.0 == "model_scope" {
+                "model_scope_model_id"
+            } else {
+                "local_path"
+            },
+            table_value(model_location(model)),
             table_value(model.image_name.as_deref().unwrap_or("-"))
         ),
     };
@@ -1337,6 +1428,7 @@ fn render_model_status(
 }
 
 pub enum ModelProgress<'a> {
+    Created(i64),
     Instance(&'a ModelTransition),
     File(&'a ModelFilePublic),
 }
@@ -1344,6 +1436,7 @@ pub enum ModelProgress<'a> {
 impl ModelProgress<'_> {
     pub fn event_line(&self) -> String {
         match self {
+            Self::Created(id) => format!("model={id} created"),
             Self::Instance(transition) => transition.event_line(),
             Self::File(file) => format!(
                 "model_file={} state={} progress={}%",
@@ -1360,6 +1453,8 @@ pub struct ModelTransition {
     instance_id: i64,
     instance_name: String,
     state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    download_progress: Option<f64>,
     state_message: Option<String>,
 }
 
@@ -1369,6 +1464,9 @@ impl From<&ModelInstancePublic> for ModelTransition {
             instance_id: instance.id,
             instance_name: instance.name.clone(),
             state: instance.state.0.clone(),
+            download_progress: instance.download_progress.filter(|_| {
+                instance.source.0 == "model_scope" && instance.state.0 == "downloading"
+            }),
             state_message: instance.state_message.clone(),
         }
     }
@@ -1384,8 +1482,12 @@ impl ModelTransition {
             .map_or_else(String::new, |message| {
                 format!(" message={}", table_value(message))
             });
+        let progress = self
+            .download_progress
+            .map(|percent| format!(" progress={percent}%"))
+            .unwrap_or_default();
         format!(
-            "model_instance={} name={} state={}{}",
+            "model_instance={} name={} state={}{progress}{}",
             self.instance_id,
             table_value(&self.instance_name),
             table_value(&self.state),
@@ -1705,6 +1807,7 @@ impl ManagedError {
 #[cfg(test)]
 mod tests {
     mod downloads;
+    mod remote_deploy;
 
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
@@ -2421,6 +2524,7 @@ mod tests {
                 .expect("request JSON");
         assert_eq!(body["cluster_id"], 7);
         assert_eq!(body["source"], "local_path");
+        assert!(body.get("model_scope_model_id").is_none());
         assert_eq!(body["categories"], json!(["embedding"]));
         assert_eq!(body["worker_selector"]["worker-name"], "rust-worker");
         assert_eq!(
@@ -3147,7 +3251,9 @@ mod tests {
                 category: None,
                 runner: ManagedVllmRunner::Auto,
                 worker: "rust-worker".to_owned(),
-                local_path: PathBuf::from("/models/demo"),
+                local_path: Some(PathBuf::from("/models/demo")),
+                source: None,
+                model_id: None,
                 image: "runner@sha256:aaaa".to_owned(),
                 gpu_indexes: vec![0],
                 tensor_parallel_size: None,

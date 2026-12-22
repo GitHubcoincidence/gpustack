@@ -300,6 +300,21 @@ impl<T: Transport> ServerClient<T> {
         operator_token: &SecretToken,
         model: &ModelCreate,
     ) -> Result<ModelPublic, ClientError> {
+        match (
+            model.source.0.as_str(),
+            model.local_path.as_deref(),
+            model.model_scope_model_id.as_deref(),
+        ) {
+            ("local_path", Some(path), None) if !path.is_empty() => {}
+            ("model_scope", None, Some(id))
+                if crate::types::is_model_scope_repository(id)
+                    && model.cluster_id.is_some_and(|id| id > 0) => {}
+            _ => {
+                return Err(ClientError::Contract(
+                    "invalid or mixed model create source".into(),
+                ));
+            }
+        }
         let body = encode_json(model, "Model create request")?;
         let response = self
             .transport
@@ -311,7 +326,40 @@ impl<T: Transport> ServerClient<T> {
                 JSON_CONTENT_TYPE,
             )?)
             .await?;
-        self.decode_json(response, "Model create response", Some(operator_token))
+        let created: ModelPublic =
+            self.decode_json(response, "Model create response", Some(operator_token))?;
+        if let Some(repository) = model.model_scope_model_id.as_deref()
+            && (created.id <= 0
+                || created.name != model.name
+                || created.model_scope_repository().ok() != Some(repository)
+                || created
+                    .extensions
+                    .get("cluster_id")
+                    .and_then(|id| id.as_i64())
+                    != model.cluster_id
+                || created
+                    .extensions
+                    .get("owner_principal_id")
+                    .and_then(|id| id.as_i64())
+                    .is_none_or(|id| id <= 0)
+                || created.backend.as_deref() != Some("vLLM")
+                || !model
+                    .categories
+                    .iter()
+                    .all(|c| created.categories.contains(c))
+                || !model.backend_parameters.iter().all(|p| {
+                    created
+                        .backend_parameters
+                        .as_ref()
+                        .is_some_and(|args| args.contains(p))
+                }))
+        {
+            return Err(ClientError::Contract(format!(
+                "ModelScope creation response mismatch for model {}",
+                created.id
+            )));
+        }
+        Ok(created)
     }
 
     pub async fn delete_model(
@@ -586,11 +634,32 @@ impl<T: Transport> ServerClient<T> {
                 JSON_CONTENT_TYPE,
             )?)
             .await?;
-        self.decode_json(
+        let saved: ModelInstancePublic = self.decode_json(
             response,
             "ModelInstance update response",
             Some(worker_token),
-        )
+        )?;
+        if update.source.0 == "model_scope" {
+            // The controller may already have advanced INITIALIZING by the time the PUT returns.
+            saved.validate_source_for_worker(worker_id)?;
+            if saved.id != instance_id
+                || saved.model_id != update.model_id
+                || saved.model_name != update.model_name
+                || saved.source != update.source
+                || saved.model_scope_model_id != update.model_scope_model_id
+                || saved.cluster_id != update.cluster_id
+                || saved.owner_principal_id != update.owner_principal_id
+                || (update.state.0 == "running"
+                    && (saved.state != update.state
+                        || saved.port != update.port
+                        || saved.resolved_path != update.resolved_path))
+            {
+                return Err(ClientError::Contract(
+                    "ModelScope instance update response mismatch".into(),
+                ));
+            }
+        }
+        Ok(saved)
     }
 
     /// Performs a full update only after checking Worker ownership and R1 scope.

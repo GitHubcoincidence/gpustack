@@ -42,7 +42,7 @@ pub struct DownloadArgs {
     wait: bool,
 }
 
-fn repository(value: &str) -> Result<String, &'static str> {
+pub(super) fn repository(value: &str) -> Result<String, &'static str> {
     is_model_scope_repository(value)
         .then(|| value.to_owned())
         .ok_or("expected a public ModelScope repository in organization/name form")
@@ -195,7 +195,7 @@ fn prepare_output(file: &mut ModelFilePublic, token: &SecretToken) {
     }
 }
 
-fn safe_diagnostic(message: &str, token: &SecretToken) -> String {
+pub(super) fn safe_diagnostic(message: &str, token: &SecretToken) -> String {
     let lower = message.to_ascii_lowercase();
     if [
         "://",

@@ -40,6 +40,11 @@ use super::{
     ManagedRuntimeStore, ManagedStoreError, ManagedWorkloadPlanner, ResolveError,
 };
 
+#[cfg(target_os = "linux")]
+use super::file_manager::admission::Verifier;
+#[cfg(target_os = "linux")]
+use gpustack_client::types::ModelFilePublic;
+
 const PUBLIC_MESSAGE_LIMIT: usize = 512;
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(2);
 const STOP_TIMEOUT_SECS: u64 = 30;
@@ -91,6 +96,18 @@ where
         Arc::clone(&registry),
     )
     .with_container_injectors(container_injectors);
+    #[cfg(target_os = "linux")]
+    let coordinator = {
+        let mut coordinator = coordinator;
+        if let Some(server) = config.server_url.as_ref() {
+            coordinator.downloads = Some(Verifier::new(
+                &config.data_dir,
+                server.as_str(),
+                &coordinator.worker_uuid,
+            ));
+        }
+        coordinator
+    };
     registry.set_available(true);
     let _availability = RuntimeAvailabilityGuard(registry);
     coordinator.run(desired, shutdown, observe).await;
@@ -122,6 +139,13 @@ fn current_container_user() -> Result<String, ManagedRuntimeError> {
 }
 
 pub trait ManagedRuntimeApi: Send + Sync + 'static {
+    #[cfg(target_os = "linux")]
+    fn assigned_files<'a>(
+        &'a self,
+        token: &'a SecretToken,
+        worker: i64,
+    ) -> impl Future<Output = Result<Vec<ModelFilePublic>, ClientError>> + Send + 'a;
+
     fn get_model<'a>(
         &'a self,
         worker_token: &'a SecretToken,
@@ -147,6 +171,21 @@ impl<T> ManagedRuntimeApi for ServerClient<T>
 where
     T: Transport + 'static,
 {
+    #[cfg(target_os = "linux")]
+    async fn assigned_files(
+        &self,
+        token: &SecretToken,
+        worker: i64,
+    ) -> Result<Vec<ModelFilePublic>, ClientError> {
+        let page = self.list_model_files(token, worker).await?;
+        if page.pagination.total != page.items.len() as u64 {
+            return Err(ClientError::Contract(
+                "incomplete ModelFile list for runtime".into(),
+            ));
+        }
+        Ok(page.items)
+    }
+
     fn get_model<'a>(
         &'a self,
         worker_token: &'a SecretToken,
@@ -301,6 +340,16 @@ struct RefreshedPlan {
     restart_on_error: bool,
 }
 
+impl RefreshedPlan {
+    fn matches(&self, previous: &Self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.planner.admission != previous.planner.admission {
+            return false;
+        }
+        self.spec == previous.spec && self.instance.source == previous.instance.source
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RestartBackoff {
     consecutive_failures: u32,
@@ -314,6 +363,8 @@ enum RunningObservation {
 }
 
 pub struct ManagedRuntimeCoordinator<A, G, S, C> {
+    #[cfg(target_os = "linux")]
+    downloads: Option<Verifier>,
     api: Arc<A>,
     worker_token: SecretToken,
     worker_id: i64,
@@ -356,6 +407,8 @@ where
         registry: Arc<ManagedRuntimeRegistry>,
     ) -> Self {
         Self {
+            #[cfg(target_os = "linux")]
+            downloads: None,
             api: Arc::new(api),
             worker_token,
             worker_id,
@@ -385,6 +438,10 @@ where
     }
 
     pub async fn reconcile_snapshot(&self, desired: &DesiredState) -> Vec<ManagedRuntimeResult> {
+        #[cfg(target_os = "linux")]
+        if let Some(verifier) = &self.downloads {
+            verifier.retain(&desired.model_instances);
+        }
         let mut results = Vec::new();
         for instance in desired
             .model_instances
@@ -392,7 +449,15 @@ where
             .filter(|instance| instance.worker_id == Some(self.worker_id))
         {
             let outcome = match instance.state.0.as_str() {
-                "starting" => self.reconcile_starting(instance.id).await,
+                "starting" => self.reconcile_starting(instance).await,
+                // Download failures are recovered by the file controller, never by a vLLM restart.
+                "error"
+                    if instance.source.0 == "model_scope"
+                        && (instance.resolved_path.is_none()
+                            || instance.download_progress != Some(100.0)) =>
+                {
+                    continue;
+                }
                 "running" => self.reconcile_running(instance.id).await,
                 "error" => self.reconcile_error(instance.id).await,
                 _ => continue,
@@ -505,14 +570,15 @@ where
         }
     }
 
-    async fn reconcile_starting(&self, instance_id: i64) -> ManagedRuntimeOutcome {
+    async fn reconcile_starting(&self, expected: &ModelInstancePublic) -> ManagedRuntimeOutcome {
+        let instance_id = expected.id;
         if let Err(error) = self.registry.remove(instance_id) {
             return failed(error);
         }
         match self.reconcile_starting_inner(instance_id).await {
             Ok(outcome) => outcome,
             Err(error) if error.preserves_authoritative_state() => failed(error),
-            Err(error) => self.report_error(instance_id, &error.to_string()).await,
+            Err(error) => self.report_error(expected, &error.to_string()).await,
         }
     }
 
@@ -555,6 +621,14 @@ where
                 }
                 Ok(RunningObservation::Failed(message)) => {
                     return self.report_running_error(instance_id, &message).await;
+                }
+                // Withdraw a stale route on a proven identity or integrity failure.
+                // A transient Server or filesystem failure is inconclusive.
+                Err(error @ ManagedRuntimeError::InvalidSnapshot(_)) => {
+                    if let Err(e) = self.registry.remove(instance_id) {
+                        return failed(e);
+                    }
+                    return failed(error);
                 }
                 Err(error) => return failed(error),
             },
@@ -1076,7 +1150,12 @@ where
         })
     }
 
-    async fn report_error(&self, instance_id: i64, message: &str) -> ManagedRuntimeOutcome {
+    async fn report_error(
+        &self,
+        expected: &ModelInstancePublic,
+        message: &str,
+    ) -> ManagedRuntimeOutcome {
+        let instance_id = expected.id;
         if let Err(error) = self.registry.remove(instance_id) {
             return failed(error);
         }
@@ -1088,7 +1167,12 @@ where
             Ok(instance) => instance,
             Err(error) => return failed(error),
         };
-        if latest.worker_id != Some(self.worker_id) || latest.state.0 != "starting" {
+        if latest.id != instance_id
+            || latest.worker_id != Some(self.worker_id)
+            || latest.state.0 != "starting"
+            || ((expected.source.0 == "model_scope" || latest.source.0 == "model_scope")
+                && !super::coordinator::same_instance_inputs(expected, &latest))
+        {
             return ManagedRuntimeOutcome::Noop {
                 reason: "ModelInstance changed before ERROR writeback",
             };
@@ -1146,76 +1230,40 @@ where
         instance_id: i64,
         require_idle_gpu: bool,
     ) -> Result<RefreshedPlan, ManagedRuntimeError> {
-        let instance = self
-            .api
-            .get_model_instance(&self.worker_token, instance_id)
-            .await?;
-        let model = self
-            .api
-            .get_model(&self.worker_token, instance.model_id)
-            .await?;
-        let planner = ManagedWorkloadPlanner::new(
-            self.worker_id,
-            self.worker_uuid.clone(),
-            self.worker_ip,
-            self.resolver,
-            self.store.cache_root(),
-            self.container_user.clone(),
-            self.gpus.snapshot()?,
-        );
-        let restart_on_error = model.restart_on_error.unwrap_or(true);
-        let spec = if require_idle_gpu {
-            planner.plan(&model, &instance)?
-        } else {
-            planner.plan_existing(&model, &instance)?
-        };
-        Ok(RefreshedPlan {
-            instance,
-            spec,
-            planner,
-            restart_on_error,
-        })
+        self.refresh_runtime(instance_id, require_idle_gpu, "starting")
+            .await
     }
 
     async fn refresh_running_plan(
         &self,
         instance_id: i64,
     ) -> Result<RefreshedPlan, ManagedRuntimeError> {
-        let instance = self
-            .api
-            .get_model_instance(&self.worker_token, instance_id)
-            .await?;
-        let model = self
-            .api
-            .get_model(&self.worker_token, instance.model_id)
-            .await?;
-        let planner = ManagedWorkloadPlanner::new(
-            self.worker_id,
-            self.worker_uuid.clone(),
-            self.worker_ip,
-            self.resolver,
-            self.store.cache_root(),
-            self.container_user.clone(),
-            self.gpus.snapshot()?,
-        );
-        let restart_on_error = model.restart_on_error.unwrap_or(true);
-        let spec = planner.plan_running(&model, &instance)?;
-        Ok(RefreshedPlan {
-            instance,
-            spec,
-            planner,
-            restart_on_error,
-        })
+        self.refresh_runtime(instance_id, false, "running").await
     }
 
     async fn refresh_error_plan(
         &self,
         instance_id: i64,
     ) -> Result<RefreshedPlan, ManagedRuntimeError> {
+        self.refresh_runtime(instance_id, false, "error").await
+    }
+
+    async fn refresh_runtime(
+        &self,
+        instance_id: i64,
+        require_idle_gpu: bool,
+        state: &'static str,
+    ) -> Result<RefreshedPlan, ManagedRuntimeError> {
         let instance = self
             .api
             .get_model_instance(&self.worker_token, instance_id)
             .await?;
+
+        if instance.id != instance_id {
+            return Err(
+                ClientError::Contract("ModelInstance ID changed during refresh".into()).into(),
+            );
+        }
         let model = self
             .api
             .get_model(&self.worker_token, instance.model_id)
@@ -1229,8 +1277,33 @@ where
             self.container_user.clone(),
             self.gpus.snapshot()?,
         );
+
+        #[cfg(target_os = "linux")]
+        let planner = if instance.source.0 == "model_scope" {
+            if instance.state.0 != state || instance.worker_id != Some(self.worker_id) {
+                return Err(ClientError::Contract(
+                    "ModelScope assignment changed during refresh".into(),
+                )
+                .into());
+            }
+            model
+                .validate_model_scope_instance(&instance, self.worker_id)
+                .map_err(|e| ManagedRuntimeError::InvalidSnapshot(e.to_string()))?;
+            let verifier = self.downloads.as_ref().ok_or_else(|| {
+                ManagedRuntimeError::Environment("ModelScope verifier unavailable".into())
+            })?;
+            let files = self
+                .api
+                .assigned_files(&self.worker_token, self.worker_id)
+                .await?;
+            let mut planner = planner;
+            planner.admission = Some(verifier.admit(self.worker_id, &instance, &files).await?);
+            planner
+        } else {
+            planner
+        };
         let restart_on_error = model.restart_on_error.unwrap_or(true);
-        let spec = planner.plan_error(&model, &instance)?;
+        let spec = planner.plan_for_state(&model, &instance, require_idle_gpu, state)?;
         Ok(RefreshedPlan {
             instance,
             spec,
@@ -1247,7 +1320,7 @@ where
         let refreshed = self
             .refresh_plan(previous.instance.id, require_idle_gpu)
             .await?;
-        if refreshed.spec != previous.spec {
+        if !refreshed.matches(previous) {
             return Err(ManagedRuntimeError::Unsafe(
                 "Managed workload inputs changed during authoritative refresh".to_string(),
             ));
@@ -1260,7 +1333,7 @@ where
         previous: &RefreshedPlan,
     ) -> Result<RefreshedPlan, ManagedRuntimeError> {
         let refreshed = self.refresh_running_plan(previous.instance.id).await?;
-        if refreshed.spec != previous.spec {
+        if !refreshed.matches(previous) {
             return Err(ManagedRuntimeError::Unsafe(
                 "Managed running workload inputs changed during authoritative refresh".to_string(),
             ));
@@ -1273,7 +1346,7 @@ where
         previous: &RefreshedPlan,
     ) -> Result<RefreshedPlan, ManagedRuntimeError> {
         let refreshed = self.refresh_error_plan(previous.instance.id).await?;
-        if refreshed.spec != previous.spec {
+        if !refreshed.matches(previous) {
             return Err(ManagedRuntimeError::Unsafe(
                 "Managed failed workload inputs changed during authoritative refresh".to_string(),
             ));
@@ -1532,6 +1605,8 @@ pub enum ManagedRuntimeError {
     Gpu(String),
     #[error("Managed runtime safety check failed: {0}")]
     Unsafe(String),
+    #[error("ModelScope snapshot rejected: {0}")]
+    InvalidSnapshot(String),
     #[error("Managed runtime environment failed: {0}")]
     Environment(String),
     #[error("ModelInstance still exists on authoritative Server")]
@@ -1554,6 +1629,7 @@ impl ManagedRuntimeError {
             | Self::Resolve(_)
             | Self::RuntimeCore(RuntimeCoreError::Unsafe(_))
             | Self::Unsafe(_)
+            | Self::InvalidSnapshot(_)
             | Self::InstanceStillExists => false,
         }
     }
@@ -1561,6 +1637,9 @@ impl ManagedRuntimeError {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    mod modelscope;
+
     use std::collections::{BTreeMap, VecDeque};
     use std::fs;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -1659,6 +1738,8 @@ mod tests {
     }
 
     struct FakeApiState {
+        #[cfg(target_os = "linux")]
+        files: Vec<ModelFilePublic>,
         model: ModelPublic,
         instance: Option<ModelInstancePublic>,
         instance_reads: VecDeque<ModelInstancePublic>,
@@ -1669,6 +1750,15 @@ mod tests {
     }
 
     impl ManagedRuntimeApi for FakeApi {
+        #[cfg(target_os = "linux")]
+        async fn assigned_files(
+            &self,
+            _token: &SecretToken,
+            _worker: i64,
+        ) -> Result<Vec<ModelFilePublic>, ClientError> {
+            Ok(self.state.lock().unwrap().files.clone())
+        }
+
         async fn get_model(
             &self,
             _worker_token: &SecretToken,
@@ -2035,6 +2125,8 @@ mod tests {
             };
             let api = FakeApi {
                 state: Arc::new(Mutex::new(FakeApiState {
+                    #[cfg(target_os = "linux")]
+                    files: Vec::new(),
                     model: model.clone(),
                     instance: Some(instance.clone()),
                     instance_reads: VecDeque::new(),

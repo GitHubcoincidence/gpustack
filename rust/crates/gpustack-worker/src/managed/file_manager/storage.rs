@@ -53,12 +53,14 @@ fn private(path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-fn child(parent: &Path, name: &str) -> Result<PathBuf, Error> {
+fn child(parent: &Path, name: &str, create: bool) -> Result<PathBuf, Error> {
     let path = parent.join(name);
-    match fs::DirBuilder::new().mode(0o700).create(&path) {
-        Ok(()) => File::open(parent)?.sync_all()?,
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
-        Err(error) => return Err(error.into()),
+    if create {
+        match fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => File::open(parent)?.sync_all()?,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
+            Err(error) => return Err(error.into()),
+        }
     }
     private(&path)?;
     Ok(path)
@@ -73,24 +75,28 @@ impl Store {
     }
 
     pub async fn load(&self, job: &Job) -> Result<Task, Error> {
+        self.lookup(job, true).await
+    }
+
+    pub async fn lookup(&self, job: &Job, create: bool) -> Result<Task, Error> {
         let store = self.clone();
         let job = job.clone();
-        tokio::task::spawn_blocking(move || store.open(&job))
+        tokio::task::spawn_blocking(move || store.open(&job, create))
             .await
             .map_err(|_| Error::Task)?
     }
 
-    fn open(&self, job: &Job) -> Result<Task, Error> {
+    fn open(&self, job: &Job, create: bool) -> Result<Task, Error> {
         if !self.managed.is_absolute() || self.managed.canonicalize()? != self.managed {
             return Err(Error::Cache);
         }
         private(&self.managed)?;
-        let base = child(&self.managed, "model-scope")?;
+        let base = child(&self.managed, "model-scope", create)?;
         let scope = digest(
             &serde_json::to_vec(&(&self.worker, job.worker, job.owner, job.cluster))
                 .map_err(|_| Error::Cache)?,
         );
-        let root = child(&base, &scope)?;
+        let root = child(&base, &scope, create)?;
         // The stable resource identity survives reset. A new resource with a
         // different creation time must resolve master independently.
         let identity = digest(

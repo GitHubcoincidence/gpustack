@@ -30,18 +30,29 @@ pub(super) struct Job {
 
 impl Job {
     pub(super) fn from_file(worker: i64, file: &ModelFilePublic) -> Option<Self> {
+        if file.state.0 != "downloading"
+            || !file.resolved_paths.is_empty()
+            || !(0.0..=99.0).contains(&file.download_progress.unwrap_or_default())
+        {
+            return None;
+        }
+        Self::identity(worker, file)
+    }
+
+    pub(super) fn identity(worker: i64, file: &ModelFilePublic) -> Option<Self> {
         if file.worker_id != Some(worker)
             || worker <= 0
             || file.id <= 0
             || file.created_at.trim().is_empty()
-            || file.state.0 != "downloading"
             || file.source.0 != "model_scope"
             || file
                 .extensions
                 .get("revision")
                 .is_some_and(|v| !v.is_null())
-            || !file.resolved_paths.is_empty()
-            || !(0.0..=99.0).contains(&file.download_progress.unwrap_or_default())
+            || file
+                .extensions
+                .get("model_scope_revision")
+                .is_some_and(|v| !v.is_null())
         {
             return None;
         }

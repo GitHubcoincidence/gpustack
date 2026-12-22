@@ -318,7 +318,10 @@ pub struct ModelCreate {
     pub source: ModelSource,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub categories: Vec<String>,
-    pub local_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_scope_model_id: Option<String>,
     pub replicas: u32,
     pub backend: String,
     pub image_name: String,
@@ -412,6 +415,17 @@ pub struct ModelFileUpdate {
     pub worker_id: Option<i64>,
 }
 
+// The directory belongs to the Linux Worker, even for a Windows CLI.
+fn absolute_directory(path: &str) -> bool {
+    path.starts_with('/')
+        && path.len() > 1
+        && !path.chars().any(char::is_control)
+        && path
+            .split('/')
+            .skip(1)
+            .all(|part| !matches!(part, "" | "." | ".."))
+}
+
 impl ModelFileUpdate {
     /// A repository download cannot select a single file, a local destination or a second source.
     pub fn model_scope_repository(&self) -> Result<&str, ClientError> {
@@ -446,12 +460,7 @@ impl ModelFileUpdate {
             let valid = match (self.state.0.as_str(), self.download_progress) {
                 ("ready", Some(100.0)) => {
                     self.resolved_paths.len() == 1
-                        // The directory belongs to the Linux Worker, even for a Windows CLI.
-                        && self.resolved_paths[0].starts_with('/')
-                        && self.resolved_paths[0].len() > 1
-                        && !self.resolved_paths[0].chars().any(char::is_control)
-                        && self.resolved_paths[0].split('/').skip(1)
-                            .all(|part| !matches!(part, "" | "." | ".."))
+                        && absolute_directory(&self.resolved_paths[0])
                         && self.size.is_some_and(|n| n >= 0)
                         && self.state_message.is_none()
                 }
@@ -558,7 +567,75 @@ pub struct ModelInstancePublic {
     pub extensions: BTreeMap<String, Value>,
 }
 
+impl ModelPublic {
+    pub fn model_scope_repository(&self) -> Result<&str, ClientError> {
+        let id = self
+            .extensions
+            .get("model_scope_model_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if self.source.0 != "model_scope"
+            || !is_model_scope_repository(id)
+            || self.local_path.is_some()
+            || !repository_options_supported(&self.extensions)
+        {
+            return Err(ClientError::Contract(
+                "invalid ModelScope model source".into(),
+            ));
+        }
+        Ok(id)
+    }
+
+    /// A repository name alone is shared across tenants and clusters.
+    pub fn validate_model_scope_instance(
+        &self,
+        instance: &ModelInstancePublic,
+        worker: i64,
+    ) -> Result<(), ClientError> {
+        instance.validate_source_for_worker(worker)?;
+        if self.id != instance.model_id
+            || self.name != instance.model_name
+            || self.source != instance.source
+            || Some(self.model_scope_repository()?) != instance.model_scope_model_id.as_deref()
+            || self
+                .extensions
+                .get("owner_principal_id")
+                .and_then(Value::as_i64)
+                != Some(instance.owner_principal_id)
+            || self.extensions.get("cluster_id").and_then(Value::as_i64) != instance.cluster_id
+        {
+            return Err(ClientError::Contract(
+                "ModelScope model and instance identity mismatch".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn repository_options_supported(fields: &BTreeMap<String, Value>) -> bool {
+    [
+        "local_dir",
+        "model_scope_file_path",
+        "huggingface_repo_id",
+        "huggingface_filename",
+        "revision",
+        "model_scope_revision",
+        "draft_model_source",
+    ]
+    .iter()
+    .all(|key| fields.get(*key).is_none_or(Value::is_null))
+}
+
 impl ModelInstancePublic {
+    pub fn validate_source_for_worker(&self, worker_id: i64) -> Result<(), ClientError> {
+        if self.source.0 == "model_scope" && !repository_options_supported(&self.extensions) {
+            return Err(ClientError::Contract(
+                "unsupported ModelScope instance options".into(),
+            ));
+        }
+        ModelInstanceUpdate::from(self).validate_for_worker(worker_id)
+    }
+
     /// Treats the Server's empty distributed envelope as a single-Worker placement.
     pub fn spans_workers(&self) -> bool {
         distributed_servers_span_workers(self.distributed_servers.as_ref())
@@ -618,15 +695,46 @@ impl ModelInstanceUpdate {
                 self.worker_id
             )));
         }
-        if !self.source.is_local_path() {
+        if self.source.0 == "model_scope" {
+            if !self
+                .model_scope_model_id
+                .as_deref()
+                .is_some_and(is_model_scope_repository)
+                || self.local_path.is_some()
+                || self.model_scope_file_path.is_some()
+                || self.huggingface_repo_id.is_some()
+                || self.huggingface_filename.is_some()
+                || self.draft_model_source.is_some()
+                || self.draft_model_resolved_path.is_some()
+                || self
+                    .mounted_loras
+                    .as_ref()
+                    .is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
+                || self.owner_principal_id <= 0
+                || self.cluster_id.is_none_or(|id| id <= 0)
+                || (matches!(self.state.0.as_str(), "starting" | "running")
+                    && (self.download_progress != Some(100.0)
+                        || !self
+                            .resolved_path
+                            .as_deref()
+                            .is_some_and(absolute_directory)))
+            {
+                return Err(ClientError::Contract(
+                    "invalid ModelScope instance source or readiness".into(),
+                ));
+            }
+        } else if !self.source.is_local_path()
+            || self.model_scope_model_id.is_some()
+            || self.model_scope_file_path.is_some()
+        {
             return Err(ClientError::Contract(
-                "R1 only accepts model source local_path".to_owned(),
+                "unsupported or mixed model instance source".into(),
             ));
         }
         if self.backend.as_deref() != Some("vLLM") {
             return Err(ClientError::Contract("R1 requires backend vLLM".to_owned()));
         }
-        if self.local_path.as_deref().is_none_or(str::is_empty) {
+        if self.source.is_local_path() && self.local_path.as_deref().is_none_or(str::is_empty) {
             return Err(ClientError::Contract(
                 "local_path model instance requires a non-empty local_path".to_owned(),
             ));

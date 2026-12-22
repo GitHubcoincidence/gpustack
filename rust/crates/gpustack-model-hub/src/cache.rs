@@ -18,6 +18,75 @@ use crate::{
     manifest::{Entry, MAX_METADATA, Manifest},
 };
 
+#[derive(PartialEq, Eq)]
+struct Stamp {
+    dev: u64,
+    inode: u64,
+    length: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    fn read(file: &File) -> Result<Self> {
+        let meta = file.metadata()?;
+        Ok(Self {
+            dev: meta.dev(),
+            inode: meta.ino(),
+            length: meta.len(),
+            modified: (meta.mtime(), meta.mtime_nsec()),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+}
+
+/// An in-memory digest memo bound to one pin and one published tree.
+pub struct VerifiedSnapshot {
+    pin: Pin,
+    directory: PathBuf,
+    size: u64,
+    stamps: BTreeMap<String, Stamp>,
+}
+
+impl VerifiedSnapshot {
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+}
+
+/// Check the published tree without creating, downloading or promoting files.
+/// Reopen every path on each pass, rehashing only objects whose identity changed.
+pub async fn verify_published(
+    root: &Path,
+    pin: &Pin,
+    previous: Option<std::sync::Arc<VerifiedSnapshot>>,
+) -> Result<VerifiedSnapshot> {
+    let (root, pin) = (root.to_owned(), pin.clone());
+    blocking(move || {
+        let cache = Cache::open(&root, &pin)?;
+        if !cache.published {
+            return Err(Error::Cache);
+        }
+        let directory = cache.path.join("model");
+        let prior = previous
+            .as_deref()
+            .filter(|p| p.pin == pin && p.directory == directory);
+        let stamps = cache.verify(prior)?;
+        cache.check_location("model")?;
+        load(&cache.snapshot, &pin)?;
+        Ok(VerifiedSnapshot {
+            pin,
+            directory,
+            size: cache.manifest.size()?,
+            stamps,
+        })
+    })
+    .await
+}
+
 pub struct Cache {
     pub manifest: Manifest,
     pub published: bool,
@@ -241,7 +310,7 @@ impl Cache {
 
     pub async fn finish(self) -> Result<PathBuf> {
         let cache = blocking(move || {
-            self.verify()?;
+            self.verify(None)?;
             // The pinned descriptors protect I/O, but the runtime receives a
             // pathname. Reject a replacement of either directory or the pin.
             self.check_location(if self.published { "model" } else { "partial" })?;
@@ -275,7 +344,7 @@ impl Cache {
         same_directory(&self.tree, &child(&self.snapshot, name, false)?)
     }
 
-    fn verify(&self) -> Result<()> {
+    fn verify(&self, previous: Option<&VerifiedSnapshot>) -> Result<BTreeMap<String, Stamp>> {
         // Match the entire tree, including extra files that a backend could load
         // implicitly. Never copy local cache metadata into the model directory.
         let mut expected = BTreeMap::new();
@@ -285,11 +354,12 @@ impl Cache {
             }
             expected.insert(&entry.path, Some(entry));
         }
-        self.check_tree(&self.tree, "", &mut expected)?;
+        let mut stamps = BTreeMap::new();
+        self.check_tree(&self.tree, "", &mut expected, previous, &mut stamps)?;
         if !expected.is_empty() {
             return Err(Error::Cache);
         }
-        Ok(())
+        Ok(stamps)
     }
 
     fn check_tree(
@@ -297,11 +367,19 @@ impl Cache {
         dir: &File,
         prefix: &str,
         expected: &mut BTreeMap<&str, Option<&Entry>>,
+        previous: Option<&VerifiedSnapshot>,
+        stamps: &mut BTreeMap<String, Stamp>,
     ) -> Result<()> {
         for name in names(dir)? {
             let path = format!("{prefix}{name}");
             let Some(entry) = expected.remove(path.as_str()).ok_or(Error::Cache)? else {
-                self.check_tree(&child(dir, &name, false)?, &format!("{path}/"), expected)?;
+                self.check_tree(
+                    &child(dir, &name, false)?,
+                    &format!("{path}/"),
+                    expected,
+                    previous,
+                    stamps,
+                )?;
                 continue;
             };
             let access = if self.published {
@@ -311,11 +389,20 @@ impl Cache {
             };
             let mut file = regular(dir, &name, access)?;
             lock(&file)?;
-            if file.metadata()?.len() != entry.size {
+            let stamp = Stamp::read(&file)?;
+            if stamp.length != entry.size {
                 return Err(Error::Length);
+            }
+            if previous.and_then(|p| p.stamps.get(&path)) == Some(&stamp) {
+                stamps.insert(path, stamp);
+                continue;
             }
             let mut hash = Sha256::new();
             std::io::copy(&mut file, &mut hash)?;
+            if stamp != Stamp::read(&file)? {
+                return Err(Error::Cache);
+            }
+            stamps.insert(path, stamp);
             if format!("{:x}", hash.finalize()) != entry.sha256 {
                 // A published tree may be mounted by a live model. Discard bad
                 // bytes only in staging so the next attempt can start cleanly.

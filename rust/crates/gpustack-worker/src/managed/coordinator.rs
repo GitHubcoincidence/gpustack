@@ -353,7 +353,7 @@ impl<A: ManagedApi, P: PortProbe> InstanceCoordinator<A, P> {
         if let Some(outcome) = self.instance_precondition(&latest) {
             return outcome;
         }
-        if !same_instance_inputs(&observed, &latest) {
+        if latest.id != id || !same_instance_inputs(&observed, &latest) {
             return ManagedOutcome::Noop {
                 reason: "ModelInstance inputs changed during refresh",
             };
@@ -424,10 +424,7 @@ impl<A: ManagedApi, P: PortProbe> InstanceCoordinator<A, P> {
                 reason: "ModelInstance Worker IP does not match this Worker",
             });
         }
-        if !instance.source.is_local_path()
-            || instance.backend.as_deref() != Some("vLLM")
-            || instance.local_path.as_deref().is_none_or(str::is_empty)
-            || instance.spans_workers()
+        if instance.validate_source_for_worker(self.worker_id).is_err()
             || instance.draft_model_source.is_some()
             || instance.mounted_loras.as_ref().is_some_and(|loras| {
                 // The Server represents an absent LoRA selection as an empty array.
@@ -443,8 +440,19 @@ impl<A: ManagedApi, P: PortProbe> InstanceCoordinator<A, P> {
     }
 }
 
-fn same_instance_inputs(left: &ModelInstancePublic, right: &ModelInstancePublic) -> bool {
-    left.worker_id == right.worker_id
+pub(super) fn same_instance_inputs(
+    left: &ModelInstancePublic,
+    right: &ModelInstancePublic,
+) -> bool {
+    left.id == right.id
+        && left.created_at == right.created_at
+        && left.worker_id == right.worker_id
+        && left.owner_principal_id == right.owner_principal_id
+        && left.cluster_id == right.cluster_id
+        && left.model_name == right.model_name
+        && left.model_scope_model_id == right.model_scope_model_id
+        && left.resolved_path == right.resolved_path
+        && left.download_progress == right.download_progress
         && left.state == right.state
         && left.model_id == right.model_id
         && left.source == right.source
@@ -677,6 +685,60 @@ mod tests {
         assert_eq!(state.instance_updates[0].state.0, "initializing");
         assert_eq!(state.instance_updates[0].ports, Some(vec![40_000]));
         assert_eq!(state.get_instance_count, 3);
+    }
+
+    #[tokio::test]
+    async fn modelscope_initialization_preserves_repository_and_does_not_create_a_file() {
+        let (mut instance, file) = fixtures();
+        instance.source.0 = "model_scope".into();
+        instance.model_scope_model_id = Some("org/model".into());
+        instance.local_path = None;
+        let api = FakeApi::new(instance.clone(), file.clone());
+        let worker = coordinator(api.clone(), 40000..=40003);
+        worker
+            .reconcile_targets([ManagedTarget::ModelInstance(301)])
+            .await;
+        {
+            let state = api.state.lock().unwrap();
+            assert_eq!(state.instance_updates.len(), 1);
+            let update = &state.instance_updates[0];
+            assert_eq!(update.state.0, "initializing");
+            assert_eq!(update.port, Some(40000));
+            assert_eq!(update.model_scope_model_id, instance.model_scope_model_id);
+            assert_eq!(update.source, instance.source);
+            assert!(update.local_path.is_none() && update.resolved_path.is_none());
+            assert!(state.model_file_updates.is_empty());
+            assert_eq!(state.get_model_file_count, 0);
+        }
+        for field in [
+            "repo", "owner", "cluster", "path", "source", "revision", "id",
+        ] {
+            let mut changed = instance.clone();
+            match field {
+                "repo" => changed.model_scope_model_id = Some("org/other".into()),
+                "owner" => changed.owner_principal_id += 1,
+                "cluster" => changed.cluster_id = Some(3),
+                "path" => changed.local_path = Some("/tmp".into()),
+                "source" => changed.model_scope_file_path = Some("model.bin".into()),
+                "revision" => {
+                    changed.extensions.insert("revision".into(), "main".into());
+                }
+                _ => changed.id = 302,
+            }
+            let api = FakeApi::new(instance.clone(), file.clone());
+            api.state
+                .lock()
+                .unwrap()
+                .instance_reads
+                .extend([instance.clone(), changed]);
+            coordinator(api.clone(), 40000..=40003)
+                .reconcile_targets([ManagedTarget::ModelInstance(301)])
+                .await;
+            assert!(
+                api.state.lock().unwrap().instance_updates.is_empty(),
+                "{field}"
+            );
+        }
     }
 
     #[tokio::test]

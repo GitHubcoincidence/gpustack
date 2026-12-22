@@ -729,26 +729,32 @@ async fn blocked_remote_job_leaves_local_files_and_control_plane_live() {
     assert_eq!(f.backend.active.load(SeqCst), 0);
 }
 
-#[tokio::test]
-async fn production_cache_recovery_verifies_bytes_before_reporting_a_single_directory() {
-    let mut original = file(1, "org/model");
-    original.download_progress = Some(37.0);
-    let f = Fixture::new(vec![original.clone()]);
-    let job = remote::Job::from_file(42, &original).unwrap();
-    let task = f.store.load(&job).await.unwrap();
+async fn publish(store: &Store, original: &ModelFilePublic) -> PathBuf {
+    let job = remote::Job::from_file(original.worker_id.unwrap(), original).unwrap();
+    let task = store.load(&job).await.unwrap();
+    let (pin, manifest) = tiny_snapshot(&job.repo);
+    task.persist(&pin).await.unwrap();
+    install(&task.root, &pin, manifest)
+}
+
+fn tiny_snapshot(repo: &str) -> (Pin, Vec<u8>) {
     let commit = "b".repeat(40);
     let manifest = serde_json::to_vec(&serde_json::json!({
-        "repository":"org/model","commit":commit,
+        "repository":repo,"commit":commit,
         "files":[{"path":"model.bin","size":3,"sha256":format!("{:x}",Sha256::digest(b"abc"))}]
     }))
     .unwrap();
     let pin = Pin {
-        repository: job.repo.clone(),
+        repository: repo.to_owned(),
         commit: commit.clone(),
         manifest_sha256: format!("{:x}", Sha256::digest(&manifest)),
     };
-    let key = Sha256::digest(format!("model_scope\0org/model\0{commit}"));
-    let snapshot = task.root.join(format!("ms-{key:x}"));
+    (pin, manifest)
+}
+
+fn install(root: &std::path::Path, pin: &Pin, manifest: Vec<u8>) -> PathBuf {
+    let key = Sha256::digest(format!("model_scope\0{}\0{}", pin.repository, pin.commit));
+    let snapshot = root.join(format!("ms-{key:x}"));
     let model = snapshot.join("model");
     fs::create_dir_all(&model).unwrap();
     for dir in [&snapshot, &model] {
@@ -761,8 +767,111 @@ async fn production_cache_recovery_verifies_bytes_before_reporting_a_single_dire
     for path in [&metadata, &artifact] {
         fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
     }
-    task.persist(&pin).await.unwrap();
+    model
+}
 
+// Only the external transfer is a double. The manager persists the pin,
+// consumes the shared assignment and publishes ready via the fake Server.
+struct TinyHub {
+    transfers: Arc<AtomicUsize>,
+    resume: Arc<Semaphore>,
+}
+impl Hub for TinyHub {
+    async fn resolve(&self, _: PathBuf, repo: String) -> Result<Pin, Error> {
+        Ok(tiny_snapshot(&repo).0)
+    }
+    async fn fetch(
+        &self,
+        root: PathBuf,
+        pin: Pin,
+        meter: Meter,
+        _: Budget,
+    ) -> Result<Published, Error> {
+        self.transfers.fetch_add(1, SeqCst);
+        meter.report(Progress {
+            path: "model.bin",
+            offset: 1,
+            total_bytes: 3,
+        });
+        self.resume.acquire().await.unwrap().forget();
+        let (_, manifest) = tiny_snapshot(&pin.repository);
+        let directory = install(&root, &pin, manifest);
+        Ok(Published {
+            directory,
+            size: 3,
+            files: 1,
+            reused: false,
+        })
+    }
+}
+
+pub(in crate::managed) async fn published_file(
+    data: &std::path::Path,
+    repo: &str,
+    join: bool,
+) -> ModelFilePublic {
+    let store = Store::new(data, "https://server", "worker-uuid");
+    let mut original = file(51, repo);
+    original.worker_id = Some(101);
+    let server = Arc::new(Server {
+        records: Mutex::new(BTreeMap::from([(51, original)])),
+        ..Default::default()
+    });
+    let manager = ModelFileManager::new(
+        server.clone(),
+        SecretToken::new("fake").unwrap(),
+        101,
+        LocalModelResolver::new(),
+    );
+    let transfers = Arc::new(AtomicUsize::new(0));
+    let resume = Arc::new(Semaphore::new(usize::from(!join)));
+    let hub = TinyHub {
+        transfers: transfers.clone(),
+        resume: resume.clone(),
+    };
+    let (desired, rx) = watch::channel(server.snapshot());
+    let (stop, shutdown) = watch::channel(false);
+    let (tx, mut events) = mpsc::unbounded_channel();
+    let drive = manager.run_with_hub(&store, hub, rx, shutdown, move |r| {
+        tx.send(r).unwrap();
+    });
+    let observe = async {
+        if join {
+            until(|| server.snapshot().model_files[&51].download_progress == Some(33.0)).await;
+            let mut joined = server.snapshot();
+            joined.revision += 1;
+            desired.send_replace(joined);
+            resume.add_permits(1);
+        }
+        let event = events.recv().await.unwrap();
+        assert_eq!(
+            event.outcome,
+            ManagedOutcome::ModelFileReady {
+                path_count: 1,
+                size: 3
+            }
+        );
+        stop.send_replace(true);
+    };
+    timeout(Duration::from_secs(5), async {
+        tokio::join!(drive, observe);
+    })
+    .await
+    .unwrap();
+    assert_eq!(transfers.load(SeqCst), 1);
+    let file = server.snapshot().model_files[&51].clone();
+    assert_eq!(file.state.0, "ready");
+    assert_eq!(file.download_progress, Some(100.0));
+    file
+}
+
+#[tokio::test]
+async fn production_cache_recovery_verifies_bytes_before_reporting_a_single_directory() {
+    let mut original = file(1, "org/model");
+    original.download_progress = Some(37.0);
+    let f = Fixture::new(vec![original.clone()]);
+    let model = publish(&f.store, &original).await;
+    let artifact = model.join("model.bin");
     for valid in [true, false] {
         if !valid {
             fs::write(&artifact, b"bad").unwrap();

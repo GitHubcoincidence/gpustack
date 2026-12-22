@@ -15,11 +15,13 @@ use super::coordinator::{
 use super::model_file::{LocalModelResolver, ResolveError, ResolvedModelFile};
 
 #[cfg(target_os = "linux")]
+pub(super) mod admission;
+#[cfg(target_os = "linux")]
 mod remote;
 #[cfg(target_os = "linux")]
 mod storage;
 #[cfg(all(test, target_os = "linux"))]
-mod tests;
+pub(super) mod tests;
 #[cfg(target_os = "linux")]
 mod transfer;
 

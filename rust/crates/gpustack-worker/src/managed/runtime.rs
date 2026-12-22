@@ -6,7 +6,7 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpustack_client::types::{ModelInstancePublic, ModelInstanceUpdate, ModelPublic};
+use gpustack_client::types::{ModelInstancePublic, ModelPublic};
 use gpustack_runtime::docker::ContainerRuntime;
 use thiserror::Error;
 
@@ -33,6 +33,8 @@ pub struct ManagedGpu {
 }
 
 pub struct ManagedWorkloadPlanner {
+    #[cfg(target_os = "linux")]
+    pub(super) admission: Option<super::file_manager::admission::Admission>,
     worker_id: i64,
     worker_uuid: String,
     worker_ip: IpAddr,
@@ -64,6 +66,8 @@ impl ManagedWorkloadPlanner {
             container_user,
             gpus,
             runners: Arc::new(ExplicitRunnerResolver),
+            #[cfg(target_os = "linux")]
+            admission: None,
         }
     }
 
@@ -108,7 +112,7 @@ impl ManagedWorkloadPlanner {
         self.plan_for_state(model, instance, false, "error")
     }
 
-    fn plan_for_state(
+    pub(super) fn plan_for_state(
         &self,
         model: &ModelPublic,
         instance: &ModelInstancePublic,
@@ -120,14 +124,31 @@ impl ManagedWorkloadPlanner {
             .resolved_path
             .as_deref()
             .ok_or_else(|| contract("STARTING ModelInstance requires a non-empty resolved_path"))?;
-        let resolved = self.resolver.resolve(Path::new(resolved_path))?;
-        let canonical_path = fs::canonicalize(resolved_path)
-            .map_err(|error| contract(format!("cannot canonicalize resolved_path: {error}")))?;
-        if !resolved.paths.iter().any(|path| path == &canonical_path) {
-            return Err(contract(
-                "resolved_path is not one of the canonical local model artifacts",
-            ));
-        }
+        let canonical_path = if instance.source.0 == "model_scope" {
+            model
+                .validate_model_scope_instance(instance, self.worker_id)
+                .map_err(|e| contract(e.to_string()))?;
+            // Never run a Server-supplied remote path through the local path resolver.
+            #[cfg(target_os = "linux")]
+            {
+                self.admission
+                    .as_ref()
+                    .and_then(|a| a.directory(instance))
+                    .ok_or_else(|| contract("ModelScope requires a verified published snapshot"))?
+            }
+            #[cfg(not(target_os = "linux"))]
+            return Err(contract("ModelScope runtime requires Linux"));
+        } else {
+            let resolved = self.resolver.resolve(Path::new(resolved_path))?;
+            let canonical_path = fs::canonicalize(resolved_path)
+                .map_err(|error| contract(format!("cannot canonicalize resolved_path: {error}")))?;
+            if !resolved.paths.iter().any(|path| path == &canonical_path) {
+                return Err(contract(
+                    "resolved_path is not one of the canonical local model artifacts",
+                ));
+            }
+            canonical_path
+        };
 
         let gpu_indexes = instance
             .gpu_indexes
@@ -261,8 +282,8 @@ impl ManagedWorkloadPlanner {
         instance: &ModelInstancePublic,
         required_state: &'static str,
     ) -> Result<(), ManagedRuntimePlanError> {
-        ModelInstanceUpdate::from(instance)
-            .validate_for_worker(self.worker_id)
+        instance
+            .validate_source_for_worker(self.worker_id)
             .map_err(|error| contract(error.to_string()))?;
         if instance.state.0 != required_state {
             return Err(contract(format!(

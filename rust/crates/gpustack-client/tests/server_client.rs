@@ -590,3 +590,68 @@ async fn invalid_download_and_reset_arguments_cannot_reach_the_transport() {
     ));
     assert!(transport.requests().is_empty());
 }
+
+#[tokio::test]
+async fn modelscope_instance_full_put_retains_identity_and_requires_ready_before_running() {
+    let transport = MockTransport::default();
+    let client = ServerClient::new(
+        Url::parse("http://example.invalid").unwrap(),
+        transport.clone(),
+    )
+    .unwrap();
+    let token = SecretToken::new("worker-secret").unwrap();
+    let mut wire: Value = serde_json::from_str(MODEL_INSTANCE_UPDATE).unwrap();
+    wire["source"] = json!("model_scope");
+    wire["local_path"] = Value::Null;
+    wire["model_scope_model_id"] = json!("org/repo");
+    wire["state"] = json!("initializing");
+    wire["port"] = json!(40000);
+    wire["ports"] = json!([40000]);
+    for state in ["initializing", "running"] {
+        wire["state"] = json!(state);
+        if state == "running" {
+            for (progress, path) in [(99, "/srv/m"), (100, "/srv/../m"), (100, "relative")] {
+                wire["download_progress"] = json!(progress);
+                wire["resolved_path"] = json!(path);
+                let invalid = serde_json::from_value(wire.clone()).unwrap();
+                assert!(
+                    client
+                        .update_assigned_model_instance(&token, 101, 301, &invalid)
+                        .await
+                        .is_err()
+                );
+            }
+            wire["download_progress"] = json!(100.0);
+            wire["resolved_path"] = json!("/srv/m");
+        }
+        let update = serde_json::from_value(wire.clone()).unwrap();
+        let mut response: Value =
+            serde_json::from_slice(&json_item_from_page(MODEL_INSTANCES_FULL_SYNC)).unwrap();
+        response
+            .as_object_mut()
+            .unwrap()
+            .extend(wire.as_object().unwrap().clone());
+        transport.push_response(200, serde_json::to_vec(&response).unwrap());
+        client
+            .update_assigned_model_instance(&token, 101, 301, &update)
+            .await
+            .unwrap();
+        let requests = transport.requests();
+        let actual: Value =
+            serde_json::from_slice(requests.last().unwrap().body.as_ref().unwrap()).unwrap();
+        assert_eq!(actual, wire);
+    }
+    assert_eq!(transport.requests().len(), 2);
+    let update = serde_json::from_value(wire.clone()).unwrap();
+    wire["owner_principal_id"] = json!(99);
+    wire["id"] = json!(301);
+    wire["created_at"] = json!("time");
+    wire["updated_at"] = json!("time");
+    transport.push_response(200, serde_json::to_vec(&wire).unwrap());
+    assert!(matches!(
+        client
+            .update_assigned_model_instance(&token, 101, 301, &update)
+            .await,
+        Err(ClientError::Contract(_))
+    ));
+}

@@ -674,3 +674,28 @@ async fn disk_budget_sees_only_remaining_bytes_and_rejection_precedes_http() {
     assert!(hit.reused);
     assert_eq!(log.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn read_only_verification_never_promotes_partial_and_rechecks_changed_bytes() {
+    let dir = root();
+    let pin = pin(dir.path(), json!([blob("nested/file", "abc")])).await;
+    assert!(matches!(
+        verify_published(dir.path(), &pin, None).await,
+        Err(Error::Cache)
+    ));
+    let (hub, _) = scripted(vec![response(200, &[], "abc")]);
+    let published = hub.download(dir.path(), &pin, |_| {}).await.unwrap();
+    let verified = verify_published(dir.path(), &pin, None).await.unwrap();
+    assert_eq!(verified.directory(), published.directory);
+    assert_eq!(verified.size(), 3);
+    let memo = verify_published(dir.path(), &pin, Some(Arc::new(verified)))
+        .await
+        .unwrap();
+    let file = published.directory.join("nested/file");
+    fs::write(&file, b"bad").unwrap();
+    assert!(matches!(
+        verify_published(dir.path(), &pin, Some(Arc::new(memo))).await,
+        Err(Error::Digest)
+    ));
+    assert_eq!(fs::read(&file).unwrap(), b"bad");
+}
