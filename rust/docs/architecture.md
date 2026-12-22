@@ -31,6 +31,30 @@ rust/
 
 在出现明确且有证据支持的依赖边界前，不增加 `common` 或 `types` crate。
 
+<a id="m8dl-hub"></a>
+### M8-DL 文件准备与下载库
+
+统一 `worker run` 的 Supervisor 分别管理 `managed_instances` 和 `managed_files`，
+二者订阅同一份 DesiredState。DL.1 的 ModelFileManager 仍只接受本机的本地文件任务。
+DL.2 新增独立 Linux 库 [gpustack-model-hub](../crates/gpustack-model-hub/src/lib.rs)，
+DL.3 将负责把下载库接入任务管理。库不接收 GPUStack 资源 ID、业务凭据或 GPU 选择参数。
+
+1. 调用方提供按授权范围隔离的、属于当前用户的私有缓存根目录（0700）。`ModelScope::resolve`
+   先取 master 的 40 位提交号，再用该提交号递归查询文件，逐项检查路径、字节数和 SHA-256。
+   元数据上限 16 MiB。若清单提示仍有后续页或缺少必要字段，拒绝发布。
+2. 缓存目录名来自来源、仓库与提交号。清单与空的 partial 目录一起安装，完整清单位于模型目录外。
+   调用方应在传输前持久化返回的 Pin（仓库、提交、清单摘要）。重启时复核任务归属并用原 Pin 恢复。
+   新任务允许重新解析 master。同一提交对应不同清单时返回错误。
+3. `ModelScope::download` 互斥处理同一快照。文件并发可配置为 1–16。瞬时传输错误与
+   HTTP 408、429、5xx 最多额外重试两次。续传仅在 206 区间与剩余字节完全匹配时追加，
+   合法的 200 让临时文件从头写入。进度回调报告单文件绝对偏移和仓库总字节，重写时偏移会回落。
+4. 发布与复用均核对整个目录、文件大小和摘要。使用相对目录描述符逐级打开文件，拒绝链接和越界。
+   通过校验后用 Linux 的 RENAME_NOREPLACE 将 partial 原子改名为 model，保留已有发布目标。
+   返回 Published 后才允许调用方按 Server 契约再核验归属并上报 ready。已发布目录损坏时保留原内容并报错。
+
+模型级并发、磁盘预算、任务取消与 Server 进度写回由 Worker 管理。库级互斥不替代 Server 条件写入。
+真实联调还须检查缓存路径在 Worker 与 Runner 中的可见性和读取权限。
+
 ## 运行模式
 
 ### Managed 模式

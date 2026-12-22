@@ -3155,3 +3155,15 @@ ModelFileManager（`8d62d2a1`）。文件准备与实例初始化共用控制面
 90 上 Linux Rust 工作区离线测试 302 项通过，格式、Clippy 和构建通过。仓库级
 `make lint` 因缺少 uv 未完成，详见[执行记录](execution-log.md#m8dl1-verification)。
 本轮未开放远程来源或执行真实部署。用户验收后进入 DL.2，先用模拟 HTTP 和临时目录验证下载库。
+
+### DL.2 下载库实现状态（2026-12-22）
+
+用户已验收 DL.1，按 D444–D449 进入 DL.2。当前为 `m8dl2_ready_for_review`。
+`9f136075` 在 Linux 工作区新增 [gpustack-model-hub](../crates/gpustack-model-hub/src/lib.rs)。
+公开仓库的版本解析、嵌套文件清单、限并发传输、Range 续传、重试、内容校验与原子发布已通过离线验证。
+90 上下载库 20 项测试通过，工作区常规 322 项、全目标 328 项通过，两种统计口径重叠。
+仓库级 `make lint` 因缺少 uv 未完成。详见[执行记录](execution-log.md#m8dl2-verification)。
+
+本阶段只交付独立库。真实 ModelScope 的提交查询、文件摘要完整性及 CDN 跳转仍待联调。
+验收后进入 DL.3，在 ModelFileManager 中接入持久化任务、授权复查、去重、进度、取消和恢复。
+不在 DL.3 调用真实模型或业务服务。独立预下载与直接部署 CLI 仍按 DL.4、DL.5 交付。

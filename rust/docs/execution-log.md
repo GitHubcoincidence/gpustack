@@ -11285,3 +11285,32 @@
   combine 4.6.9 缓存，按 x86_64-unknown-linux-gnu 过滤后通过。未验证其他目标平台。
 - 当前为 `m8dl1_ready_for_review`。未下载模型，未调用业务 Server、Docker、GPU 或替换运行服务，
   未改变 Server 的 P0-A/P0-B 验收状态。若需撤回，先回退拆分提交并复跑基线测试。验收后进入 DL.2。
+
+<a id="m8dl2-verification"></a>
+### 2026-12-22 M8-DL.2 公开 ModelScope 快照下载库
+
+- 用户验收 DL.1 后，从 `codex/rust-worker` 的 `8535c6aa2329033fee2da9f16d2b308bea026263` 开始。
+  实现提交 `9f136075ccc9e17d316feec095a102c9841821d7`，在 90 的 Linux x86_64 上使用 Rust/Cargo 1.99.1。
+  Cargo.lock SHA-256 为 `f62d3e64ef5238f0e117a3da125035a6e4f6e6db71d4960fa58a94e4e6bad9a9`。
+  新增一个工作区成员，锁文件只新增本地包，第三方依赖版本未变。
+- 参考 [ModelScope SDK 提交查询](https://github.com/modelscope/modelscope/blob/v1.33.0/modelscope/hub/api.py#L1268)
+  和[返回字段](https://github.com/modelscope/modelscope/blob/v1.33.0/modelscope/utils/repo_utils.py#L295)，
+  用本机 modelscope_hub 0.1.6 的 _legacy_api.py 核对清单及文件 URL。协议测试在 reqwest 请求构造后
+  注入模拟响应，不发送网络请求。库的调用顺序与缓存边界见[架构说明](architecture.md#m8dl-hub)。
+- 20 项库测试覆盖固定提交、清单异常、嵌套路径与空文件、编码、缓存重用、虚假区间、200 重写、
+  206 追加、流中断、重试次数、取消后续传、大小与摘要校验、额外文件、链接、目录替换和发布目标冲突。
+  8 个模拟文件并发上限为 2，观测峰值为 2。单个快照的重复写入者返回 Busy。
+- 首次手工构造的续传文件因 90 的 umask 0002 允许同组写入，被缓存权限检查拒绝。已让夹具使用与
+  下载器一致的 0600 权限，并断言异常范围请求确实发出、返回指定错误且原有字节未变。
+  初次失败的结果不计入通过证据。最终 20 项测试另连续 5 轮通过。中断恢复后复核暂存树及锁文件，
+  重跑下列检查，结果一致。已审阅关键英文注释、下载错误脱敏与文件操作边界。
+- 在 rust/ 下运行 `cargo fmt --all -- --check`、
+  `cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings` 和
+  `cargo build --workspace --locked --offline` 均通过。
+  `cargo test --workspace --locked --offline` 通过 322 项，增加 `--all-targets` 后通过 328 项，
+  两次均 0 失败、0 忽略。两组都包含新库测试，不累加。仓库根目录 `git diff --check` 通过。
+  90 上 `make lint` 因缺少 uv 在 hack/lint.sh 第 14 行停止，未获得全仓 pre-commit 结果。
+- 停在 `m8dl2_ready_for_review`。未接入 Worker 或 CLI，未下载真实模型，未调用业务 Server、GPU
+  或 Docker，未更换运行中的服务。真实清单、CDN 域名和部署环境的文件可读性仍需验证。
+  如需撤回可回退实现提交并重跑工作区检查，无线上资源需要清理。
+  用户验收后按[实施计划](implementation-plan.md#m8-dl)进入 DL.3，沿用同一快照和控制面订阅。
