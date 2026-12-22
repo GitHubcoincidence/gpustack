@@ -38,7 +38,7 @@ rust/
 二者订阅同一份 DesiredState。Linux 下 [ModelFileManager](../crates/gpustack-worker/src/managed/file_manager.rs)
 并行处理 local_path 和 model_scope。两条处理路径沿用同一控制面与关停信号。远程文件准备使用
 [gpustack-model-hub](../crates/gpustack-model-hub/src/lib.rs)，库不接收 GPUStack 资源 ID、业务凭据或 GPU 选择参数。
-DL.3 仅处理已分配的 ModelFile，远程实例初始化和 Runner 挂载留给 DL.5。
+DL.3 处理已分配的 ModelFile，DL.5 接入远程实例初始化和 Runner 挂载。
 
 #### 快照下载库
 
@@ -75,6 +75,25 @@ DL.3 仅处理已分配的 ModelFile，远程实例初始化和 Runner 挂载留
    无进展时约每 5 秒复核任务。发布前最多 99%。校验与发布成功后写入 ready、100%、总字节和
    单个绝对目录。下载失败写入脱敏错误并清空输出路径。通信失败或缓存忙时等待后续协调。
    写入响应也须匹配任务和结果。最后一次 GET 与 PUT 之间仍需 Server 原子校验归属与代次。
+
+#### 远程实例与运行时校验
+
+1. scheduled 实例经两次权威读取确认来源、归属、分配和端口输入未变化，Worker 分配端口并完整
+   PUT initializing。仓库标识保持不变，local_path 为空。Server 关联文件、同步进度和错误、
+   填入 resolved_path 并推进 starting。未取得有效目录的下载错误不启动 vLLM 重试。
+2. [运行时协调器](../crates/gpustack-worker/src/managed/reconciler.rs)在创建、启动、健康后上报、
+   接管及重启的各次规划中重新获取 Model 和 ModelInstance。远程路径还要求 Worker 身份获取的
+   ModelFile 列表完整。按 Worker、正数主体和集群、整仓来源、仓库和默认目录匹配唯一记录，
+   若实例返回 model_file_id 则额外核对。重名冲突、错误归属、路径或进度不一致时拒绝挂载。
+   该匹配依赖 Server 在授权范围内保证唯一性。它无法证明数据库中的关联关系或防止并发更新。
+3. [文件校验](../crates/gpustack-worker/src/managed/file_manager/admission.rs)只读打开既有任务记录，
+   按 Pin 限定发布目录，核对清单、字节数和文件路径。首次校验逐文件计算 SHA-256，随后仍逐层
+   遍历目录并核对文件身份。仅同一 Pin、目录与文件的设备号、inode、长度、mtime、ctime
+   均未变化时复用内存校验结果。移除实例时回收记录，进程重启后重新完整校验。
+4. WorkloadSpecV2 仅接收通过验证的发布目录，按相同绝对路径只读挂载。远程路径不会进入
+   本地模型解析器。校验不解析 master，不提升 partial，不请求权重或删除文件。健康检查通过并
+   再次核验后才上报 running。已接管实例确认文件关联或内容失效时撤回本地路由，保留容器。
+   临时读取失败不改写 Server 业务状态。
 
 真实联调还须检查缓存路径在 Worker 与 Runner 中的可见性和读取权限。
 

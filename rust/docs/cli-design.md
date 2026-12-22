@@ -95,8 +95,8 @@ R1 部署输入包括：
 
 - 模型名称；
 - 目标 Worker 名称；
-- 本地模型目录；
-- 可选的显式 Runner 镜像；省略时由目标 Worker 按固定 v2.2.3 Runner catalog 行为自动解析；
+- 本地绝对目录或公开 ModelScope 完整仓库，参见[远程部署](#m8dl-deploy)
+- 当前 CLI 必填的 Runner 镜像，自动选镜像是 M8-ACC 的设计目标
 - 一张或两张本地 GPU 的 index；
 - 使用两张 GPU 时的 tensor parallel size；
 - 已支持的结构化 vLLM 选项；
@@ -111,7 +111,7 @@ accelerator type，把友好的 GPU 参数转换为 `resolved-worker-name:type:i
 中的运维身份调用 Server，只修改精确目标 Worker，默认输出修改前后状态；Worker 进程
 本身不得为获取调度任务而静默解除 maintenance。
 
-M8-ACC 将 `model deploy --image` 从必填参数改为可选参数。显式提供时保持最高优先级并用于运维覆盖；省略时 CLI 不猜测镜像，也不访问 Docker，而是让 Server 保存空 `image_name`，由收到 ModelInstance 的目标 Worker 根据真实设备后端、变体、运行时、vLLM 版本和平台完成解析、拉取及 digest 固定。Lab 在正式 Managed 自动选择通过前继续要求显式镜像，后续可单独增加 `--image auto`，不能让 Lab 成为 Managed catalog 行为的替代证据。
+M8-ACC 的目标是将 `model deploy --image` 从必填参数改为可选参数。显式提供时保持最高优先级并用于运维覆盖；省略时 CLI 不猜测镜像，也不访问 Docker，而是让 Server 保存空 `image_name`，由收到 ModelInstance 的目标 Worker 根据真实设备后端、变体、运行时、vLLM 版本和平台完成解析、拉取及 digest 固定。Lab 在正式 Managed 自动选择通过前继续要求显式镜像，后续可单独增加 `--image auto`，不能让 Lab 成为 Managed catalog 行为的替代证据。
 
 `model file get <id>` 读取精确 ModelFile，供运维人员核对 Worker、来源、本地路径、状态、
 大小和 resolved paths。`model file delete <id>` 只清理由 M6-A 支持的本地路径元数据：它
@@ -184,6 +184,40 @@ gpustack-rs model file retry "$FILE_ID" --wait --timeout 600
   downloading、零进度、空路径和已清除的错误。文件重试不负责重启实例。
 - 当前 `delete` 仍只允许本地文件元数据。远程取消需要 Server 原子核验仍在下载且无引用，
   在双方确认该契约前不提供 `cancel`。不支持清理远程缓存或指定下载目录。
+
+<a id="m8dl-deploy"></a>
+### M8-DL.5 通过 Server 部署公开 ModelScope 仓库
+
+以下命令已通过离线测试。真实部署前先核验 Server 的文件关联、设备空闲情况、镜像及恢复范围。
+`WORKER` 为目标 Worker，`IMAGE` 为该节点可用的 vLLM 镜像，GPU 序号仅作示例。
+两例分别执行，先释放或另选已获授权的设备。已预下载也用同一条部署命令。
+
+生成模型示例
+
+```bash
+gpustack-rs model deploy qwen-demo --worker "$WORKER" \
+  --source model_scope --model-id Qwen/Qwen2.5-0.5B-Instruct \
+  --gpu 0 --image "$IMAGE" --wait --timeout 1800
+```
+
+向量模型示例。类别让 Server 识别模型用途，显式 pooling 参数交给 vLLM。
+
+```bash
+gpustack-rs model deploy bge-demo --worker "$WORKER" \
+  --source model_scope --model-id BAAI/bge-small-zh-v1.5 \
+  --category embedding --runner pooling \
+  --gpu 0 --image "$IMAGE" --wait --timeout 1800
+```
+
+- 远程来源需要同时传入 `--source model_scope` 和 `--model-id`，与 `--local-path` 互斥。
+  CLI 只提交一次 Model。远程请求省略 local_path 和 model_scope_file_path。
+  文件由 Server 创建或复用，Worker 只在授权的文件任务上工作。没有新增 Worker 启动模式。
+- 省略 `--wait` 时返回创建结果。等待时先订阅实例，再创建模型，成功后先向 stderr 报告模型 ID，
+  随后显示 Watch 中的状态和下载进度变化。`--quiet` 抑制进度。成功要求当前列表和 Watch
+  均观察到 running，并核对远程来源、归属与目标。超时或中断保留 Server 资源。
+  用 `gpustack-rs model get "$MODEL_ID"` 和 `gpustack-rs model status "$MODEL_ID"` 复查。
+- 列表包含远程模型时，表格最后一列改为 PATH_OR_REPOSITORY。远程 get 展示 model_scope_model_id。
+  使用 JSON 时保留远程仓库和归属标识，过滤未识别的扩展字段。真实请求验证独立于 running。
 
 ## 推理命令
 

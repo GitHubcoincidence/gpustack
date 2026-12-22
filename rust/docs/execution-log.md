@@ -11374,3 +11374,35 @@
   与[命令说明](cli-design.md#m8dl-cli)。下一步复查集合 POST，确认 Worker 版本与授权、测试仓库、
   现场基线和恢复范围后再做真实验证。条件取消和自动部署未交付。本轮无需线上清理，
   撤回时可回退实现提交并重跑离线检查。
+
+<a id="m8dl5-verification"></a>
+### 2026-12-23 M8-DL.5 远程部署离线实现与回归
+
+- 从 90 的 codex/rust-worker 分支 `a9555b63f651e2e297c7e6a4d417124ccd7c7ea0` 继续。
+  实现 `5e0b655b44495fb269d44f8a3462cdc48c2405ab`，帮助修订 `2e20c9de42cae174e97d742c0da346e13544fa0b`。
+  Linux x86_64，Rust/Cargo 1.99.1。Cargo.lock 与 DL.4 相同，SHA-256 为
+  `57e49bf92b3057286c3015e112d870b77062388b1c0b7ae6d98258ae471d4f5c`。
+  本轮未改 Server、未部署新二进制、未写线上资源或实际下载模型，未操作容器及设备。
+- 当地 01:19 在 106 的 18091 复核。OPTIONS 返回 405，模型集合 Allow 为 GET、HEAD、POST，
+  文件集合仅 GET、HEAD。GET /openapi.json 中 models 有 POST，文件集合只有 GET。
+  缺少引用的 ModelCreate 定义，ModelInstances 未声明 model_file_id。没有实测控制器行为。
+- [CLI 测试](../crates/gpustack-cli/src/managed/tests/remote_deploy.rs)用模拟 HTTP 检查
+  CLI 参数、Worker 选择、Model 201 的唯一创建请求和 Instance 301 的 Watch、列表结果。
+  模拟 Qwen 冷启动、BGE 下载中加入与 ready 快速启动，检查进度、脱敏、拒绝错仓库和错误目标。
+  Watch 提前结束时最后快照的 error 曾被报为连接结束，现统一检查列表结果并补回归。
+- [Worker 测试](../crates/gpustack-worker/src/managed/reconciler/tests/modelscope.rs)使用临时真实文件、
+  合成清单、模拟 Server、Hub、GPU、Docker 和健康探针。文件 51 的传输替身每次交付 3 字节。
+  模拟 33% 时重复收到同一文件分配，只调用一次传输。ModelFileManager 持久化 Pin 并上报 ready，
+  由测试替身把路径交给实例，运行时检查只读挂载与最终命令，健康通过才发布路由。
+  核对 19 种错误输入、同尺寸文件替换、运行中关联丢失和暂时的 API 读取失败。
+  符号链接最初虽被拒绝，但误归为临时 I/O 故障，现按目录不安全处理。完整 PUT 测试使用与
+  进度字段一致的浮点期望值。首次检查帮助发现标题只提到本地路径，已修正并增加断言。
+- 在 rust/ 运行 `cargo test -p gpustack-cli --locked --offline --lib managed::tests::remote_deploy`
+  和 `cargo test -p gpustack-worker --locked --offline --lib modelscope`，分别 4、7 项连续三轮通过。
+  `cargo test --workspace --locked --offline` 通过 374 项，另加 `--all-targets` 通过 380 项，
+  两种口径重叠，均 0 失败、0 忽略。格式检查、全目标全特性 Clippy 拒绝警告、锁定离线构建、
+  Git 差异检查通过。重建后 version 为 `2e20c9de42ca`，model deploy --help 同时列出两种来源。
+  90 的根目录 `make lint` 因未安装 uv 退出 2。
+- 停在 `m8dl5_offline_ready_for_review`。真实联调须按[实施计划](implementation-plan.md#m8-dl)
+  单独核验 P0-A、P0-B 与资源恢复方案。尚无真实仓库字节、服务端关联、容器或推理证据。
+  本轮无线上资源需清理，必要时可按相反顺序回退帮助与实现提交并重跑离线测试。

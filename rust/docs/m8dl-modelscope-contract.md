@@ -3,7 +3,8 @@
 2026-12-21 · D444–D449 确认架构、CLI 使用方式、自动复用、三态文件、默认保留磁盘、
 内部固定版本及六阶段计划。示例名称、编号均为占位值。
 2026-12-22 · [独立预下载 CLI](cli-design.md#m8dl-cli) 已完成离线验证，106 仍缺集合 POST。
-下文直接部署和条件取消仍是待实现的目标行为。
+2026-12-23 · [直接部署](cli-design.md#m8dl-deploy)的 CLI 和 Worker 已完成离线验证。
+[证据与限制](execution-log.md#m8dl5-verification)区分模拟流程和待联调项。条件取消仍未开放。
 对接时请使用[给 Rust Server 开发者的完整需求](m8dl-rust-server-requirements.md)。
 接口并发控制、扩展字段与具体错误响应仍需双方确认，当前没有真实部署验收结果。
 
