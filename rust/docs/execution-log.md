@@ -11261,3 +11261,27 @@
   `POST /v2/models` 的请求引用未定义、成功响应声明为分页对象，属于需核实的文档差异。
 - 当前为 `m8dl_plan_accepted_server_handoff_ready`。Server 未执行 A01–A12 本轮验收。后续从 DL.1
   本地行为特征测试开始，再迁移文件管理职责。此次没有改动程序、运行服务或实验资源。
+
+<a id="m8dl1-verification"></a>
+### 2026-12-22 M8-DL.1 本地模型文件职责拆分与离线验证
+
+- 基线为 `codex/rust-worker` 的 `28732e77`。专项方案已记录，总计划漏记。开发前在
+  `d6edc5b3` 补齐[六阶段实施计划](implementation-plan.md#m8-dl)、前提、通过条件及停止点。
+- `8aae37c578e83616629894b3aa8c54560bafa337` 先补 4 项测试。原实现通过 18 项协调器测试，
+  Worker 共 220 项单元测试和 9 项集成测试。覆盖最新字段完整 PUT、重复事件、跳过非目标任务、
+  解析期间输入变化和分片缺失，成功与失败结果均需复查输入。
+- `8d62d2a1cccf268137d3c4844ad12ba7c2cfdb55` 将文件准备和写回集中到 ModelFileManager。
+  统一 worker run 由 Supervisor 分别管理 managed_instances 和 managed_files，复用 DesiredState
+  订阅与结果通道。保留原协调器调用入口。文件仍逐个处理，两个任务间的结果按完成顺序到达。
+- 本地文件解析前后读取 ModelFile，核对 ID、本机归属、状态、来源及路径。归属主体或输入变化时
+  丢弃过时结果，只基于最新对象更新。两次读取不能代替 Server 端条件写入，DL.1 未验证并发取消。
+  新增 3 项测试覆盖 ID 或主体变化、文件读取阻塞时实例仍可初始化且能关停、旧快照重放只写一次。
+- 90 主机 Linux x86_64，在 rust/ 使用 Rust/Cargo 1.99.1，Cargo.lock 未变。以下检查通过。
+  - `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked --offline -- -D warnings`。
+  - `cargo build --workspace --locked --offline`、`cargo test --workspace --locked --offline`。
+    工作区 302 项通过，0 失败，0 忽略，含 Worker 223 项单元和 9 项集成测试。21 项协调器测试另重复 10 轮均通过。
+  - `git diff --check` 通过。本地 Windows 对改动文件执行 pre-commit，适用的文件结尾检查通过。
+- 限制：90 缺少 uv，仓库级 `make lint` 在 hack/lint.sh 第 14 行停止。离线全平台 metadata 缺少
+  combine 4.6.9 缓存，按 x86_64-unknown-linux-gnu 过滤后通过。未验证其他目标平台。
+- 当前为 `m8dl1_ready_for_review`。未下载模型，未调用业务 Server、Docker、GPU 或替换运行服务，
+  未改变 Server 的 P0-A/P0-B 验收状态。若需撤回，先回退拆分提交并复跑基线测试。验收后进入 DL.2。
