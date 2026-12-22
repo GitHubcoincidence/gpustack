@@ -634,6 +634,12 @@ where
         resolver,
         ManagedPortAllocator::production(),
     );
+    #[cfg(target_os = "linux")]
+    let coordinator = coordinator.with_downloads(
+        &profile.data_dir,
+        profile.server_url.as_str(),
+        &identity.worker_uuid,
+    );
     let mut managed_rx = supervise_preparation(&mut supervisor, coordinator, desired_managed);
     let (runtime_tx, mut runtime_rx) = mpsc::unbounded_channel();
     let runtime_shutdown = supervisor.subscribe();

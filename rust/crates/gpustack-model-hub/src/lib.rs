@@ -40,6 +40,8 @@ pub enum Error {
     Digest,
     #[error("inconsistent snapshot identity or unsafe cache layout")]
     Cache,
+    #[error("insufficient disk space for snapshot")]
+    InsufficientSpace,
     #[error("snapshot is already in use")]
     Busy,
     #[error("cache I/O failed: {0}")]
@@ -107,8 +109,26 @@ impl ModelScope {
         pin: &Pin,
         progress: impl Fn(Progress<'_>) + Sync,
     ) -> Result<Published> {
+        self.download_with_budget(root, pin, progress, |_| Ok(()))
+            .await
+    }
+
+    /// Admit a transfer under the snapshot lock. Keep the caller's reservation
+    /// alive through publication and release it on error or cancellation.
+    pub async fn download_with_budget<G: Send + 'static>(
+        &self,
+        root: &Path,
+        pin: &Pin,
+        progress: impl Fn(Progress<'_>) + Sync,
+        reserve: impl FnOnce(u64) -> Result<G> + Send + 'static,
+    ) -> Result<Published> {
         let (root, identity) = (root.to_owned(), pin.clone());
-        let cache = blocking(move || Cache::open(&root, &identity)).await?;
+        let (cache, _reservation) = blocking(move || {
+            let cache = Cache::open(&root, &identity)?;
+            let reservation = reserve(cache.remaining_bytes()?)?;
+            Ok((cache, reservation))
+        })
+        .await?;
         let total_bytes = cache.manifest.size()?;
         let files = cache.manifest.files.len();
         let reused = cache.published;

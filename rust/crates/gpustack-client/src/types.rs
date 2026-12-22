@@ -378,6 +378,35 @@ pub struct ModelFileUpdate {
 }
 
 impl ModelFileUpdate {
+    /// A repository download cannot select a single file, a local destination or a second source.
+    pub fn model_scope_repository(&self) -> Result<&str, ClientError> {
+        let id = self.model_scope_model_id.as_deref().unwrap_or_default();
+        let valid = |part: &str| {
+            (1..=255).contains(&part.len())
+                && !matches!(part, "." | "..")
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        };
+        if self.source.0 != "model_scope"
+            || !id
+                .split_once('/')
+                .is_some_and(|(owner, name)| valid(owner) && valid(name))
+            || self.model_scope_file_path.is_some()
+            || self.local_path.is_some()
+            || self.local_dir.is_some()
+            || self.is_lora
+            || self.base_model.is_some()
+            || self.huggingface_repo_id.is_some()
+            || self.huggingface_filename.is_some()
+        {
+            return Err(ClientError::Contract(
+                "invalid ModelScope repository source".to_owned(),
+            ));
+        }
+        Ok(id)
+    }
+
     /// Prevents writes for another Worker or an unsupported R1 model source.
     pub fn validate_for_worker(&self, worker_id: i64) -> Result<(), ClientError> {
         if self.worker_id != Some(worker_id) {
@@ -386,14 +415,36 @@ impl ModelFileUpdate {
                 self.worker_id
             )));
         }
-        if !self.source.is_local_path() {
+        if self.source.0 == "model_scope" {
+            self.model_scope_repository()?;
+            let valid = match (self.state.0.as_str(), self.download_progress) {
+                ("ready", Some(100.0)) => {
+                    self.resolved_paths.len() == 1
+                        && std::path::Path::new(&self.resolved_paths[0]).is_absolute()
+                        && self.size.is_some_and(|n| n >= 0)
+                        && self.state_message.is_none()
+                }
+                ("downloading" | "error", Some(progress)) => {
+                    (0.0..=99.0).contains(&progress)
+                        && self.resolved_paths.is_empty()
+                        && (self.state.0 != "error"
+                            || self
+                                .state_message
+                                .as_deref()
+                                .is_some_and(|m| !m.trim().is_empty()))
+                }
+                _ => false,
+            };
+            if !valid || self.size.is_some_and(|n| n < 0) {
+                return Err(ClientError::Contract(
+                    "inconsistent ModelScope file status".to_owned(),
+                ));
+            }
+        } else if !self.source.is_local_path()
+            || self.local_path.as_deref().is_none_or(str::is_empty)
+        {
             return Err(ClientError::Contract(
-                "R1 only accepts model source local_path".to_owned(),
-            ));
-        }
-        if self.local_path.as_deref().is_none_or(str::is_empty) {
-            return Err(ClientError::Contract(
-                "local_path model file requires a non-empty local_path".to_owned(),
+                "expected a local file path or a complete ModelScope repository".to_owned(),
             ));
         }
         if !self.state.is_supported() {

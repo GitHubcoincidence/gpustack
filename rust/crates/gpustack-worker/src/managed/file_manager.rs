@@ -14,7 +14,18 @@ use super::coordinator::{
 };
 use super::model_file::{LocalModelResolver, ResolveError, ResolvedModelFile};
 
+#[cfg(target_os = "linux")]
+mod remote;
+#[cfg(target_os = "linux")]
+mod storage;
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
+#[cfg(target_os = "linux")]
+mod transfer;
+
 pub(crate) struct ModelFileManager<A> {
+    #[cfg(target_os = "linux")]
+    downloads: Option<storage::Store>,
     api: Arc<A>,
     worker_token: SecretToken,
     worker_id: i64,
@@ -29,6 +40,8 @@ impl<A: ManagedApi> ModelFileManager<A> {
         resolver: LocalModelResolver,
     ) -> Self {
         Self {
+            #[cfg(target_os = "linux")]
+            downloads: None,
             api,
             worker_token,
             worker_id,
@@ -40,8 +53,14 @@ impl<A: ManagedApi> ModelFileManager<A> {
         &self,
         desired: watch::Receiver<DesiredState>,
         shutdown: watch::Receiver<bool>,
-        observe: impl FnMut(ManagedResult),
+        observe: impl FnMut(ManagedResult) + Clone,
     ) {
+        #[cfg(target_os = "linux")]
+        if let Some(store) = &self.downloads {
+            self.run_with_hub(store, transfer::ProductionHub, desired, shutdown, observe)
+                .await;
+            return;
+        }
         run_revisions(
             desired,
             shutdown,
@@ -50,6 +69,43 @@ impl<A: ManagedApi> ModelFileManager<A> {
             observe,
         )
         .await;
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn run_with_hub<H: transfer::Hub>(
+        &self,
+        store: &storage::Store,
+        hub: H,
+        desired: watch::Receiver<DesiredState>,
+        shutdown: watch::Receiver<bool>,
+        observe: impl FnMut(ManagedResult) + Clone,
+    ) {
+        let local = run_revisions(
+            desired.clone(),
+            shutdown.clone(),
+            |snapshot| {
+                snapshot
+                    .model_files
+                    .iter()
+                    .filter(|(_, f)| f.source.is_local_path())
+                    .map(|(&id, file)| (id, file.state.0.clone()))
+                    .collect()
+            },
+            |id| self.reconcile(id),
+            observe.clone(),
+        );
+        let remote = self.run_remote(store, hub, desired, shutdown, observe);
+        tokio::select! { _ = local => (), _ = remote => () }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn enable_downloads(
+        &mut self,
+        data_dir: &std::path::Path,
+        server: &str,
+        uuid: &str,
+    ) {
+        self.downloads = Some(storage::Store::new(data_dir, server, uuid));
     }
 
     pub(super) fn targets(snapshot: &DesiredState) -> Vec<(i64, String)> {

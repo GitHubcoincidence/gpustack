@@ -775,6 +775,7 @@ dependencies = [
  "futures-util",
  "gpustack-accelerator-smi",
  "gpustack-client",
+ "gpustack-model-hub",
  "gpustack-runtime",
  "libc",
  "nvml-wrapper",

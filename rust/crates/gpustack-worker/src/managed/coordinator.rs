@@ -181,6 +181,17 @@ impl<A: ManagedApi, P: PortProbe> ManagedCoordinator<A, P> {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn with_downloads(
+        mut self,
+        data_dir: &std::path::Path,
+        server: &str,
+        uuid: &str,
+    ) -> Self {
+        self.files.enable_downloads(data_dir, server, uuid);
+        self
+    }
+
     // Consuming the combined driver prevents it from writing alongside the two supervised tasks.
     pub(crate) fn into_parts(self) -> (InstanceCoordinator<A, P>, ModelFileManager<A>) {
         (self.instances, self.files)

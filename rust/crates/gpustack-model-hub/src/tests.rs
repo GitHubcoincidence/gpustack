@@ -634,3 +634,43 @@ async fn cancelled_download_leaves_a_resumable_prefix_without_a_published_path()
     assert_eq!(log.lock().unwrap()[0].headers()["range"], "bytes=3-");
     assert_eq!(fs::read(base.join("model/file")).unwrap(), b"abcdef");
 }
+
+#[tokio::test]
+async fn disk_budget_sees_only_remaining_bytes_and_rejection_precedes_http() {
+    let dir = root();
+    let (pin, path) = staged(&dir).await;
+    let (hub, log) = scripted(vec![response(
+        206,
+        &[("content-range", "bytes 3-5/6")],
+        "def",
+    )]);
+    let rejected = hub
+        .download_with_budget(
+            dir.path(),
+            &pin,
+            |_| {},
+            |bytes| {
+                assert_eq!(bytes, 3);
+                Err::<(), _>(Error::InsufficientSpace)
+            },
+        )
+        .await;
+    assert!(matches!(rejected, Err(Error::InsufficientSpace)));
+    assert!(log.lock().unwrap().is_empty());
+    assert_eq!(fs::read(&path).unwrap(), b"abc");
+    hub.download(dir.path(), &pin, |_| {}).await.unwrap();
+    let hit = hub
+        .download_with_budget(
+            dir.path(),
+            &pin,
+            |_| {},
+            |bytes| {
+                assert_eq!(bytes, 0);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+    assert!(hit.reused);
+    assert_eq!(log.lock().unwrap().len(), 1);
+}

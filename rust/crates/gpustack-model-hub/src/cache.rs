@@ -195,6 +195,31 @@ impl Cache {
         })
     }
 
+    pub fn remaining_bytes(&self) -> Result<u64> {
+        if self.published {
+            return Ok(0);
+        }
+        let mut remaining = self.manifest.size()?;
+        for entry in &self.manifest.files {
+            let existing = || -> Result<u64> {
+                let mut components = entry.path.split('/');
+                let name = components.next_back().ok_or(Error::Path)?;
+                let mut dir = self.tree.try_clone()?;
+                for component in components {
+                    dir = child(&dir, component, false)?;
+                }
+                Ok(regular(&dir, name, OFlags::RDONLY)?.metadata()?.len())
+            };
+            match existing() {
+                Ok(length) if length <= entry.size => remaining -= length,
+                Ok(_) => return Err(Error::Length),
+                Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(remaining)
+    }
+
     pub async fn stage(&self, path: &str) -> Result<File> {
         let mut dir = self.tree.try_clone()?;
         let path = path.to_owned();

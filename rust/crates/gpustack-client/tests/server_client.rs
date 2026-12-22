@@ -485,3 +485,79 @@ async fn model_file_update_rejects_unsupported_or_unowned_requests_before_transp
     assert!(matches!(error, ClientError::Contract(_)));
     assert!(transport.requests().is_empty());
 }
+
+fn remote_update() -> ModelFileUpdate {
+    let mut update: ModelFileUpdate = serde_json::from_str(MODEL_FILE_UPDATE).unwrap();
+    update.source = ModelSource("model_scope".into());
+    update.model_scope_model_id = Some("org/repo".into());
+    update.local_path = None;
+    update.resolved_paths = vec!["/private/cache/model".into()];
+    update
+}
+
+#[tokio::test]
+async fn modelscope_updates_preserve_the_remote_source_in_full_puts() {
+    let transport = MockTransport::default();
+    let client =
+        ServerClient::new(Url::parse("http://127.0.0.1").unwrap(), transport.clone()).unwrap();
+    let token = SecretToken::new("fake").unwrap();
+    for (state, percent) in [("downloading", 37.0), ("error", 37.0), ("ready", 100.0)] {
+        let mut update = remote_update();
+        update.state = ModelFileState(state.into());
+        update.download_progress = Some(percent);
+        if state != "ready" {
+            update.resolved_paths.clear();
+        }
+        if state == "error" {
+            update.state_message = Some("checksum mismatch".into());
+        }
+        let mut body: Value = serde_json::from_slice(&model_file_update_response()).unwrap();
+        let fields = serde_json::to_value(&update).unwrap();
+        body.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        transport.push_response(200, serde_json::to_vec(&body).unwrap());
+        let saved = client
+            .update_assigned_model_file(&token, 101, 401, &update)
+            .await
+            .unwrap();
+        assert_eq!(ModelFileUpdate::from(&saved), update);
+        let requests = transport.requests();
+        let request = requests.last().unwrap();
+        assert_eq!(request.url.path(), "/v2/model-files/401");
+        let actual: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+        assert_eq!(actual, fields);
+        assert!(actual["local_path"].is_null());
+        assert!(actual["model_scope_file_path"].is_null());
+    }
+}
+
+#[test]
+fn modelscope_rejects_conflicting_sources_and_premature_ready() {
+    for change in [
+        json!({"model_scope_model_id":null}),
+        json!({"model_scope_model_id":"org/../repo"}),
+        json!({"local_path":"/some/path"}),
+        json!({"local_dir":"/tmp"}),
+        json!({"model_scope_file_path":"a"}),
+        json!({"is_lora":true}),
+        json!({"huggingface_repo_id":"other/repo"}),
+        json!({"worker_id":999}),
+        json!({"state":"downloading"}),
+        json!({"download_progress":99}),
+        json!({"size":-1}),
+        json!({"size":null}),
+        json!({"resolved_paths":[]}),
+        json!({"resolved_paths":["relative"]}),
+        json!({"resolved_paths":["/a","/b"]}),
+        json!({"state":"error","download_progress":50,"resolved_paths":[]}),
+    ] {
+        let mut value = serde_json::to_value(remote_update()).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        let update: ModelFileUpdate = serde_json::from_value(value).unwrap();
+        assert!(update.validate_for_worker(101).is_err(), "{change}");
+    }
+}
