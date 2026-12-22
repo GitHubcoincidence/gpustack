@@ -1,7 +1,9 @@
 # M8-DL · ModelScope 下载与部署方案
 
 2026-12-21 · D444–D449 确认架构、CLI 使用方式、自动复用、三态文件、默认保留磁盘、
-内部固定版本及六阶段计划。命令和请求示例尚未实现，示例名称、编号均为占位值。
+内部固定版本及六阶段计划。示例名称、编号均为占位值。
+2026-12-22 · [独立预下载 CLI](cli-design.md#m8dl-cli) 已完成离线验证，106 仍缺集合 POST。
+下文直接部署和条件取消仍是待实现的目标行为。
 对接时请使用[给 Rust Server 开发者的完整需求](m8dl-rust-server-requirements.md)。
 接口并发控制、扩展字段与具体错误响应仍需双方确认，当前没有真实部署验收结果。
 
@@ -45,11 +47,11 @@ Worker 源码基线为 `b91adbca`，该提交不能标识独立运行的 Rust Se
 文件读写 schema 未声明 `local_dir`、`cleanup_on_delete` 或 `revision`。字段缺失仅为文档观察。
 历史[过滤与删除问题](rust-server-model-file-cleanup-issue.md)用于选择回归用例，当前方法表已有变化。
 
-Worker 侧也有三处本地来源限制。扩展时应按来源分别校验必填字段，保留原有防护。
+设计基线中 Worker 侧有三处本地来源限制。扩展时应按来源分别校验必填字段，保留原有防护。
 
 | 位置 | 需要调整的行为 |
 |---|---|
-| [CLI](../crates/gpustack-cli/src/managed.rs) 和 [Client](../crates/gpustack-client/src/types.rs) | 部署请求要求 local_path，文件和实例更新只接受本地来源。增加远程请求类型，完整保留返回的来源字段。 |
+| [CLI](../crates/gpustack-cli/src/managed.rs) 和 [Client](../crates/gpustack-client/src/types.rs) | DL.3–4 已支持远程文件更新与预下载请求。DL.5 仍需扩展部署和实例更新，完整保留来源字段。 |
 | [实例协调器](../crates/gpustack-worker/src/managed/coordinator.rs) | 当前在准备文件之前就会跳过远程实例。允许受支持的远程实例初始化，防止 Server 与 Worker 互相等待。 |
 | [运行时规划器](../crates/gpustack-worker/src/managed/runtime.rs) | 对远程来源同时核对 Model 与实例的仓库标识、已发布版本和目录归属。仅比较两个空 local_path 无法证明来源一致。 |
 

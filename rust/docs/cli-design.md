@@ -21,7 +21,7 @@ gpustack-rs
   worker maintenance enable|disable <worker>
   worker lab deploy|list|status|logs|infer|stop|remove|cleanup
   model deploy|list|get|status|logs|delete
-  model file list|get|delete
+  model file download|list|get|status|retry|delete
   inference models|chat|completion|embeddings
   version
 ```
@@ -139,6 +139,51 @@ gpustack-rs model logs <model> [--tail <lines>] [--follow] [--previous]
 命令只调用 Server model-instance 日志 API；Server 在向 Worker请求日志之前继续执行现有
 用户授权与 tenant 可见性检查。M6-B 只保证 restart count 0 的当前 session；`--previous`
 接口先保留稳定，但在没有上一 session 时明确返回无可用日志，不伪造或回退到当前日志。
+
+<a id="m8dl-cli"></a>
+### M8-DL.4 独立预下载
+
+`download` 通过当前运维 Context 请求 Server 在目标 Worker 准备公开 ModelScope 整仓。
+使用前确认 Server 已提供 `POST /v2/model-files`，目标 Worker 已部署支持该来源的版本。
+示例变量 `WORKER` 表示精确名称或正整数 ID，`FILE_ID` 来自本次提交响应。
+
+先创建或查回文件任务。省略 `--wait` 可立即返回记录。
+
+```bash
+gpustack-rs model file download --worker "$WORKER" \
+  --source model_scope --model-id BAAI/bge-small-zh-v1.5 --wait --timeout 600
+```
+
+单次查询使用 `status`。已有 `get` 和 `list` 仍然可用。列表出现远程文件时追加仓库名列。
+
+```bash
+gpustack-rs model file list --worker "$WORKER"
+gpustack-rs model file get "$FILE_ID" --output json
+gpustack-rs model file status "$FILE_ID"
+```
+
+已知 ID 后可以继续等待。此命令只读，超时或中断不删除记录。
+
+```bash
+gpustack-rs model file status "$FILE_ID" --wait --timeout 600
+```
+
+仅当确认远程文件已失败、故障已处理且 Server 支持受控 reset 时，才重试原文件。
+
+```bash
+gpustack-rs model file retry "$FILE_ID" --wait --timeout 600
+```
+
+- 只发送一次包含 worker_id、source、model_scope_model_id 的创建请求。仅对 409 AlreadyExists
+  在当前授权集合按 Worker、归属、仓库与默认目录查回唯一记录，再用单项 GET 核验。
+  非唯一、分页不完整、改派或其他冲突都停止。405 明确提示缺少创建接口。不会回退到创建模型。
+- 等待按文件 ID 每秒查询一次，状态或进度变化写入 stderr，最终结果写入 stdout。
+  全局 `--timeout` 默认 30 秒，分别限制单次请求和提交响应后的等待。超时可凭 ID 继续查询。
+  已有失败记录不会自动重置。下载失败或等待超时返回 30。单独查询状态可成功读到 error 详情。
+- `retry` 先读取并验证 error，再对原 ID 发一次无请求体的 reset。要求返回原归属与来源、
+  downloading、零进度、空路径和已清除的错误。文件重试不负责重启实例。
+- 当前 `delete` 仍只允许本地文件元数据。远程取消需要 Server 原子核验仍在下载且无引用，
+  在双方确认该契约前不提供 `cancel`。不支持清理远程缓存或指定下载目录。
 
 ## 推理命令
 

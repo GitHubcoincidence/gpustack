@@ -11344,3 +11344,33 @@
   最后一次读取与写入之间仍有竞态。零进度且无本地 Pin 时只能按新任务解析。
   本轮没有更新运行中的服务，无线上资源需清理。需要撤回时可回退实现提交并重跑离线检查。
   用户验收后按[计划](implementation-plan.md#m8-dl)进入 DL.4，核实 P0-A，再验证独立预下载。
+
+<a id="m8dl4-verification"></a>
+### 2026-12-22 M8-DL.4 独立预下载 CLI 离线验证
+
+- 用户验收 DL.3 后，从 90 的 `codex/rust-worker` 分支 `175b8d50f258e9294d5c9876fa94c889049006ed` 开始。
+  实现提交 `9ae8dff0120844e23fe65020cb586ccb40e1c7a3`。Linux x86_64，Rust/Cargo 1.99.1。
+  使用已锁定 Tokio 的 test-util 测试特性模拟时间。Cargo.lock 未改，SHA-256 为
+  `57e49bf92b3057286c3015e112d870b77062388b1c0b7ae6d98258ae471d4f5c`。
+- 106 仅做只读探测。当地时间 21:14 在 18091 通过 OPTIONS 与 GET /openapi.json 复核。
+  文件集合 Allow 为 GET、HEAD，OpenAPI 只列 get。单项有 GET、HEAD、PUT、DELETE，reset 有 POST。
+  方法表无法证明业务鉴权、重置原子性或路由写入行为。未写业务资源、未下载模型、未部署二进制，
+  未申请 GPU 或启动容器。
+- 从[原命令编排](../crates/gpustack-cli/src/managed.rs)拆出[文件模块](../crates/gpustack-cli/src/managed/files.rs)。
+  [离线测试](../crates/gpustack-cli/src/managed/tests/downloads.rs)从实际参数解析进入类型化 Client，
+  仅替换 HTTP 传输。检查最小创建体、409 唯一复查、405、越权、响应丢失不重放、重试与超时续看。
+  进度输入 0、37、37、99、100 只发出四次变化，结果保留 5,000,000,001 字节和一个绝对目录。
+  模拟任务覆写、进度倒退、签名 URL、错误响应与中断均有断言。未测试 OS 信号投递或真实 Server。
+- 恢复时复核 90 未提交文件与远端分支。首轮 Worker 重名回归因分页总数与夹具项目数不一致，
+  优先返回了集合不完整。改为先识别已出现的重名，保留不完整集合不能证明唯一性的检查。
+  另补重复创建命中 error 时的非零退出、单项查询可读和禁止隐式 reset。
+- 在 rust/ 执行 `cargo test -p gpustack-cli --lib --locked --offline managed::tests::downloads`，
+  19 项连续 3 轮通过。另新增 1 项 Client 测试。`cargo test --workspace --locked --offline`
+  通过 361 项，增加 `--all-targets` 通过 367 项，均 0 失败、0 忽略，各口径重叠。
+  `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings`、
+  `cargo build --workspace --locked --offline` 和 Git 差异检查通过。提交后重建核对 version 为
+  `9ae8dff01208`，核对 download、status、retry 的帮助。90 根目录 `make lint` 缺 uv，未获得全仓通过结果。
+- 停在 `m8dl4_cli_ready_for_review`。独立创建的真实联调等待 P0-A。详见[计划](implementation-plan.md#m8-dl)
+  与[命令说明](cli-design.md#m8dl-cli)。下一步复查集合 POST，确认 Worker 版本与授权、测试仓库、
+  现场基线和恢复范围后再做真实验证。条件取消和自动部署未交付。本轮无需线上清理，
+  撤回时可回退实现提交并重跑离线检查。
