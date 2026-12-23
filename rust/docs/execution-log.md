@@ -11412,3 +11412,43 @@
 - 停在 `m8dl5_offline_ready_for_review`。真实联调须按[实施计划](implementation-plan.md#m8-dl)
   单独核验 P0-A、P0-B 与资源恢复方案。尚无真实仓库字节、服务端关联、容器或推理证据。
   本轮无线上资源需清理，必要时可按相反顺序回退帮助与实现提交并重跑离线测试。
+
+<a id="m8dl5-106-download"></a>
+### 2026-12-23 M8-DL.5 · 106 的 Qwen 实仓下载与部署前检查
+
+- 用户同意优先推进 106 上的 Qwen 冷启动。主开发树 90 和 fork 同为
+  `a16657ac2d2bf8cee0f5da20d0f3c0542c5cef84`。106 从干净的 codex/rust-worker
+  `b91adbcab0e92e9bd31754e706e6e270037a23a2` 经增量 Git bundle 验证后快进。
+  bundle SHA-256 为 `525022ccc85b829183c5bdd7a19221f632ff0f7d59876eac8d7de75d9c115f1c`。
+  在 106 的 ~/gpustack/rust 以 Rust 1.99.1 执行 `cargo build -p gpustack-cli --locked --offline`，
+  version 为 a16657ac2d2b，debug 二进制 SHA-256 为
+  `774683af7a3173d36504052157d3463c9dd0d20aa2198c0e6ceea270302a5ab2`。
+- 106 证据目录 `~/.local/state/gpustack-rust-worker/evidence/m8dl5-106-a16657ac-20261223/`
+  权限 0700。保留 rust-build.log、probe.rs、probe-1.log、check-cache.txt、worker-read.txt、
+  file-filter-check.txt、baseline-final.txt、target-snapshot.txt 和原程序备份 worker-before。
+  隔离 CLI Context 仅记录凭据文件引用。原 Worker 的运行映像和备份 SHA-256 均为
+  `b214c272cd6c096ff1ae111b1d29470ed834f09016423b49f9bae84863c2c58b`。
+  原 PID 768509 的宿主进程仍运行 3f63569d6abc，磁盘同路径已被 Cargo 替换。未重启进程。
+- 09:40 UTC+8 使用仓库外的临时 Rust 探针直接链接新构建的 gpustack-model-hub 与 Tokio。
+  探针采用当前构建支持的单线程 Tokio，库内文件并发设为 4。公开 ModelScope
+  `Qwen/Qwen2.5-0.5B-Instruct` 固定 commit `186d8559ad54c32cf47dc3a8225f993742c507b8`，
+  manifest SHA-256 为 `9322a9f5d8f342aaadd5ad2cf0cf7cf6046b4a71d515807bd9f168d0fe7bdfe4`。
+  空缓存开始，11 个文件共 999,604,128 字节。15.956 秒到达全部文件偏移，平均 59.74 MiB/s，
+  33.125 秒完成校验与发布。独立 verify_published 用时 17.136 秒，同 Pin 再调用 download
+  用时 17.281 秒，reused=true，传输进度回调为 0。计时来自 debug 构建，未抓取网络流量。
+- 发布目录位于证据目录下
+  `qwen-isolated/ms-0b5e1169b8b42ff967488ffd2d7c947c0264cc19c3f2bf020942a06fb483ca9d/model`。
+  Python 3.10 另行分块核对文件集合、长度与每个 SHA-256，11/11 通过。未执行仓库代码。
+  未向正式缓存搬运文件，未向 Server 写入 ModelFile。该结果只验证 Rust 库与真实仓库的兼容性。
+- 106 Server 自报 cadc745。新 CLI 查询 Worker、文件和模型成功。09:47–09:49 分别用 Worker
+  与运维身份比较原始列表、分页和 Watch。指定 Worker 17 均返回 3 条目标记录和 19 条其他节点
+  记录。CLI 过滤后只有 3 条本地 ready 文件。详见[Server 复现报告](rust-server-model-file-worker-filter-issue.md)。
+  独立文件 POST 仍未在 OpenAPI 列出，未尝试写入。未测增量、租户越权写入和关联控制器。
+- 09:49 复核 Worker 17 ready，maintenance=false，目标节点无实例，无同仓库部署。
+  现有运行实例 98、133、137、139 均保留。唯一 RTX 5090 有其他用户的计算进程，
+  占用 28,476 MiB，整卡仅余 3,567 MiB。Worker 的启动前检查要求选中 GPU 无活动计算进程。
+  90 两张 A100 均有任务。未停止任何进程，未创建线上资源、调度模型或更改容器。
+  Server healthz、Worker healthz、readyz、metrics 均为 200，无线上变更需回滚。
+- 停在 `m8dl5_106_download_verified_deploy_blocked`。真实 A04、A12 仍未执行。
+  后续按[计划](implementation-plan.md#m8-dl)重新检查隔离和设备空闲情况，核对恢复方案后
+  再切换新版 Worker。不得复用旧 PID 作操作依据，不清理其他任务或用户目录。
