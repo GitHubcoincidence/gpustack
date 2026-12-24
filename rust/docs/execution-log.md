@@ -11452,3 +11452,68 @@
 - 停在 `m8dl5_106_download_verified_deploy_blocked`。真实 A04、A12 仍未执行。
   后续按[计划](implementation-plan.md#m8-dl)重新检查隔离和设备空闲情况，核对恢复方案后
   再切换新版 Worker。不得复用旧 PID 作操作依据，不清理其他任务或用户目录。
+
+<a id="m8dl5-90-qwen"></a>
+### 2026-12-24 M8-DL.5 · 106 Rust Server 与 90 A100 的 ModelScope 生成模型实测
+
+- 用户同意把设备切换到空闲的 90 GPU0，保留 106 Rust Server。两台机器的源码均为
+  `190dfea1`，实测 CLI 报 `a16657ac2d2b`，Worker 报 `2e20c9de42ca`，其间 Rust 源码无差异。
+  Server 报 Rust v2.2.3、cadc745，运行实例以实测 API 行为为准。
+  测试 Worker 二进制 SHA-256 为 `6bc5c49a1ba78ff97cbf5c7715c55ada7568d435f528b739f6c793f6a2e643b1`。
+- 隔离与恢复。原 Worker 22 名下的 ModelFile 27 自 12 月 3 日处于 downloading 0%，
+  切换其可执行文件可能接管无关任务。10:16:42 UTC+8 开始维护，保留原程序备份，
+  挂起原 Rust 进程、停止精确 Python Worker 容器，设置两端定时恢复。用独立 data 目录、
+  名称 m8dl5-90-1224a 和 24150/24151 端口运行 `worker run`，注册为 Worker 432。
+  原 Worker 22 暂时 not_ready。两台 Server 与其他节点未停止。测试通过 106 的运维 CLI
+  提交，按 worker-name 和 cuda:0 绑定一张 A100。GPU1 未分配给实验。
+- 固定输入。公开仓库 `Qwen/Qwen2.5-0.5B-Instruct`，commit
+  `186d8559ad54c32cf47dc3a8225f993742c507b8`，清单 SHA-256
+  `9322a9f5d8f342aaadd5ad2cf0cf7cf6046b4a71d515807bd9f168d0fe7bdfe4`。
+  11 个文件共 999,604,128 字节。vLLM 单卡、TP=1、max-model-len=2048、
+  gpu-memory-utilization=0.2、dtype=half、enforce-eager。未启用远程代码。
+  通过 `model deploy` 非等待模式提交，另做 GET 采样和事件观察。
+- 首次失败。Model 42 / Instance 140 / ModelFile 37 的下载与独立逐文件校验完成，
+  传入 `quay.io/gpustack/runner:cuda13.0-vllm0.25.1` 标签，Worker 在创建容器前拒绝可变引用。
+  删除测试模型和无引用的文件元数据，停止测试 Worker 并移开本次私有缓存。
+  用原测试身份重新启动，核实没有文件任务，采用同一镜像的 RepoDigest
+  `quay.io/gpustack/runner@sha256:f9c58b163ec7eb537404c7d268f3d96e101cbf19e05acb8df6b7637f9e64c3af`。
+- 冷启动。Model 43 / Instance 141 / ModelFile 38。Worker 收到 scheduled 并初始化端口 40000。
+  10:20:25 创建文件，列表采样从 0% 经 99% 到 100%，10:21:39 文件 ready，约 74 秒。
+  发布前无可挂载目录。实例从 downloading 进入 starting，10:23:29 收到 running，
+  10:23:44 经 Server 的 `inference chat` 对 2+3 返回 5，finish_reason=stop。
+  容器 722f99d89a1d 只读挂载已校验的 model 目录，设备请求仅含 GPU0 UUID。
+  删除部署后 Worker 回收容器，文件 38 仍为 ready。独立 Watch 从下载 73% 起记录，
+  个别并行行交错，早期状态由 Worker 日志与 GET 交叉证明，不能宣称已完整捕获冷启动事件序列。
+- 热部署。Model 44 / Instance 142 复用文件 38，未新建 ModelFile。
+  预先开启 Watch，观察 scheduled → initializing → starting (100%) → running。
+  容器 fc95c08ea394 使用同一摘要、同一只读目录和唯一 GPU0。
+  10:26:37 观察 running，10:26:40 chat 首次收到 HTTP 404。10:26:48 验证模型出现在
+  `inference models` 中，10:26:50 对 3+4 返回 7，vLLM 记录 POST 200。
+  仅凭该轮观测无法把 404 归因于某个路由组件。两个成功实例切换至 running 附近各有一次
+  `ModelScope assignment changed during refresh`，之后协调成功。142 删除时另有一次 Server
+  404 日志，随后 Worker 报 container_removed=true。未观察到重复容器。
+- 复用证据。三次独立读取文件，逐一比对完整清单、大小和 SHA-256，11/11 一致。
+  后两次 inode、mtime、ctime 均一致，ModelFile 38 更新时间未变。热部署前至推理后约 147 秒，
+  Worker PID 的 307 次 TCP 采样均未见 443 连接，最大间隔 0.48 秒，wchar 增加 553,780 字节，
+  write_bytes 增加 503,808 字节。证据支持没有重新下载权重，未采集完整网络包，
+  不能用文件大小或进程累计写入量作为精确的线上传输字节数。
+- 还原。删除测试模型后等待容器自行回收，停止临时 Worker，删除无引用的 38 元数据
+  (`cleanup=false`) 和 Worker 432。10:27:47 恢复原进程与容器，10:28:11 两者健康。
+  10:30 复核 Rust Worker PID 3664310 及原运行映像哈希不变，Python Worker 容器 68cd9a516eb2，
+  两个 Server 和 Worker 共 7 个检查均为 200。106 的 6 个 Worker、11 个 Model、2 个实例和
+  22 个文件 ID 与实验前完全相同，测试资源逐 ID 复查均已不存在。Worker 22 为 ready，
+  文件 27 状态、进度与更新时间未变。Python Server 原两个 pending 实例保留。
+  GPU0 回到 0 MiB。GPU1 在恢复后另有进程出现，未干预。两侧 watchdog 已撤销。
+  按清单核对后删除本次独立测试目录中的两份下载、锁文件和测试身份，没有清理其他缓存。
+- 证据。两端均位于各自的 `~/.local/state/gpustack-rust-worker/evidence/m8dl5-90-20261224-a/`，
+  目录 0700。90 留存 binaries.sha256、worker.log、manifest.json、cold-hashes、b-hashes、c-hashes、
+  cold-container.txt、warm-container.txt、net.log、warm-comparison.txt、resume.log、post-audit.txt。
+  106 留存 first-error.json、三轮 observations.jsonl、b-stream.log、stream.log、b-chat.json、
+  c-chat.err、c2-chat.json、before.txt、after.txt、cleanup.log 和 worker-filter-retest.txt。
+- 后续修正 `305f3336`。CLI 在 Worker 查询、Watch 与 POST 前调用 Worker 的不可变摘要校验。
+  失败回归先证明旧逻辑会发请求，修正后本地与远程负例均零请求。CLI 63 项、常规工作区
+  375 项、全目标全特性 381 项通过，fmt、Clippy -D warnings、git diff --check 通过。
+  90 的 make lint 因缺 uv 停止。未替换线上二进制，实测使用修正前程序。
+- 状态为 `m8dl5_qwen_cold_warm_verified`。本轮验证了 A04 的实际部署结果和 A12 的生成分支，
+  仍需补齐冷启动全程事件、独立预下载及下载中关联、向量推理、失败与本地回归。
+  106 现已声明文件集合 POST，按 P0-A 验证真实创建与去重，避免单凭 OpenAPI 判定通过。

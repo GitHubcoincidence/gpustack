@@ -79,3 +79,14 @@ page=-1 仅影响分页。普通分页路径也复现了同样的差异。
 - 复测时记录 Server 版本、查询条件、各身份的目标和非目标条数、total 及事件类型。
   验收依据见 [M8-DL Server 需求第 07 节](m8dl-rust-server-requirements.md)。
   独立预下载缺少集合 POST 另行跟踪。
+
+## 2026-12-24 复查
+
+106 在线服务仍自报 cadc745，但接口行为已变化。OpenAPI 已声明
+`GET /v2/model-files` 的 worker_id 参数和集合 POST。以 Worker 17 自身及运维身份分别请求
+`worker_id=17&page=-1` 并打开同条件 Watch，HTTP 均为 200。Worker 看到 1 条，
+运维看到 3 条，两者各自的初始回放 ID 与列表完全相同，其他节点或空 worker_id 均为 0。
+本次未复现跨节点混入。不同身份之间的可见数量不同，不能用一方的总数代替另一方的授权范围。
+
+[真实部署](execution-log.md#m8dl5-90-qwen)还观察到临时 Worker 432 的文件进度与 ready 增量。
+没有并行注入外部节点事件，尚未证明增量跨节点隔离、全部租户规则或独立文件 POST 的语义。
