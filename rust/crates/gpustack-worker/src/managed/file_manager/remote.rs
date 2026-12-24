@@ -25,6 +25,8 @@ pub(super) struct Job {
     pub owner: i64,
     pub cluster: Option<i64>,
     pub repo: String,
+    // A reset invalidates the writer but keeps the same pinned repository snapshot.
+    download_attempt: Option<i64>,
     generation: Option<serde_json::Value>,
 }
 
@@ -69,6 +71,7 @@ impl Job {
             cluster,
             created: file.created_at.clone(),
             repo: update.model_scope_repository().ok()?.to_owned(),
+            download_attempt: file.download_attempt,
             generation: file.extensions.get("generation").cloned(),
         })
     }
@@ -323,6 +326,7 @@ impl<A: ManagedApi> ModelFileManager<A> {
                 .get("cluster_id")
                 .and_then(serde_json::Value::as_i64)
                 != job.cluster
+            || result.download_attempt != job.download_attempt
             || result.extensions.get("generation") != job.generation.as_ref()
             || result.state_message != update.state_message
             || result.source != update.source

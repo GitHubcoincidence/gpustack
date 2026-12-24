@@ -495,6 +495,27 @@ fn remote_update() -> ModelFileUpdate {
     update
 }
 
+#[test]
+fn download_attempt_round_trips_for_remote_jobs_only() {
+    let mut body: Value = serde_json::from_slice(&model_file_update_response()).unwrap();
+    let put = |body: &Value| {
+        let file: gpustack_client::types::ModelFilePublic =
+            serde_json::from_value(body.clone()).unwrap();
+        serde_json::to_value(ModelFileUpdate::from(&file)).unwrap()
+    };
+    body["download_attempt"] = json!(0);
+    assert!(put(&body).get("download_attempt").is_none());
+    body["source"] = json!("model_scope");
+    body["local_path"] = Value::Null;
+    body["model_scope_model_id"] = json!("org/repo");
+    for attempt in [0, 1, 5_000_000_001_i64] {
+        body["download_attempt"] = json!(attempt);
+        assert_eq!(put(&body)["download_attempt"], attempt);
+    }
+    body.as_object_mut().unwrap().remove("download_attempt");
+    assert!(put(&body).get("download_attempt").is_none());
+}
+
 #[tokio::test]
 async fn modelscope_updates_preserve_the_remote_source_in_full_puts() {
     let transport = MockTransport::default();
@@ -537,6 +558,7 @@ fn modelscope_rejects_conflicting_sources_and_premature_ready() {
     for change in [
         json!({"model_scope_model_id":null}),
         json!({"model_scope_model_id":"org/../repo"}),
+        json!({"download_attempt":-1}),
         json!({"local_path":"/some/path"}),
         json!({"local_dir":"/tmp"}),
         json!({"model_scope_file_path":"a"}),

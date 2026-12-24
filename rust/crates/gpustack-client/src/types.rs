@@ -369,6 +369,9 @@ pub fn is_model_scope_repository(id: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelFilePublic {
+    /// Server reset counter. Omit it for peers without attempt-aware downloads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_attempt: Option<i64>,
     pub id: i64,
     pub created_at: String,
     pub updated_at: String,
@@ -397,6 +400,9 @@ pub struct ModelFilePublic {
 #[serde(deny_unknown_fields)]
 /// Complete replacement body for a Worker-owned ModelFile.
 pub struct ModelFileUpdate {
+    /// Server reset counter. Omit it for peers without attempt-aware downloads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_attempt: Option<i64>,
     pub base_model: Option<String>,
     pub cleanup_on_delete: Option<bool>,
     pub download_progress: Option<f64>,
@@ -431,6 +437,7 @@ impl ModelFileUpdate {
     pub fn model_scope_repository(&self) -> Result<&str, ClientError> {
         let id = self.model_scope_model_id.as_deref().unwrap_or_default();
         if self.source.0 != "model_scope"
+            || self.download_attempt.is_some_and(|n| n < 0)
             || !is_model_scope_repository(id)
             || self.model_scope_file_path.is_some()
             || self.local_path.is_some()
@@ -500,6 +507,12 @@ impl ModelFileUpdate {
 impl From<&ModelFilePublic> for ModelFileUpdate {
     fn from(model_file: &ModelFilePublic) -> Self {
         Self {
+            // Local file updates keep the original v2.2.3 replacement body.
+            download_attempt: if model_file.source.0 == "model_scope" {
+                model_file.download_attempt
+            } else {
+                None
+            },
             base_model: model_file.base_model.clone(),
             cleanup_on_delete: model_file.cleanup_on_delete,
             download_progress: model_file.download_progress,

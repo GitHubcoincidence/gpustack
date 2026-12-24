@@ -118,7 +118,11 @@ pub(super) async fn run<T: Transport>(
             }
             let reset = client.reset_model_file(token, previous.id).await?;
             check_identity(&previous, &reset)?;
-            if reset.state.0 != "downloading"
+            // A reset must invalidate the previous writer on attempt-aware Servers.
+            if previous
+                .download_attempt
+                .is_some_and(|old| reset.download_attempt.is_none_or(|new| new <= old))
+                || reset.state.0 != "downloading"
                 || reset.download_progress != Some(0.0)
                 || reset.state_message.is_some()
             {
@@ -182,8 +186,7 @@ pub(super) async fn run<T: Transport>(
     render_model_file(output_format, &file)
 }
 
-// Extension fields may contain provider-specific configuration. Only publish
-// the numeric scope and attempt fields used by the download contract.
+// Retain only numeric scope and legacy generation metadata from untyped extensions.
 fn prepare_output(file: &mut ModelFilePublic, token: &SecretToken) {
     if file.source.0 == "model_scope" {
         file.extensions.retain(|key, value| {
@@ -281,7 +284,8 @@ fn check_identity(
 // Only an explicit reset is allowed to change the generation or lower progress.
 fn check_attempt(previous: &ModelFilePublic, next: &ModelFilePublic) -> Result<(), ManagedError> {
     check_identity(previous, next)?;
-    if next.extensions.get("generation") != previous.extensions.get("generation")
+    if next.download_attempt != previous.download_attempt
+        || next.extensions.get("generation") != previous.extensions.get("generation")
         || next.download_progress < previous.download_progress
         || (previous.state.0 != "downloading" && previous.state != next.state)
     {

@@ -112,6 +112,7 @@ impl ManagedApi for Server {
         let record = records.get_mut(&id).unwrap();
         assert_eq!(record.worker_id, Some(worker));
         assert_eq!(update.model_scope_model_id, record.model_scope_model_id);
+        assert_eq!(update.download_attempt, record.download_attempt);
         assert_eq!(record.state.0, "downloading");
         self.writes.lock().unwrap().push((id, update.clone()));
         record.state = update.state.clone();
@@ -291,6 +292,7 @@ impl Fixture {
 #[tokio::test]
 async fn replay_and_byte_progress_use_one_transfer_and_one_publication() {
     let f = Fixture::new(vec![file(1, "org/model")]);
+    f.server.change(1, |r| r.download_attempt = Some(1));
     let mut running = f.start(f.server.snapshot());
     f.started(1).await;
     for _ in 0..8 {
@@ -412,6 +414,7 @@ async fn terminal_writes_recheck_server_ownership_version_and_source_even_withou
         "cluster",
         "repo",
         "generation",
+        "download_attempt",
         "state",
         "created",
         "source",
@@ -419,6 +422,9 @@ async fn terminal_writes_recheck_server_ownership_version_and_source_even_withou
     ] {
         for fail in [false, true] {
             let f = Fixture::new(vec![file(1, "org/model")]);
+            if change == "download_attempt" {
+                f.server.change(1, |r| r.download_attempt = Some(0));
+            }
             if change == "reset" {
                 f.server.change(1, |r| {
                     r.extensions
@@ -442,6 +448,7 @@ async fn terminal_writes_recheck_server_ownership_version_and_source_even_withou
                     r.extensions
                         .insert("generation".into(), serde_json::json!(2));
                 }
+                "download_attempt" => r.download_attempt = Some(1),
                 "state" => r.state.0 = "error".into(),
                 "created" => r.created_at = "new".into(),
                 "source" => r.source = ModelSource("local_path".into()),
@@ -494,6 +501,7 @@ async fn disk_and_transfer_errors_never_expose_a_path_or_retry_until_reset() {
         Error::Io(std::io::Error::other("sensitive path")),
     ] {
         let f = Fixture::new(vec![file(1, "org/model")]);
+        f.server.change(1, |r| r.download_attempt = Some(0));
         *f.backend.error.lock().unwrap() = Some(error);
         let mut running = f.start(f.server.snapshot());
         f.release(1);
@@ -518,6 +526,7 @@ async fn disk_and_transfer_errors_never_expose_a_path_or_retry_until_reset() {
         assert_eq!(f.backend.fetches.lock().unwrap().len(), 1);
         f.server.change(1, |r| {
             r.state.0 = "downloading".into();
+            r.download_attempt = Some(1);
             r.state_message = None;
             r.download_progress = Some(0.0);
         });

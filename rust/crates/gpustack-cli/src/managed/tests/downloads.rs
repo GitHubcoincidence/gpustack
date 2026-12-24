@@ -320,6 +320,46 @@ async fn stopped_wait_drops_the_reader_without_a_delete_or_reset() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn download_attempt_is_bound_to_wait_and_advanced_only_by_reset() {
+    let with_attempt = |state, progress, attempt| {
+        let mut file = record(state, progress);
+        file["download_attempt"] = json!(attempt);
+        file
+    };
+    let mock = MockTransport::default();
+    respond(&mock, with_attempt("downloading", 0, 0));
+    respond(&mock, with_attempt("ready", 100, 1));
+    assert!(
+        invoke(&mock, "status 51 --wait", &mut vec![])
+            .await
+            .is_err()
+    );
+
+    for next in [Some(2), Some(1), None] {
+        let mock = MockTransport::default();
+        respond(&mock, with_attempt("error", 37, 2));
+        respond(
+            &mock,
+            next.map_or_else(
+                || record("downloading", 0),
+                |n| with_attempt("downloading", 0, n),
+            ),
+        );
+        assert!(invoke(&mock, "retry 51", &mut vec![]).await.is_err());
+    }
+
+    let mock = MockTransport::default();
+    respond(&mock, with_attempt("error", 37, 0));
+    respond(&mock, with_attempt("downloading", 0, 1));
+    respond(&mock, with_attempt("ready", 100, 1));
+    let result = invoke(&mock, "retry 51 --wait --output json", &mut vec![])
+        .await
+        .unwrap();
+    let ready: Value = serde_json::from_str(&result.output).unwrap();
+    assert_eq!(ready["download_attempt"], 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn worker_error_stops_wait_and_explicit_retry_resets_only_the_same_id() {
     let mock = MockTransport::default();
     respond(&mock, record("downloading", 37));
