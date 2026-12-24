@@ -182,6 +182,9 @@ gpustack-rs model file retry "$FILE_ID" --wait --timeout 600
   已有失败记录不会自动重置。下载失败或等待超时返回 30。单独查询状态可成功读到 error 详情。
 - `retry` 先读取并验证 error，再对原 ID 发一次无请求体的 reset。要求返回原归属与来源、
   downloading、零进度、空路径和已清除的错误。文件重试不负责重启实例。
+  Server 提供 `download_attempt` 时，JSON 输出保留该计数。普通等待期间次数变化会停止等待，
+  显式重试则要求次数递增。遇到 [409 迁移提示](rust-server-model-file-reset-migration.md)
+  时保留原记录，先核实 Server 数据库迁移，再对同一 ID 重试。
 - 当前 `delete` 仍只允许本地文件元数据。远程取消需要 Server 原子核验仍在下载且无引用，
   在双方确认该契约前不提供 `cancel`。不支持清理远程缓存或指定下载目录。
 

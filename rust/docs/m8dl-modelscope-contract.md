@@ -119,9 +119,11 @@ CLI 仅提交一次 `POST /v2/models`。在已有部署请求中保留集群、W
    `resolved_paths`。错误使用 `state=error` 和脱敏 `state_message`，无可挂载路径。
 4. **状态归属。** Server 汇总文件状态、控制实例 downloading / starting，并将文件错误反映给相关实例。
    Worker 保留实例初始化和运行健康上报。独立预下载成功不会触发实例启动。
-5. **过期更新。** 建议 Server 在重置和重新分配时变更任务代次，写入时原子比较任务代次与归属，
-   拒绝旧进度和迟到的 ready。若改用条件更新，需约定冲突后重新 GET 和协调。单纯先 GET 后 PUT
-   无法消除并发窗口。该机制是待议扩展，需通过竞态测试才能宣称具备并发安全性。
+5. **过期更新。** 106 声明首次 `download_attempt=0`。Server 提供该计数时，Worker 把它纳入任务身份，
+   刷新时比对、写回时原样携带、响应中再次核对。重试应递增次数，保留同一任务的快照。
+   旧 Server 缺少此字段时省略，本地来源沿用原 PUT。若提供 `generation`，仍独立比对。
+   先 GET 后 PUT 无法消除竞态，Server 必须在写入时原子检查归属和次数。
+   [106 重置接口](rust-server-model-file-reset-migration.md)要求数据库迁移，过期写入的实际拒绝仍待验证。
 
 ## 5. 版本、取消和磁盘边界
 

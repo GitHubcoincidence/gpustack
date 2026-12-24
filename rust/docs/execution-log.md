@@ -11520,3 +11520,56 @@
 - 补充检查。Windows 在 d6f1a759 的独立工作树运行 pre-commit 4.7.0。
   本轮 6 个变更文件检查通过，全仓检查失败于 end-of-file-fixer、flake8 和 ShellCheck。
   自动修正仅涉及原有 M8 Python 脚本，已随临时工作树撤销。未修改这些脚本或现有本地工作。
+
+<a id="m8dl4-106-bge"></a>
+### 2026-12-24 M8-DL.4 · 106 的 BGE 独立预下载和失败重试
+
+- 状态 `m8dl4_predownload_verified_retry_blocked`。用户同意继续独立预下载。
+  106 的 Rust Server 自报 v2.2.3、cadc745。运维 CLI 使用独立 Context，只引用本机保护文件。
+  注册临时 Worker 433 时设置 maintenance.enabled=true，初始无 GPU 清单。注册响应的 state
+  短暂为 ready，等待运维和 Worker 身份查询均为 maintenance 后才启动标准 worker run。
+  使用独立目录和 24150/24151 端口，Worker 正常探测设备，未部署模型、创建实例或申请计算资源。
+  原 Worker 17 PID 768509 全程运行，原 GPU 计算进程 PID 226029 未干预。
+- 输入为公开 `BAAI/bge-small-zh-v1.5` 整仓，commit `02ed473a14d4a4b3b9a61399080c77ccb485820b`。
+  提交前单独读取该版本的递归上游清单。两次冷下载均得到 manifest SHA-256
+  `a16a3c36b86886f890667ad716c2f78c67a43050c5af716ff565b31201928af2`。
+  逐一读取磁盘文件，核对集合、大小和 SHA-256，含嵌套的 `1_Pooling/config.json`，
+  14/14 一致，总计 192,250,194 字节。没有执行仓库代码。
+- 第一轮二进制 0e0e366e，SHA-256 `49ed668e02d1e9c07f2bbc5d08558e2b40b2caa99d0a9ddd426d5c5aa64b7ae6`。
+  两种身份同时建立 Watch 后，CLI 提交独立下载。13:55:47 至 13:55:59 UTC+8，
+  文件 39 从创建到 ready 约 11.94 秒。两路观察均为 0 → 35 → 41 → 58 → 68 → 99 → 100，
+  只有 ready 带最终单目录。同 Worker、Cluster 1、owner 1，单项、按 Worker 列表、
+  status、Watch 与最终 GET 一致。下载中和完成后重复提交均获得 39，文件始终只有一条。
+  独立重复 POST 得到 HTTP 409 AlreadyExists，前后对象完全一致。1 秒等待超时退出 30，
+  原任务继续，按 ID 续等成功。对 ready 执行 retry 在 CLI 拒绝，退出 10，更新时间不变。
+- 故障验证。先停止临时 Worker，确认无引用，使用 cleanup=false 删除 39 元数据并移开本次缓存。
+  仅在新建的临时目录中用空文件占用缓存根目录，重启测试 Worker。14:03 创建文件 40，
+  Worker 上报 error、进度 0、无路径，等待退出 30，后续未自行重试。未影响原有文件。
+- 接口核对。106 的响应包含 download_attempt，OpenAPI 指明重试写回任务开始时的次数。
+  原远程更新体漏传该字段，单独检查 generation 无法识别实际重置。90 上 4 项回归先复现。
+  提交 0766426d 在 client 保留可选次数，仅远程 PUT 回传。Worker 在任务替换、刷新和响应核验时
+  检查次数，缓存固定版本不随重试变化。CLI 要求显式 reset 后次数递增，拒绝在等待时跨次接收结果。
+  保留 generation 兼容检查。旧协议缺少次数时仍可工作，无法仅凭客户端保证原子保护。
+- 新版 0766426d 二进制 SHA-256 `315f6e03d265030ba99774fcaf432bf763bed857e0d0ba2ce32649f8363bb268`。
+  移除故障空文件，以原测试身份重启并校验维护状态，14:09:19 对 40 执行一次 retry。
+  Server 返回 HTTP 409 Conflict，要求安装 download_attempt 迁移，CLI 退出 30。
+  错误、原 ID、次数 0、时间和空路径均未变。见[交接说明](rust-server-model-file-reset-migration.md)。
+  未访问数据库或执行迁移。测试记录 40 已清理，不把新任务算成原 ID 重试。
+- 新版正常路径执行 download --wait。文件 41 于 14:09:58.875 创建，14:10:09.675 发布，
+  约 10.80 秒，CLI 等待命令总计约 13.26 秒。两路 Watch 均为 0 → 35 → 50 → 68 → 86 → 99 → 100。
+  最后一次同时返回 ready、100%、大小和唯一路径。重复提交返回原 ID 和时间。
+  新版与首轮清单完全相同。CLI 按秒查询可略过短暂进度，事件记录使用独立 Watch。
+- 恢复。14:12 停止测试服务，删除无引用的文件 41 元数据与 Worker 433，按 ID 确认
+  文件 39、40、41 和临时 Worker 均为 404。逐项核对目录与清单后，释放两份隔离下载和测试身份。
+  撤销定时恢复任务。前后 6 个 Worker、11 个 Model、2 个实例、22 个文件、27 个 Docker 容器
+  的 ID 清单相同。计算进程集合不变，原 Server 与 Worker 的四个检查均为 200，测试端口已释放。
+  106 仓库和磁盘调试版已更新，常驻 Worker 17 未切换程序。
+- 90 与 106 证据目录均为各自的 `~/.local/state/gpustack-rust-worker/evidence/m8dl4-106-1224a/`，
+  权限 0700。106 保留 before/after.json、trial.log、first-operator/first-worker.jsonl、http.log、
+  verify.log、failed.json、reset.err、after-reset.json、final-run.log、final-verify.log、
+  operator/worker.jsonl、cleanup.log、release.log 及清单。90 保留 red/green.log、clippy.log、
+  test-regular/test-all.log 和 make-lint.log。fmt、Clippy -D warnings 和 git diff --check 通过，
+  常规工作区 377 项及全目标全特性 383 项通过。90 的 make lint 缺 uv，Windows 独立工作树
+  pre-commit 检查本次 Rust 变更通过，全仓仍有原有 M8 脚本的文件尾、flake8 与 ShellCheck 问题。
+- A01 顺序去重通过。A02 和 A08 仅覆盖上述场景。未测大文件、跨租户拒绝、并发去重、
+  同 ID 成功重试、迟到写入和在用删除。A05/A06、远程向量推理和 DL.6 仍待验证。
