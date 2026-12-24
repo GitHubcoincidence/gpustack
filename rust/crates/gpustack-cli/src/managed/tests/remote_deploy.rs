@@ -2,8 +2,9 @@ use super::*;
 
 fn parse(source: &str) -> Result<Cli, clap::Error> {
     Cli::try_parse_from(
-        "gpustack-rs model deploy demo --worker node --image runner:v1 --gpu 0"
+        "gpustack-rs model deploy demo --worker node --gpu 0 --image"
             .split_whitespace()
+            .chain([RUNNER_IMAGE])
             .chain(source.split_whitespace()),
     )
 }
@@ -114,6 +115,7 @@ async fn deploy(
     );
     let body: Value = serde_json::from_slice(writes[0].body.as_ref().unwrap()).unwrap();
     assert_eq!(body["source"], "model_scope");
+    assert_eq!(body["image_name"], RUNNER_IMAGE);
     assert_eq!(body["model_scope_model_id"], repo);
     assert_eq!(body["cluster_id"], 7);
     assert_eq!(body["worker_selector"]["worker-name"], "node");

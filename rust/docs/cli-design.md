@@ -188,8 +188,19 @@ gpustack-rs model file retry "$FILE_ID" --wait --timeout 600
 <a id="m8dl-deploy"></a>
 ### M8-DL.5 通过 Server 部署公开 ModelScope 仓库
 
-以下命令已通过离线测试。真实部署前先核验 Server 的文件关联、设备空闲情况、镜像及恢复范围。
-`WORKER` 为目标 Worker，`IMAGE` 为该节点可用的 vLLM 镜像，GPU 序号仅作示例。
+生成模型已在 90 和 106 之间完成冷启动与缓存复用推理。向量示例仍需实测。
+真实部署前先核验 Server 的文件关联、设备空闲情况、镜像及恢复范围。
+`WORKER` 为目标 Worker，GPU 序号仅作示例。当前本地和远程部署都要求显式传入不可变镜像。
+`IMAGE` 使用目标节点上可用的 `仓库名@sha256:完整摘要` 或 `sha256:本地镜像ID`，其中十六进制部分为 64 位。
+仅提供标签会在 CLI 请求 Server 前报错，Worker 启动时也会独立校验。
+
+可以在目标 Worker 主机上查看标签对应的摘要，选择与目标 Runner 仓库匹配的一行作为 `IMAGE`。
+
+```bash
+docker image inspect quay.io/gpustack/runner:cuda13.0-vllm0.25.1 \
+  --format '{{range .RepoDigests}}{{println .}}{{end}}'
+```
+
 两例分别执行，先释放或另选已获授权的设备。已预下载也用同一条部署命令。
 
 生成模型示例

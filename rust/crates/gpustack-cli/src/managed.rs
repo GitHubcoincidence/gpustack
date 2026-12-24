@@ -204,7 +204,7 @@ pub struct ModelDeployArgs {
     /// ModelScope repository in namespace/name form.
     #[arg(long, requires = "source", value_parser = files::repository)]
     pub model_id: Option<String>,
-    /// Immutable or explicitly selected Runner image.
+    /// Immutable Runner image (repository@sha256:<digest> or local sha256:<image-id>).
     #[arg(long)]
     pub image: String,
     /// GPU index on the selected Worker; pass once or twice.
@@ -852,14 +852,13 @@ fn prepare_model_create(arguments: ModelDeployArgs) -> Result<PreparedModelCreat
             "--local-path must be absolute".to_owned(),
         ));
     }
-    if arguments.image.trim().is_empty()
-        || arguments.image.trim() != arguments.image
-        || arguments.image.chars().any(char::is_control)
-    {
-        return Err(ManagedError::InvalidArgument(
-            "--image must be non-empty without surrounding whitespace".to_owned(),
-        ));
-    }
+    // Reject unusable images before a Model POST can trigger a repository download.
+    gpustack_worker::runner::require_immutable_digest(&arguments.image).map_err(|_| {
+        ManagedError::InvalidArgument(
+            "--image requires repository@sha256:<digest> or sha256:<image-id> with 64 hex digits"
+                .to_owned(),
+        )
+    })?;
     let mut gpu_indexes = arguments.gpu_indexes.clone();
     gpu_indexes.sort_unstable();
     let unique: BTreeSet<u32> = gpu_indexes.iter().copied().collect();
@@ -1823,6 +1822,8 @@ mod tests {
     use super::*;
     use crate::{Cli, Command, WorkerCommand};
 
+    const RUNNER_IMAGE: &str =
+        "runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const MODEL_PAGE: &str =
         include_str!("../../../fixtures/server-v2.2.3/models-full-sync.response.json");
     const INSTANCE_PAGE: &str =
@@ -1972,6 +1973,46 @@ mod tests {
         serde_json::from_value(page["items"][0].clone()).expect("Worker response")
     }
 
+    #[tokio::test]
+    async fn deploy_rejects_mutable_images_before_contacting_the_server() {
+        for (source, image) in [
+            (
+                "--source model_scope --model-id Qwen/Qwen2.5-0.5B-Instruct",
+                "runner:v1",
+            ),
+            ("--local-path /models/demo", "runner@sha256:abcd"),
+        ] {
+            let Command::Model(arguments) = Cli::try_parse_from(
+                "gpustack-rs model deploy demo --worker node --gpu 0 --wait --image"
+                    .split_whitespace()
+                    .chain([image])
+                    .chain(source.split_whitespace()),
+            )
+            .unwrap()
+            .command
+            else {
+                unreachable!()
+            };
+            let mock = MockTransport::default();
+            let client =
+                ServerClient::new(Url::parse("http://example.invalid/").unwrap(), mock.clone())
+                    .unwrap();
+            let error = run_model_command(
+                OutputFormat::Json,
+                Duration::from_secs(1),
+                &client,
+                &SecretToken::new("operator-secret").unwrap(),
+                arguments,
+                None,
+            )
+            .await
+            .unwrap_err();
+            assert!(mock.requests().is_empty());
+            assert!(matches!(error, ManagedError::InvalidArgument(message)
+                if message.contains("--image") && message.contains("sha256:")));
+        }
+    }
+
     #[test]
     fn complete_managed_command_surface_parses() {
         for command in [
@@ -1998,7 +2039,7 @@ mod tests {
                 "--local-path",
                 "/models/demo",
                 "--image",
-                "runner@sha256:aaaa",
+                RUNNER_IMAGE,
                 "--gpu",
                 "0",
             ],
@@ -2487,7 +2528,7 @@ mod tests {
             "--local-path",
             "/models/demo",
             "--image",
-            "runner@sha256:aaaa",
+            RUNNER_IMAGE,
             "--gpu",
             "1",
             "--gpu",
@@ -2569,7 +2610,7 @@ mod tests {
             "--local-path",
             "/models/dtk-demo",
             "--image",
-            "runner@sha256:bbbb",
+            RUNNER_IMAGE,
             "--gpu",
             "0",
         ])
@@ -2625,7 +2666,7 @@ mod tests {
             "--local-path",
             "/models/mixed-demo",
             "--image",
-            "runner@sha256:cccc",
+            RUNNER_IMAGE,
             "--gpu",
             "0",
             "--gpu",
@@ -2680,7 +2721,7 @@ mod tests {
             "--local-path",
             "/models/missing-demo",
             "--image",
-            "runner@sha256:dddd",
+            RUNNER_IMAGE,
             "--gpu",
             "1",
         ])
@@ -2722,7 +2763,7 @@ mod tests {
             "--local-path",
             "/models/demo",
             "--image",
-            "runner@sha256:aaaa",
+            RUNNER_IMAGE,
             "--gpu",
             "0",
         ])
@@ -2760,7 +2801,7 @@ mod tests {
             "--local-path",
             "/models/demo",
             "--image",
-            "runner@sha256:aaaa",
+            RUNNER_IMAGE,
             "--gpu",
             "0",
         ]);
@@ -2788,7 +2829,7 @@ mod tests {
             "--local-path",
             "/models/demo",
             "--image",
-            "runner@sha256:aaaa",
+            RUNNER_IMAGE,
             "--gpu",
             "0",
         ])
@@ -3254,7 +3295,7 @@ mod tests {
                 local_path: Some(PathBuf::from("/models/demo")),
                 source: None,
                 model_id: None,
-                image: "runner@sha256:aaaa".to_owned(),
+                image: RUNNER_IMAGE.strip_prefix("runner@").unwrap().to_owned(),
                 gpu_indexes: vec![0],
                 tensor_parallel_size: None,
                 max_model_len: None,
