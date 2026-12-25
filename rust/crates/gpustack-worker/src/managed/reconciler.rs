@@ -572,8 +572,34 @@ where
 
     async fn reconcile_starting(&self, expected: &ModelInstancePublic) -> ManagedRuntimeOutcome {
         let instance_id = expected.id;
-        if let Err(error) = self.registry.remove(instance_id) {
-            return failed(error);
+        // A successful RUNNING write can race a queued STARTING snapshot. Only
+        // an already published route may use the running health and ownership checks.
+        match self.registry.route(instance_id) {
+            Ok(Some(route)) => {
+                let latest = match self
+                    .api
+                    .get_model_instance(&self.worker_token, instance_id)
+                    .await
+                {
+                    Ok(instance) => instance,
+                    Err(error) => return failed(error),
+                };
+                let same = super::coordinator::same_instance_assignment(expected, &latest)
+                    && expected.restart_count == latest.restart_count
+                    && latest.port == Some(route.port)
+                    && latest.model_name == route.served_model_name;
+                if same && latest.state.0 == "running" {
+                    return self.reconcile_running(instance_id).await;
+                }
+                if let Err(error) = self.registry.remove(instance_id) {
+                    return failed(error);
+                }
+                if !same || latest.state.0 != "starting" {
+                    return failed("ModelInstance changed before startup reconciliation");
+                }
+            }
+            Ok(None) => {}
+            Err(error) => return failed(error),
         }
         match self.reconcile_starting_inner(instance_id).await {
             Ok(outcome) => outcome,
@@ -2822,6 +2848,29 @@ mod tests {
             !ManagedRuntimeError::Unsafe("confirmed workload failure".to_string())
                 .preserves_authoritative_state()
         );
+    }
+
+    #[tokio::test]
+    async fn replayed_starting_keeps_local_route_across_a_transient_read_failure() {
+        let mut f = Fixture::new(true);
+        let starting = f.desired.clone();
+        f.start_and_promote().await;
+        f.desired = starting;
+        let route = f.registry.route(301).unwrap().unwrap();
+
+        f.fail_next_instance_read();
+        assert!(matches!(
+            f.create().await,
+            ManagedRuntimeOutcome::Failed { .. }
+        ));
+        assert_eq!(f.registry.route(301).unwrap().as_ref(), Some(&route));
+        assert!(matches!(
+            f.create().await,
+            ManagedRuntimeOutcome::Noop { .. }
+        ));
+        assert_eq!(f.registry.route(301).unwrap().as_ref(), Some(&route));
+        assert_eq!(f.runtime.state.lock().unwrap().starts, 1);
+        assert_eq!(f.api.state.lock().unwrap().updates.len(), 1);
     }
 
     #[tokio::test]

@@ -444,6 +444,13 @@ pub(super) fn same_instance_inputs(
     left: &ModelInstancePublic,
     right: &ModelInstancePublic,
 ) -> bool {
+    left.state == right.state && same_instance_assignment(left, right)
+}
+
+pub(super) fn same_instance_assignment(
+    left: &ModelInstancePublic,
+    right: &ModelInstancePublic,
+) -> bool {
     left.id == right.id
         && left.created_at == right.created_at
         && left.worker_id == right.worker_id
@@ -453,7 +460,6 @@ pub(super) fn same_instance_inputs(
         && left.model_scope_model_id == right.model_scope_model_id
         && left.resolved_path == right.resolved_path
         && left.download_progress == right.download_progress
-        && left.state == right.state
         && left.model_id == right.model_id
         && left.source == right.source
         && left.backend == right.backend

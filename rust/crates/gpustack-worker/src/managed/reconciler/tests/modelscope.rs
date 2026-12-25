@@ -291,3 +291,55 @@ async fn running_route_survives_temporary_api_failure_but_not_a_lost_assignment(
     assert_eq!(f.runtime.state.lock().unwrap().starts, 1);
     assert_eq!(f.api.state.lock().unwrap().updates.len(), 1);
 }
+
+#[tokio::test]
+async fn replayed_starting_keeps_the_verified_running_route() {
+    let (mut f, _) = remote(true).await;
+    let starting = f.desired.clone();
+    f.start_and_promote().await;
+    let route = f.registry.route(301).unwrap().unwrap();
+    f.desired = starting;
+
+    // The RUNNING write may commit before Watch replaces the STARTING snapshot.
+    let replay = f.create().await;
+    assert_eq!(
+        f.registry.route(301).unwrap().as_ref(),
+        Some(&route),
+        "{replay:?}"
+    );
+    assert!(matches!(replay, ManagedRuntimeOutcome::Noop { .. }));
+    assert_eq!(f.api.state.lock().unwrap().updates.len(), 1);
+    assert_eq!(f.runtime.state.lock().unwrap().starts, 1);
+
+    // The stale event must still go through file admission for a running route.
+    f.api.state.lock().unwrap().files.clear();
+    assert!(matches!(
+        f.create().await,
+        ManagedRuntimeOutcome::Failed { .. }
+    ));
+    assert!(f.registry.route(301).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn replayed_starting_does_not_keep_a_reassigned_route() {
+    let (mut f, _) = remote(false).await;
+    let starting = f.desired.clone();
+    f.start_and_promote().await;
+    f.desired = starting;
+    f.api
+        .state
+        .lock()
+        .unwrap()
+        .instance
+        .as_mut()
+        .unwrap()
+        .worker_id = Some(99);
+
+    assert!(matches!(
+        f.create().await,
+        ManagedRuntimeOutcome::Failed { .. }
+    ));
+    assert!(f.registry.route(301).unwrap().is_none());
+    assert_eq!(f.api.state.lock().unwrap().updates.len(), 1);
+    assert_eq!(f.runtime.state.lock().unwrap().starts, 1);
+}
