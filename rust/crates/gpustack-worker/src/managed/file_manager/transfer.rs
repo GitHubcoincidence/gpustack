@@ -12,7 +12,7 @@ use futures_util::{
     future::{BoxFuture, Shared, WeakShared},
 };
 use gpustack_model_hub::{Error, ModelScope, Pin, Progress, Published};
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use super::storage::Budget;
 
@@ -119,18 +119,40 @@ impl<H: Hub> Pool<H> {
         }
     }
 
-    pub async fn resolve(&self, root: PathBuf, repo: String) -> Result<Pin, Error> {
-        let _slot = self.slots.acquire().await.expect("open download pool");
+    pub async fn acquire(&self) -> OwnedSemaphorePermit {
+        self.slots
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("open download pool")
+    }
+
+    pub async fn resolve(
+        &self,
+        root: PathBuf,
+        repo: String,
+        _slot: &OwnedSemaphorePermit,
+    ) -> Result<Pin, Error> {
         self.hub.resolve(root, repo).await
     }
 
-    pub fn subscribe(&self, root: PathBuf, pin: Pin) -> Subscription {
-        let key = (
-            root.clone(),
+    fn key(root: &std::path::Path, pin: &Pin) -> Snapshot {
+        (
+            root.to_owned(),
             pin.repository.clone(),
             pin.commit.clone(),
             pin.manifest_sha256.clone(),
-        );
+        )
+    }
+
+    pub fn join(&self, root: &std::path::Path, pin: &Pin) -> Option<Subscription> {
+        let active = self.active.lock().expect("transfer table");
+        let (weak, progress) = active.get(&Self::key(root, pin))?;
+        Some((weak.upgrade()?, progress.clone()))
+    }
+
+    pub fn subscribe(&self, root: PathBuf, pin: Pin, slot: OwnedSemaphorePermit) -> Subscription {
+        let key = Self::key(&root, &pin);
         let mut active = self.active.lock().expect("transfer table");
         active.retain(|_, (weak, _)| weak.upgrade().is_some());
         if let Some((weak, progress)) = active.get(&key)
@@ -144,10 +166,9 @@ impl<H: Hub> Pool<H> {
             tx,
         };
         let hub = Arc::clone(&self.hub);
-        let slots = Arc::clone(&self.slots);
         let budget = self.budget.clone();
         let transfer = async move {
-            let _slot = slots.acquire().await.expect("open download pool");
+            let _slot = slot;
             hub.fetch(root, pin, meter, budget)
                 .await
                 .map(Arc::new)

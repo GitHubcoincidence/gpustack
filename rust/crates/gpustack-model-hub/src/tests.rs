@@ -699,3 +699,64 @@ async fn read_only_verification_never_promotes_partial_and_rechecks_changed_byte
     ));
     assert_eq!(fs::read(&file).unwrap(), b"bad");
 }
+
+#[tokio::test]
+async fn restart_after_exhausted_retries_resumes_only_missing_bytes_of_the_fixed_commit() {
+    let dir = root();
+    let pin = pin(
+        dir.path(),
+        json!([blob("a", "abc"), blob("nested/b", "abcdef")]),
+    )
+    .await;
+    let base = location(dir.path(), &pin);
+    let partial = base.join("partial");
+    fs::write(partial.join("a"), b"abc").unwrap();
+    fs::set_permissions(partial.join("a"), fs::Permissions::from_mode(0o600)).unwrap();
+    let interrupted = Body::wrap_stream(stream::iter([
+        Ok("ab"),
+        Err(std::io::Error::other("connection interrupted")),
+    ]));
+    let (first, requests) = scripted(vec![
+        response(200, &[], interrupted),
+        response(503, &[], "unavailable"),
+        response(503, &[], "unavailable"),
+    ]);
+    let error = first.download(dir.path(), &pin, |_| {}).await.unwrap_err();
+    assert!(matches!(error, Error::Status(503)));
+    drop(first);
+    assert_eq!(requests.lock().unwrap().len(), 3);
+    assert!(!base.join("model").exists());
+    assert_eq!(fs::read(partial.join("nested/b")).unwrap(), b"ab");
+
+    // A new client has only the serialized pin and the bytes left on disk.
+    let restored: Pin = serde_json::from_slice(&serde_json::to_vec(&pin).unwrap()).unwrap();
+    let (next, log) = scripted(vec![response(
+        206,
+        &[("content-range", "bytes 2-5/6")],
+        "cdef",
+    )]);
+    let result = next
+        .download_with_budget(
+            dir.path(),
+            &restored,
+            |_| {},
+            |remaining| {
+                assert_eq!(remaining, 4);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.size, 9);
+    assert_eq!(fs::read(result.directory.join("a")).unwrap(), b"abc");
+    assert_eq!(
+        fs::read(result.directory.join("nested/b")).unwrap(),
+        b"abcdef"
+    );
+    let requests = log.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].headers()["range"], "bytes=2-");
+    let query: std::collections::BTreeMap<_, _> = requests[0].url().query_pairs().collect();
+    assert_eq!(query["Revision"], HEAD);
+    assert_eq!(query["FilePath"], "nested/b");
+}

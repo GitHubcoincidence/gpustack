@@ -192,14 +192,21 @@ impl<A: ManagedApi> ModelFileManager<A> {
         Ok(latest)
     }
 
+    async fn refresh_progress(&self, job: &Job, floor: f64) -> Outcome<f64> {
+        Ok(self
+            .refresh(job, floor)
+            .await?
+            .download_progress
+            .unwrap_or_default())
+    }
+
     async fn execute<H: Hub>(
         &self,
         store: &Store,
         pool: &Pool<H>,
         job: &Job,
     ) -> Outcome<ManagedOutcome> {
-        let observed = self.refresh(job, 0.0).await?;
-        let mut floor = observed.download_progress.unwrap_or_default();
+        let mut floor = self.refresh_progress(job, 0.0).await?;
         let result = self.transfer(store, pool, job, &mut floor).await?;
         if matches!(&result, Err(e) if matches!(e.as_ref(),Error::Busy)) {
             return Err(ManagedOutcome::Failed {
@@ -248,28 +255,38 @@ impl<A: ManagedApi> ModelFileManager<A> {
             Ok(task) => task,
             Err(error) => return Ok(Err(Arc::new(error))),
         };
-        // A nonzero progress value is evidence of a previous transfer.
-        // Re-resolving master here could silently switch its repository head.
-        let pin = match task.pin {
-            Some(pin) => pin,
-            None if *floor > 0.0 => return Ok(Err(Arc::new(Error::Cache))),
-            None => {
-                let pin = match pool.resolve(task.root.clone(), job.repo.clone()).await {
-                    Ok(pin) => pin,
-                    Err(error) => return Ok(Err(Arc::new(error))),
-                };
-                if let Err(error) = task.persist(&pin).await {
-                    return Ok(Err(Arc::new(error)));
+        // Joining a live transfer needs no additional slot. A new producer must
+        // recheck its assignment after waiting, even if Watch missed a change.
+        let (pin, (mut download, progress)) = if let Some(pin) = &task.pin
+            && let Some(existing) = pool.join(&task.root, pin)
+        {
+            *floor = self.refresh_progress(job, *floor).await?;
+            (pin.clone(), existing)
+        } else {
+            let slot = pool.acquire().await;
+            *floor = self.refresh_progress(job, *floor).await?;
+            let pin = match task.pin {
+                Some(pin) => pin,
+                // Progress without a pin must never silently follow a newer master.
+                None if *floor > 0.0 => return Ok(Err(Arc::new(Error::Cache))),
+                None => {
+                    let pin = match pool
+                        .resolve(task.root.clone(), job.repo.clone(), &slot)
+                        .await
+                    {
+                        Ok(pin) => pin,
+                        Err(error) => return Ok(Err(Arc::new(error))),
+                    };
+                    if let Err(error) = task.persist(&pin).await {
+                        return Ok(Err(Arc::new(error)));
+                    }
+                    *floor = self.refresh_progress(job, *floor).await?;
+                    pin
                 }
-                pin
-            }
+            };
+            let subscription = pool.subscribe(task.root, pin.clone(), slot);
+            (pin, subscription)
         };
-        *floor = self
-            .refresh(job, *floor)
-            .await?
-            .download_progress
-            .unwrap_or_default();
-        let (mut download, progress) = pool.subscribe(task.root, pin.clone());
         let mut tick = tokio::time::interval_at(
             Instant::now() + Duration::from_millis(250),
             Duration::from_secs(1),
@@ -317,24 +334,8 @@ impl<A: ManagedApi> ModelFileManager<A> {
             .update_model_file(&self.worker_token, self.worker_id, job.id, update)
             .await
             .map_err(|_| unavailable())?;
-        if result.id != job.id
-            || result.worker_id != Some(job.worker)
-            || result.owner_principal_id != Some(job.owner)
-            || result.created_at != job.created
-            || result
-                .extensions
-                .get("cluster_id")
-                .and_then(serde_json::Value::as_i64)
-                != job.cluster
-            || result.download_attempt != job.download_attempt
-            || result.extensions.get("generation") != job.generation.as_ref()
-            || result.state_message != update.state_message
-            || result.source != update.source
-            || result.model_scope_model_id != update.model_scope_model_id
-            || result.state != update.state
-            || result.download_progress != update.download_progress
-            || result.resolved_paths != update.resolved_paths
-            || result.size != update.size
+        if Job::identity(self.worker_id, &result).as_ref() != Some(job)
+            || &ModelFileUpdate::from(&result) != update
         {
             return Err(unavailable());
         }

@@ -343,3 +343,57 @@ async fn replayed_starting_does_not_keep_a_reassigned_route() {
     assert_eq!(f.api.state.lock().unwrap().updates.len(), 1);
     assert_eq!(f.runtime.state.lock().unwrap().starts, 1);
 }
+
+#[tokio::test]
+async fn a_failed_remote_download_does_not_restart_or_unpublish_a_local_workload() {
+    let mut f = Fixture::new(true);
+    f.start_and_promote().await;
+    let route = f.registry.route(301).unwrap().unwrap();
+    let mut remote = f.desired.model_instances[&301].clone();
+    remote.id = 302;
+    remote.model_id = 202;
+    remote.name = "remote-embedding".into();
+    remote.model_name = "embedding".into();
+    remote.source.0 = "model_scope".into();
+    remote.model_scope_model_id = Some("BAAI/bge-small-zh-v1.5".into());
+    remote.local_path = None;
+    remote.resolved_path = None;
+    remote.download_progress = Some(37.0);
+    remote.port = Some(40_001);
+    remote.ports = Some(vec![40_001]);
+    for state in ["downloading", "error"] {
+        remote.state.0 = state.into();
+        f.desired.model_instances.insert(302, remote.clone());
+        let results = f.coordinator.reconcile_snapshot(&f.desired).await;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].instance_id, 301);
+        assert!(matches!(
+            results[0].outcome,
+            ManagedRuntimeOutcome::Noop { .. }
+        ));
+        assert_eq!(f.registry.route(301).unwrap().as_ref(), Some(&route));
+        assert!(f.registry.route(302).unwrap().is_none());
+    }
+    assert_eq!(f.api.state.lock().unwrap().updates.len(), 1);
+    let runtime = f.runtime.state.lock().unwrap();
+    assert_eq!((runtime.starts, runtime.stops, runtime.removes), (1, 0, 0));
+}
+
+#[tokio::test]
+async fn corruption_after_publication_withdraws_the_route_without_destroying_the_workload() {
+    let (mut f, path) = remote(true).await;
+    f.start_and_promote().await;
+    let artifact = path.join("model.bin");
+    let replacement = path.join("replacement");
+    fs::write(&replacement, b"bad").unwrap();
+    fs::rename(replacement, &artifact).unwrap();
+    assert!(matches!(
+        f.create().await,
+        ManagedRuntimeOutcome::Failed { .. }
+    ));
+    assert!(f.registry.route(301).unwrap().is_none());
+    assert_eq!(fs::read(artifact).unwrap(), b"bad");
+    assert_eq!(f.api.state.lock().unwrap().updates.len(), 1);
+    let runtime = f.runtime.state.lock().unwrap();
+    assert_eq!((runtime.starts, runtime.stops, runtime.removes), (1, 0, 0));
+}

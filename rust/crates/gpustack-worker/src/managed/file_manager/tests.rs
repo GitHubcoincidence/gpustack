@@ -29,6 +29,8 @@ use super::{
     *,
 };
 
+mod reliability;
+
 fn file(id: i64, repo: &str) -> ModelFilePublic {
     serde_json::from_value(serde_json::json!({
         "id":id, "created_at":"2026-12-22T00:00:00Z", "updated_at":"now",
@@ -45,6 +47,9 @@ struct Server {
     writes: Mutex<Vec<(i64, ModelFileUpdate)>>,
     reads: AtomicUsize,
     reject: AtomicUsize,
+    highest_read_id: AtomicUsize,
+    reply_change: Mutex<Option<&'static str>>,
+    reset_on_ready: std::sync::atomic::AtomicBool,
 }
 
 impl Server {
@@ -89,6 +94,7 @@ impl ManagedApi for Server {
         id: i64,
     ) -> Result<ModelFilePublic, ClientError> {
         self.reads.fetch_add(1, SeqCst);
+        self.highest_read_id.fetch_max(id as usize, SeqCst);
         self.records
             .lock()
             .unwrap()
@@ -112,6 +118,17 @@ impl ManagedApi for Server {
         let record = records.get_mut(&id).unwrap();
         assert_eq!(record.worker_id, Some(worker));
         assert_eq!(update.model_scope_model_id, record.model_scope_model_id);
+        // Simulate a reset committed after the last GET but before the conditional PUT.
+        if update.state.0 == "ready" && self.reset_on_ready.swap(false, SeqCst) {
+            record.download_attempt = Some(record.download_attempt.unwrap() + 1);
+            record.download_progress = Some(0.0);
+            return Err(ClientError::Api {
+                status: 409,
+                code: 409,
+                reason: "Conflict".into(),
+                message: "stale attempt".into(),
+            });
+        }
         assert_eq!(update.download_attempt, record.download_attempt);
         assert_eq!(record.state.0, "downloading");
         self.writes.lock().unwrap().push((id, update.clone()));
@@ -120,9 +137,26 @@ impl ManagedApi for Server {
         record.size = update.size;
         record.state_message = update.state_message.clone();
         record.resolved_paths = update.resolved_paths.clone();
-        Ok(record.clone())
+        let mut reply = record.clone();
+        match self.reply_change.lock().unwrap().take() {
+            Some("destination") => reply.local_dir = Some("/other".into()),
+            Some("file") => reply.model_scope_file_path = Some("file".into()),
+            Some("revision") => {
+                reply.extensions.insert("revision".into(), "other".into());
+            }
+            Some("attempt") => reply.download_attempt = Some(1),
+            Some("cleanup") => reply.cleanup_on_delete = Some(true),
+            Some("owner") => reply.owner_principal_id = Some(2),
+            None => (),
+            Some(_) => unreachable!(),
+        }
+        Ok(reply)
     }
 }
+
+// Model offsets above 4 GiB without allocating weight files in the test process.
+const BYTE_UNIT: u64 = 123_456_789;
+const SNAPSHOT_BYTES: u64 = 100 * BYTE_UNIT;
 
 struct Backend {
     resolves: AtomicUsize,
@@ -168,8 +202,8 @@ impl Hub for Arc<Backend> {
         for (path, offset) in [("a", 25), ("a", 25), ("b", 12), ("a", 0), ("a", 25)] {
             meter.report(Progress {
                 path,
-                offset,
-                total_bytes: 100,
+                offset: offset * BYTE_UNIT,
+                total_bytes: SNAPSHOT_BYTES,
             });
         }
         self.permits.acquire().await.unwrap().forget();
@@ -180,7 +214,7 @@ impl Hub for Arc<Backend> {
         fs::create_dir_all(&directory)?;
         Ok(Published {
             directory,
-            size: 100,
+            size: SNAPSHOT_BYTES,
             files: 2,
             reused: false,
         })
@@ -306,7 +340,7 @@ async fn replay_and_byte_progress_use_one_transfer_and_one_publication() {
     assert!(matches!(
         running.next().await.outcome,
         ManagedOutcome::ModelFileReady {
-            size: 100,
+            size: SNAPSHOT_BYTES,
             path_count: 1
         }
     ));
@@ -318,6 +352,9 @@ async fn replay_and_byte_progress_use_one_transfer_and_one_publication() {
     assert!(writes[0].1.resolved_paths.is_empty());
     assert_eq!(writes[1].1.download_progress, Some(100.0));
     assert_eq!(writes[1].1.cleanup_on_delete, Some(false));
+    let encoded = serde_json::to_vec(&writes[1].1).unwrap();
+    let decoded: ModelFileUpdate = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(decoded.size, Some(12_345_678_900));
     assert!(PathBuf::from(&writes[1].1.resolved_paths[0]).is_dir());
 }
 
@@ -638,7 +675,7 @@ async fn unsupported_source_or_ambiguous_identity_never_enters_the_download_pool
     assert_eq!(running.next().await.target, ManagedTarget::ModelFile(10));
     running.shutdown().await;
     assert_eq!(f.backend.resolves.load(SeqCst), 1);
-    assert_eq!(f.server.reads.load(SeqCst), 3);
+    assert_eq!(f.server.reads.load(SeqCst), 4);
 }
 
 #[tokio::test]
