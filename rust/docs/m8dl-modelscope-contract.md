@@ -2,11 +2,13 @@
 
 2026-12-21 · D444–D449 确认架构、CLI 使用方式、自动复用、三态文件、默认保留磁盘、
 内部固定版本及六阶段计划。示例名称、编号均为占位值。
-2026-12-22 · [独立预下载 CLI](cli-design.md#m8dl-cli) 已完成离线验证，106 仍缺集合 POST。
-2026-12-23 · [直接部署](cli-design.md#m8dl-deploy)的 CLI 和 Worker 已完成离线验证。
-[证据与限制](execution-log.md#m8dl5-verification)区分模拟流程和待联调项。条件取消仍未开放。
+
+2026-12-25 · 106 已支持[独立预下载](cli-design.md#m8dl-cli)，见[BGE 实测](execution-log.md#m8dl4-106-bge)。
+[直接部署](cli-design.md#m8dl-deploy)已分别验证[生成推理](execution-log.md#m8dl5-90-qwen)
+和[向量推理与文件复用](execution-log.md#m8dl5-243-bge)。
+[DL.6 离线回归](execution-log.md#m8dl6-offline-reliability)涵盖排队改派、续传和失败隔离。
+同 ID 重试、并发写入与授权仍有待联调项，条件取消暂未开放。
 对接时请使用[给 Rust Server 开发者的完整需求](m8dl-rust-server-requirements.md)。
-接口并发控制、扩展字段与具体错误响应仍需双方确认，当前没有真实部署验收结果。
 
 ## 1. 已确认的设计边界
 
@@ -22,7 +24,7 @@
 | gpustack-model-hub | 纯 Rust 库，解析仓库版本和清单，支持流式传输、断点续传、重试与校验。库不依赖 GPUStack 资源 ID、Docker 或 GPU。 |
 | 运行时 | 复用 Docker 和 vLLM。实例获得已验证的本地路径后才能挂载和启动，健康检查通过后上报运行状态。 |
 
-## 2. 兼容基线和 106 现状
+## 2. 兼容基线和 106 的初始观察
 
 Python 参照固定为 GPUStack [v2.2.3](https://github.com/gpustack/gpustack/tree/1cfcbbff02aacdb51f0a390378dd7bcddd9bf365/gpustack)。
 
@@ -135,12 +137,13 @@ CLI 仅提交一次 `POST /v2/models`。在已有部署请求中保留集群、W
 - Server 的文件 ID 标识资源，来源索引用于匹配，Worker 的缓存命中还要核验归属、仓库、commit、
   清单与磁盘内容。commit 标识快照，逐文件 SHA-256 校验内容。只在受控目录内写入，
   拒绝越界、符号链接逃逸和覆盖无归属内容。临时与正式目录放在同一文件系统，完整后原子发布。
-- `model file list --worker ...` 和 `get <id>` 继续查询。建议新增 `status <id>` 展示进度，
-  `retry <id>` 对 error 调用 reset。重试文件不承诺重启已经进入 error 的实例。
-- `cancel <id>` 仅用于无引用的预下载，删除元数据时显式 `cleanup=false`。Server 原子检查
+- `model file list --worker ...` 和 `get <id>` 用于查询。`status <id>` 展示进度，支持 `--wait`。
+  `retry <id>` 对 error 文件调用 reset，依赖 [Server 迁移](rust-server-model-file-reset-migration.md)。
+  文件重试不负责重启已经进入 error 的实例。
+- `cancel <id>` 暂未开放。设计上仅用于无引用的预下载，删除元数据时显式 `cleanup=false`。Server 原子检查
   状态与引用，仍有关联实例时返回冲突。取消后原 ID 不再用于重试。共享下载只有在最后一个有效
   消费者退出后才能停。保留 downloading、ready、error 三种文件状态。
-- `model file delete` 默认保留磁盘内容。`local_path` 不允许物理清理。现有 Worker 的
+- `model file delete` 当前只允许删除本地文件元数据，保留磁盘内容。`local_path` 不允许物理清理。现有 Worker 的
   [删除事件处理](../crates/gpustack-worker/src/control.rs)仅移除 ID。快照中缺少记录不能证明
   已获清盘授权。远程物理清理需定义可追溯的删除意图、引用检查、所有权验证与完成回执。
   在此之前禁止凭记录消失删盘。自定义 `--local-dir` 和独立下载日志查询也需单独确认。

@@ -11640,3 +11640,44 @@
   144/145.json、两组 HTTP 状态、transfer.trace、transport.json、before/after.ids 和 release.log。
   目录均为 0700。下一次实际窗口复核新程序首个 running 事件后的即时推理、删除时的协调、
   A04 完整冷启动和受控 37% 事件。DL.6 及重试迁移问题继续分项记录。
+
+<a id="m8dl6-offline-reliability"></a>
+### 2026-12-25 M8-DL.6 · 下载排队、重试和故障隔离的离线回归
+
+- 状态 `m8dl6_offline_reliability_verified`。90 上以 `8a5d922bf1ced53cbcd17a465309016a2da69409`
+  为基线，Rust 1.99.1，修复提交 `ab12afe89206d32a34fb5df86319e4dcf6740204`。
+  Cargo.lock SHA-256 为 `57e49bf92b3057286c3015e112d870b77062388b1c0b7ae6d98258ae471d4f5c`。
+  使用模拟的 Server、仓库响应和容器运行时，文件操作使用临时目录。没有调用真实模型接口、
+  访问 GPU 或变更服务。沿用 D444–D449 的公开整仓、统一 Worker 和保留磁盘约定。
+- 复现一。占满 2 个名额，第三项首次 GET 后被改派，不投递此次 Watch。释放名额后，
+  没有固定版本时出现第 3 次解析，已固定版本时出现第 3 次传输，均应只有 2 次。
+  [协调器](../crates/gpustack-worker/src/managed/file_manager/remote.rs)现在在拿到名额后先重读任务，
+  授权失效则不解析、不下载、不写回。新任务从版本解析到传输使用同一名额。
+  同一作用域内仓库、提交和清单完全相同的已固定任务可在满载时加入已有传输，仍需复查授权。
+- 复现二。模拟 PUT 返回不一致的 local_dir，原实现仍报告 ModelFileReady。现在重新解析响应中的
+  任务身份并比对完整 ModelFileUpdate。目录、单文件限定、版本、重试次数、清理策略或归属异常时，
+  本轮均不确认成功。响应校验不能撤销 Server 已提交的写入，最终 GET 后发生重置仍需 Server 原子拒绝。
+- [文件任务用例](../crates/gpustack-worker/src/managed/file_manager/tests/reliability.rs)还覆盖共享发起方退出、
+  不同提交分离、任务重置、删除后重建、远程摘要错误与本地文件隔离，以及旧 ready 被模拟 409 拒绝后
+  从全量同步恢复。已有进度用例改用 12,345,678,900 字节的模拟总量，验证 37% 和 JSON 往返精度。
+  这两项没有验证 Server 对大文件的持久化或实例在指定进度下的实际关联。
+- [Hub 用例](../crates/gpustack-model-hub/src/tests.rs)预置已完成的 3 字节文件。另一个 6 字节文件
+  收到 2 字节后断流，接着两次 503，重试耗尽时没有发布目录。新客户端从固定版本记录和原断点恢复，
+  仅发一次 `Range: bytes=2-`，收到 206 后补齐 4 字节，最终校验并发布 9 字节。
+  [实例用例](../crates/gpustack-worker/src/managed/reconciler/tests/modelscope.rs)验证远端失败时
+  本地路由不变、远端无路由。另将已发布权重替换为同长度错误内容，复核失败时撤回对应路由，
+  不覆盖文件。两例的模拟运行时均共启动 1 次、停止 0 次、删除 0 次。
+- 90 的 `rust/` 下运行 `cargo test --offline --locked --workspace`，基线 380 项，修复后 391 项。
+  追加 `--all-targets --all-features` 共 397 项通过。提交后两套复跑均无失败或忽略。
+  `cargo test --offline --locked -q -p gpustack-worker --lib tests::reliability`
+  连续 20 轮各 8 项通过。格式检查、全目标全特性 Clippy 拒绝警告和 git diff --check 均通过。
+  90 的 make lint 因缺少 uv 失败。Windows 独立工作树使用 pre-commit 4.7.0 检查本次 10 个文件，
+  适用的文件尾检查通过。全仓检查仍报既有文件尾、flake8 与 ShellCheck 问题，基线与本轮的
+  完整输出相同，SHA-256 为 `629bb66f770ba6f73de6a800e3c37213bcbe8e73ba39444ceea23727b7545f03`。
+- 证据位于 90 的 `~/.local/state/gpustack-rust-worker/evidence/m8dl6-offline-1225a/`。
+  baseline.txt、baseline.log、red.log、red-pinned.log、repeated.log 和 make-lint.log 保留基线、
+  失败和重复测试记录。`committed/` 下的 source.txt、fmt.log、clippy.log、test-regular.log 和
+  test-all.log 对应修复提交的复核。Windows 检查日志位于 `%TEMP%/m8dl6-1225a/`。
+- 停在 [DL.6 离线验证](implementation-plan.md)。先复核 106 的 download_attempt 迁移能否支持
+  同 ID 重试。2026-12-24 观察到的 409 尚未在本轮重测。跨租户可见性、在用删除、迟到写入和
+  重启仍需端到端证据。保持条件取消关闭。后续 GPU 窗口再测首个 running 后即时推理和本地负载共存。
