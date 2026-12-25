@@ -11573,3 +11573,70 @@
   pre-commit 检查本次 Rust 变更通过，全仓仍有原有 M8 脚本的文件尾、flake8 与 ShellCheck 问题。
 - A01 顺序去重通过。A02 和 A08 仅覆盖上述场景。未测大文件、跨租户拒绝、并发去重、
   同 ID 成功重试、迟到写入和在用删除。A05/A06、远程向量推理和 DL.6 仍待验证。
+
+<a id="m8dl5-243-bge"></a>
+### 2026-12-25 M8-DL.5 · 243 上的下载中部署、缓存复用和向量推理
+
+- 状态 `m8dl5_bge_join_reuse_verified_route_fix_offline`。用户指定 243 的 GPU0，
+  允许把 Model 45 临时缩到 0 再恢复到 1。90 只用于源码和离线测试。106 运行 Rust Server，
+  /version 自报 v2.2.3、cadc745。90、106 工作树基线 e6b9be1d。106 CLI 和复制到 243 的
+  临时 Worker 均自报 0766426dd8fb，SHA-256
+  `315f6e03d265030ba99774fcaf432bf763bed857e0d0ba2ce32649f8363bb268`。
+  原 Worker 24 保持原进程和版本，未写 243 源码。独立数据目录，统一 worker run 注册
+  m8dl5-243-1225a 为 Worker 434，24150/24151，eno1，Cluster 1、owner 1。
+- 前置检查。243 的 RTX 5090 显存 41 MiB，无计算进程。实例 143 处于 scheduled，
+  已分配至 24 的 GPU0。在 106 记录 Model 45 的非动态配置摘要及全量可见资源 ID。
+  106 和 243 先设用户级定时恢复，再单独 PUT replicas=0，确认原实例消失后启动临时 Worker。
+  模型、实例和指定 Worker 文件的三条 Watch 均先返回 200。推理使用 106 的 CLI 和 Server。
+- 固定输入。BAAI/bge-small-zh-v1.5，提交 `02ed473a14d4a4b3b9a61399080c77ccb485820b`。
+  两轮 manifest SHA-256 均为 `a16a3c36b86886f890667ad716c2f78c67a43050c5af716ff565b31201928af2`，
+  与前一日独立上游清单一致。包括嵌套目录的 14 个文件逐个核对路径、大小、SHA-256，共 192,250,194 字节。
+  两次均指定 `quay.io/gpustack/runner@sha256:f9c58b163ec7eb537404c7d268f3d96e101cbf19e05acb8df6b7637f9e64c3af`，
+  vLLM 0.25.1、GPU0、TP 1、embedding、pooling、长度 512、显存比例 0.1、auto 和 eager。
+- A05 的真实进度场景。10:24:05.937 UTC+8 独立预下载产生 ModelFile 42。文件 Watch 为
+  0 → 40 → 48 → 57 → 99 → 100，约 12.12 秒后 ready。CLI 在 40% 事件后立即发起部署，
+  10:24:11.046 创建 Model 46，当时最近一次进度为 48%。实例 144 从 pending 经 analyzing、
+  scheduled、initializing 到 downloading，首次进度 99%，与当时的文件一致。随后文件 ready，
+  实例取得相同的唯一目录并以 100% 进入 starting，10:25:42.179 running。
+  model deploy --wait 耗时 93.60 秒，退出 0。未命中指定的 37%，未验证多个关联实例同时更新。
+- A06。通过 Server 删除 46，确认实例 144 和容器 5d605f91962d 已清理，GPU 无计算进程。
+  保留 ready 文件 42。10:27:12 发起新部署，Model 47、实例 145 从 pending 经 analyzing、
+  scheduled、initializing 直接到 starting，10:28:42.201 running。等待 90.15 秒，退出 0。
+  第二轮没有新文件事件。文件单项 GET、列表及两轮记录的 ID、更新时间、次数 0 和目录均一致。
+  实例响应没有直接的文件 ID，依据分配范围、唯一文件记录、事件和相同目录交叉核验，未查询数据库。
+- 两个容器按顺序运行，第二个为 0e627b6c3f30。按临时 Worker UUID 各查得唯一容器，设备仅为
+  GPU0 的 UUID。容器内外模型绝对路径相同且只读，14 个文件的 inode 和 mtime 均未变化。
+  对临时 Worker 及其子进程记录 connect、close 和原始读调用返回值，不采集请求或响应正文。
+  按连接到 443 的描述符汇总，首轮 7 个连接，读取 192,635,988 字节，含 TLS 和协议开销。
+  第二轮部署前至推理后为 0 个新连接、0 字节。该计量仅覆盖被跟踪进程，不代表整机网络流量。
+- A12 的向量分支。两轮均在首次查询 inference models 时看见目标。通过 106 调用
+  inference embeddings，各执行两条文本的 float 批请求和第一条文本的 Base64 请求。
+  4 次 CLI 调用均首次成功，vLLM 日志均为 POST /v1/embeddings 200。两条向量不同且各 512 维，
+  全部为有限值。Base64 解码 2,048 字节，按小端 float32 比较最大绝对差约 1.39e-17。
+  两轮同批浮点向量最大绝对差 0。两次首批推理分别用时 14.31、14.30 秒。
+- 恢复。删除 47，等容器清理和显卡释放后停止测试服务，再删除文件 42 元数据
+  （cleanup=false）和临时 Worker。两组模型和实例、文件及 Worker 按 ID 回读均为 404。
+  另行逐文件核验并释放本次隔离下载、测试 Worker token 和临时程序。两台机器的恢复任务已撤销。
+  106 的 6 个 Worker、12 个模型、20 个文件 ID 集合不变。原实例 133 仍在 431 running。
+  Model 45 的配置摘要一致，副本数已恢复为 1，实例 143 由 146 替代，仍在 24 的 GPU0 scheduled，
+  未声称已提供推理。原 Worker PID 963513 和启动时间不变，readyz 200，106 healthz 200。
+  243 回到 41 MiB，临时端口已释放。整机 Docker 清单前后 193 和 192 条，减少两个旧 ID，
+  新增一个 Kubernetes 容器，未能核实两个旧 ID 的来源。仅操作两个带本次身份的推理容器。
+- 复核。两轮首次进入 running 附近各出现一次 ModelScope assignment changed during refresh。
+  删除 144 时实例读取另见 404，随后正常删除容器。未把单次 404 作为容器删除授权。
+  90 上用旧 starting 快照重放已完成 running 写回的实例，复现同一报错且原路由变为 None。
+  生产 /readyz 使用协调完成信号，不能证明某一实例仍有路由。此竞态可导致推理 404，
+  无法单凭这次结果确认此前 Qwen 首次 404 的唯一原因。
+- 修复 `7ee3f04cc68344714144667bc970dc5367c5bbfd` 只做离线验证。存在路由时先查最新实例，
+  仅匹配原分配且 running 时进入常规运行检查。重放、临时读取失败、重新分配和丢失文件关联
+  由 3 个新增用例覆盖。90 上常规工作区 380 项、所有目标和特性 386 项通过，fmt、Clippy
+  -D warnings 和 git diff --check 通过。90 上 make lint 缺 uv，本机独立工作树本次 Rust 文件
+  pre-commit 通过，全仓仍有原有脚本文件尾、flake8 和 ShellCheck 问题。
+- 证据。106 与 90 使用各自的 `~/.local/state/gpustack-rust-worker/evidence/m8dl5-243-1225a/`。
+  106 保留 before/after.json、config45.json、restored45.json、post-instances.json、三组 jsonl、
+  a05/a06.log、check05/06.log、推理结果、http.log 和 cleanup.log。90 保留 red-route.log、
+  green-final.log、test-regular/test-all.log、clippy.log 和 make-lint.log。243 的隔离目录
+  `~/.local/state/gpustack-rust-worker/m8dl5-243-1225a/` 保留 worker.log、manifest.json、
+  144/145.json、两组 HTTP 状态、transfer.trace、transport.json、before/after.ids 和 release.log。
+  目录均为 0700。下一次实际窗口复核新程序首个 running 事件后的即时推理、删除时的协调、
+  A04 完整冷启动和受控 37% 事件。DL.6 及重试迁移问题继续分项记录。

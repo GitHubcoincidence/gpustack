@@ -48,13 +48,14 @@ Worker 源码基线为 `b91adbca`，该提交不能标识独立运行的 Rust Se
 文件读写 schema 未声明 `local_dir`、`cleanup_on_delete` 或 `revision`。字段缺失仅为文档观察。
 历史[过滤与删除问题](rust-server-model-file-cleanup-issue.md)用于选择回归用例，当前方法表已有变化。
 
-设计基线中 Worker 侧有三处本地来源限制。扩展时应按来源分别校验必填字段，保留原有防护。
+以上描述保留设计基线。当前实现及分项联调结果见[实施计划](implementation-plan.md)和
+[下载中部署与复用记录](execution-log.md#m8dl5-243-bge)。
 
-| 位置 | 需要调整的行为 |
+| 位置 | 当前实现 |
 |---|---|
-| [CLI](../crates/gpustack-cli/src/managed.rs) 和 [Client](../crates/gpustack-client/src/types.rs) | DL.3–4 已支持远程文件更新与预下载请求。DL.5 仍需扩展部署和实例更新，完整保留来源字段。 |
-| [实例协调器](../crates/gpustack-worker/src/managed/coordinator.rs) | 当前在准备文件之前就会跳过远程实例。允许受支持的远程实例初始化，防止 Server 与 Worker 互相等待。 |
-| [运行时规划器](../crates/gpustack-worker/src/managed/runtime.rs) | 对远程来源同时核对 Model 与实例的仓库标识、已发布版本和目录归属。仅比较两个空 local_path 无法证明来源一致。 |
+| [CLI](../crates/gpustack-cli/src/managed.rs) 和 [Client](../crates/gpustack-client/src/types.rs) | 支持独立预下载和远程部署，实例更新保留来源字段。 |
+| [实例协调器](../crates/gpustack-worker/src/managed/coordinator.rs) | 校验来源和调度输入，分配端口并推进到 initializing，由 Server 负责关联和同步文件状态。 |
+| [运行时规划器](../crates/gpustack-worker/src/managed/runtime.rs) | 对远程来源核对 Model 与实例的仓库标识，要求通过唯一文件、固定版本和目录归属校验。 |
 
 ## 3. 两个 CLI 入口
 
