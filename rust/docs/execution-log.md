@@ -11745,3 +11745,52 @@
   90 的 `m8dl6-106-1228a/` 保留 red、green、regular、all、clippy、fmt 和 make-lint 日志。
 - 下一步见[实施计划](implementation-plan.md)。同 ID 重试不再受本次 409 阻塞。跨租户、在用删除、
   并发条件操作和真实断网仍未完整验收，不开放条件取消。未切换常驻 Worker 或修改 Server。
+
+<a id="m8dl6-reference-protection"></a>
+### 2026-12-28 M8-DL.6 · 106 的并发关联、共享进度与在用删除保护
+
+- 状态 `m8dl6_reference_protection_verified`。90 与 106 源码 `0cff1ca6060516bb3c7cbbc0bb023061b3d52a4b`。
+  Rust CLI 自报 `137e0c3d463b`，其后只有文档改动。二进制 SHA-256 为
+  `fd1af4e502dd20f470e29680f9db2a57f033982496550029eaa5fb939fa4a7d5`。
+  106 Rust Server 18091 自报 v2.2.3、cadc745，PID 4151955。
+- 为隔离竞态，新建非默认 Docker Cluster 15 与模拟 Worker 438，均属于主体 1。
+  用两张模拟 CUDA 设备约束调度。启动临时心跳、四路 Watch 和定时清理后，真实 CLI 提交
+  `model deploy`，调度由 Server 完成。实例 scheduled 后用该 Worker 身份按 Rust 更新结构
+  复查分配、填入端口并上报 initializing。进度受控，没有启动生产 Worker、vLLM 或 GPU 任务。
+  模型采用 BAAI/bge-small-zh-v1.5、embedding、pooling、TP 1。未执行模型仓库中的远程代码。
+- Model 50 的实例 150 已 scheduled，尚无文件。把独立预下载 POST 与该实例的 initializing PUT
+  同时发出，两请求耗时区间重叠 451.68 ms，均返回 200。两路文件 Watch 只记录一次文件 51 创建。
+  这是文件创建和部署内部关联的并发，Model POST 本身先完成。客户端时序无法证明数据库事务重叠。
+- 上报 37% 后，Model 51 的实例 151 加入同一仓库，其第一个 downloading 事件即为 37%。
+  150 和 151 都收到 62%。用 106 编译的 gpustack-model-hub 在独立目录下载真实权重，
+  固定提交 `02ed473a14d4a4b3b9a61399080c77ccb485820b`，清单 SHA-256 为
+  `a16a3c36b86886f890667ad716c2f78c67a43050c5af716ff565b31201928af2`。
+  逐文件校验 14/14，192,250,194 字节，热复用无传输回调。上报 ready 后两个实例均收到
+  100%、同一绝对目录并进入 starting。未声称在此轮达到 running。
+- 用运维身份执行 `DELETE /v2/model-files/{id}?cleanup=false`。文件 51 在下载中有两个引用、
+  就绪后有两个引用、删除 Model 50 只剩一个引用时均返回 409 Conflict，消息为
+  `Model file is still in use.`。逐次复核文件和实例未变。删除 Model 51 并确认实例消失后，
+  文件元数据可删，单项 404，磁盘 14/14 仍匹配。跨资源类型同号的 Model 51 与 ModelFile 51 独立核验。
+- 文件 52 的删除与实例 152 初始化请求重叠 373.50 ms。关联成功、删除返回 409，
+  实例继承 37% 并继续到 68%。上报 error 后实例同步 error、进度 68%、无路径。
+  下载中与失败后删除均返回 409。移除 Model 52 后文件仍在，随即单独删除成功。
+- 反向时序。文件 53 在实例 153 关联前被删，控制器新建 54。临时脚本错误假定成功 DELETE
+  返回对象，首次未保留准确的响应时间。只按 Watch 与 GET 记录结果。修正临时脚本，用新模型复测。
+  文件 55 的删除和实例 154 的初始化请求重叠 222.12 ms，均返回 200。两路 Watch 先见 55 删除，
+  后见 56 从 0% 创建，原 37% 未继承。CLI 重复预下载得到 56 且更新时间未变。
+  54、56 后续都同步至 64%，在用删除均被拒绝。只验证这两种可观察顺序，不推断所有并发顺序。
+- 临时工具首次解析部署响应时把嵌套 model 当作顶层字段。经精确选择器、ID 和事件确认已创建
+  Model 50，未重发。首次 ready 后工具仍要求空路径，修正为验证实际目录后沿用原任务。
+  上述问题只涉及取证脚本，本轮没有修改产品代码或引入依赖。
+- 恢复。5 个模型 50–54、5 个实例 150–154、6 个文件 51–56、Worker 438 与 Cluster 15
+  逐一 GET 均为 404。运维和 Worker 两路文件各 22 个事件，剔除本地采样时间后完全相同。
+  4 个集群、6 个 Worker、14 个模型、1 个实例、21 个文件、28 个 Docker 容器和 1 个 GPU 计算进程
+  的前后 ID 集合完全一致。原 Worker 17 PID 768509 启动时间不变，4 个健康探测均为 200。
+  核对摘要和归属后仅释放隔离下载和探针程序，撤销定时任务、临时身份及 Watch。
+- 证据在 106 的 `~/.local/state/gpustack-rust-worker/evidence/m8dl6-ref-1228a/`。
+  before/after.json、四路 jsonl、race0、checks、publish、protect、collide、failed、order、
+  probe、manifest、audit、cleanup、release 和 evidence.sha256 对应各项记录。90 同名目录
+  保留源码身份及 make-lint.log。90 缺 uv，仓库 make lint 未完成，另用本机 pre-commit 检查文档。
+- 按[实施计划](implementation-plan.md)进入真实 GPU 回归准备。90 和 243 均有可见同一物理 GPU
+  的 Python Worker。执行前需满足[设备隔离要求](charter.md)并核实停止与恢复范围。
+  在用删除已覆盖，跨租户授权、条件取消、生产推理回归仍单独验收。

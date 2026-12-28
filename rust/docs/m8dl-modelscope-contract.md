@@ -9,7 +9,8 @@
 [DL.6 离线回归](execution-log.md#m8dl6-offline-reliability)涵盖排队改派、续传和失败隔离。
 
 2026-12-28 · [106 真实联调](execution-log.md#m8dl6-106-recovery)验证了同 ID 重试、旧次数写入拒绝、
-并发预下载去重及 Worker 重启续传。跨租户隔离和在用删除仍待验证，条件取消暂未开放。
+并发预下载去重及 Worker 重启续传。[隔离集群联调](execution-log.md#m8dl6-reference-protection)验证了
+共享进度、在用删除保护及删除与新引用的两种先后顺序。跨租户隔离仍待验证，条件取消暂未开放。
 对接时请使用[给 Rust Server 开发者的完整需求](m8dl-rust-server-requirements.md)。
 
 ## 1. 已确认的设计边界
