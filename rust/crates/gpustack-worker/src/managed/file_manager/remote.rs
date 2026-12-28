@@ -98,6 +98,8 @@ fn unavailable() -> ManagedOutcome {
     }
 }
 
+const GENERIC_DOWNLOAD_ERROR: &str = "ModelScope download failed";
+
 fn failure(error: &Error) -> &'static str {
     match error {
         Error::InsufficientSpace => "insufficient disk space for model snapshot",
@@ -106,7 +108,7 @@ fn failure(error: &Error) -> &'static str {
         Error::Cache | Error::Path => "invalid ModelScope cache, pin or path",
         Error::Io(_) => "ModelScope cache I/O failed",
         Error::Repository | Error::Metadata => "invalid ModelScope repository or metadata",
-        _ => "ModelScope download failed",
+        _ => GENERIC_DOWNLOAD_ERROR,
     }
 }
 
@@ -334,9 +336,15 @@ impl<A: ManagedApi> ModelFileManager<A> {
             .update_model_file(&self.worker_token, self.worker_id, job.id, update)
             .await
             .map_err(|_| unavailable())?;
-        if Job::identity(self.worker_id, &result).as_ref() != Some(job)
-            || &ModelFileUpdate::from(&result) != update
+        let mut acknowledged = ModelFileUpdate::from(&result);
+        // The Server can redact a terminal error. Keep our sanitized diagnosis
+        // and require every other field to match, including the attempt.
+        if update.state.0 == "error"
+            && acknowledged.state_message.as_deref() == Some(GENERIC_DOWNLOAD_ERROR)
         {
+            acknowledged.state_message.clone_from(&update.state_message);
+        }
+        if Job::identity(self.worker_id, &result).as_ref() != Some(job) || &acknowledged != update {
             return Err(unavailable());
         }
         Ok(())

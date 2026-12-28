@@ -139,6 +139,15 @@ impl ManagedApi for Server {
         record.resolved_paths = update.resolved_paths.clone();
         let mut reply = record.clone();
         match self.reply_change.lock().unwrap().take() {
+            Some("redacted") => reply.state_message = Some("ModelScope download failed".into()),
+            Some("redacted_wrong_attempt") => {
+                reply.state_message = Some("ModelScope download failed".into());
+                reply.download_attempt = Some(3);
+            }
+            Some("empty_message") => reply.state_message = None,
+            Some("untrusted_message") => {
+                reply.state_message = Some("private server details".into())
+            }
             Some("destination") => reply.local_dir = Some("/other".into()),
             Some("file") => reply.model_scope_file_path = Some("file".into()),
             Some("revision") => {

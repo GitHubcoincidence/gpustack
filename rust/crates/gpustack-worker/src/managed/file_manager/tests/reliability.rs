@@ -59,6 +59,7 @@ async fn mismatched_put_response_never_confirms_a_publication() {
         "attempt",
         "cleanup",
         "owner",
+        "redacted",
     ] {
         let f = Fixture::new(vec![file(1, "org/model")]);
         f.server.change(1, |r| {
@@ -289,4 +290,44 @@ async fn rejected_late_ready_waits_for_full_sync_and_reuses_the_pin() {
     let mut ready = writes.iter().filter(|(_, u)| u.state.0 == "ready");
     assert_eq!(ready.next().unwrap().1.download_attempt, Some(1));
     assert!(ready.next().is_none());
+}
+
+#[tokio::test]
+async fn redacted_error_acknowledgement_keeps_the_workers_safe_diagnosis() {
+    let f = Fixture::new(vec![file(1, "org/model")]);
+    *f.backend.error.lock().unwrap() = Some(Error::Cache);
+    *f.server.reply_change.lock().unwrap() = Some("redacted");
+    let mut running = f.start(f.server.snapshot());
+    f.release(1);
+    let event = running.next().await;
+    running.shutdown().await;
+    let ManagedOutcome::ModelFileErrored { message } = event.outcome else {
+        panic!("expected a confirmed file error, got {:?}", event.outcome);
+    };
+    assert_eq!(message, "invalid ModelScope cache, pin or path");
+    let writes = f.server.writes.lock().unwrap();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].1.state_message.as_ref(), Some(&message));
+}
+
+#[tokio::test]
+async fn redacted_error_does_not_excuse_changed_attempts_or_arbitrary_messages() {
+    for change in [
+        "redacted_wrong_attempt",
+        "empty_message",
+        "untrusted_message",
+    ] {
+        let f = Fixture::new(vec![file(1, "org/model")]);
+        f.server.change(1, |r| r.download_attempt = Some(2));
+        *f.backend.error.lock().unwrap() = Some(Error::Cache);
+        *f.server.reply_change.lock().unwrap() = Some(change);
+        let mut running = f.start(f.server.snapshot());
+        f.release(1);
+        let event = running.next().await;
+        running.shutdown().await;
+        let ManagedOutcome::Failed { message } = event.outcome else {
+            panic!("unexpected acknowledgement for {change}");
+        };
+        assert!(!message.contains("private server details"));
+    }
 }
