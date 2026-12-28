@@ -11681,3 +11681,67 @@
 - 停在 [DL.6 离线验证](implementation-plan.md)。先复核 106 的 download_attempt 迁移能否支持
   同 ID 重试。2026-12-24 观察到的 409 尚未在本轮重测。跨租户可见性、在用删除、迟到写入和
   重启仍需端到端证据。保持条件取消关闭。后续 GPU 窗口再测首个 running 后即时推理和本地负载共存。
+
+<a id="m8dl6-106-recovery"></a>
+### 2026-12-28 M8-DL.6 · 106 的真实预下载故障、重启续传与同 ID 重试
+
+- 状态 `m8dl6_106_retry_and_worker_resume_verified`。用 106 环回地址 18091 的 Rust Server、
+  运维 Context 和 3 个临时维护 Worker 验证公开整仓预下载。时间为 UTC+8。临时身份、服务、
+  缓存、端口和定时恢复均独立。注册时维护标志为真，空设备清单，注册响应短暂为 ready。
+  等两种身份均读到 maintenance 后才运行标准 worker run。仅探测设备，无推理和 GPU 分配。
+- Rust 1.99.1，离线锁定构建。首次为 `cbf4c3e7f5a7baa32f736adbafd861fcf7341f6b`，
+  二进制 SHA-256 为 `74674b7c1b25aada7276f851139275e433711063e3e8cc6d04a09ffe4dbee5de`。
+  BAAI/bge-small-zh-v1.5 的上游提交为 `02ed473a14d4a4b3b9a61399080c77ccb485820b`。
+  发布清单 SHA-256 为 `a16a3c36b86886f890667ad716c2f78c67a43050c5af716ff565b31201928af2`。
+  文件 45、46、47、48、49 分别核验目录、大小及全部 14 个文件的 SHA-256，均为 192,250,194 字节。
+- 09:30 Worker 435 的文件 44。仅在隔离空目录用普通空文件占住缓存根，触发真实缓存错误。
+  停止测试 Worker 并移除故障后，retry 仍返回 HTTP 409，提示安装 download_attempt 迁移，
+  原文件完全未变。删除无引用元数据后才提交下一组，文件 45 不计作原 ID 重试。
+- 对 Worker 435 用 4 个并发 POST 提交同仓库预下载，1 次 200、3 次 409 AlreadyExists，
+  只产生文件 45。对同一主机、同一 Cluster 和归属下的 Worker 436 提交相同仓库产生文件 46。
+  目录与权重文件分别独立。删除 46 元数据后，磁盘仍在，45 不变。未执行跨租户或并发部署。
+- 两次中断均只操作临时 Worker。无最终目录，任务记录和清单重启前后摘要一致。
+  通过仅记录系统调用和字节计数的 strace 统计 partial 下逐文件写入，两个大文件均从原偏移继续，
+  未截断。下表是落盘字节，不含 TLS 或 HTTP 开销。没有人为中断主机网络。
+
+| 文件 | 中断时 Server 进度与方式 | 磁盘已有 | 重启后补写 | 两路 Watch 一致的进度序列 |
+|---|---|---:|---:|---|
+| 45 | 0%，终止临时进程 | 32,261,119 | 159,989,075 | 0 → 16 → 31 → 42 → 60 → 69 → 79 → 99 → 100 |
+| 46 | 32%，正常停止服务 | 69,809,737 | 122,440,457 | 0 → 32 → 41 → 56 → 61 → 75 → 89 → 99 → 100 |
+
+- 约 09:38，文件列表和单项 GET 对运维和 Worker 短时返回 500 database error，healthz 仍为
+  200。暂停写入，09:39 复查恢复。未操作 Server 或数据库。文件 47 缓存故障解除后，09:40:56
+  重置成功，次数 0 → 1。Server 自报 v2.2.3、cadc745。系统显示 PID 从 1172533 变为
+  4151955，新进程启动于 09:41:45。重置成功早于新进程启动，迁移状态变动原因未核实。
+  47 的双 Watch 收到重置，随后流结束，重新订阅两路均回放 ready，未获得中间过程的连续事件。
+- 对 47 的新 downloading 发送旧次数的 1% 进度，成功下载后再用旧次数回写同一 ready。
+  两次均为 HTTP 409 Stale download attempt，每次用两种身份读取都确认完整记录不变。
+  这验证了顺序提交时拒绝过期写入，不能证明所有并发交错都受保护。
+- 文件 48 由临时 Worker 身份受控 PUT 37% 和 error，两路 Watch、直接查询确认进度与状态。
+  运维 CLI 重置原 ID 后由真实 Worker 完成下载。两路事件均为次数 0 下 0 → 37 → error 37，
+  次数 1 下 0 → 48 → 65 → 81 → 93 → 99 → 100。没有部署模型，不计作 A05 实例在 37% 加入。
+- 44 和 47 的真实错误已写入 Server，但 Worker 误报授权或写回失败。用 48 的 PUT 逐字段核对，
+  仅 state_message 被统一为 `ModelScope download failed`。90 复现后提交
+  `137e0c3d463b2db4d15ef9fd565bf9fa291572cd`。仅 error 响应允许这一条通用脱敏文本，
+  日志保留本地安全诊断。拒绝错误次数、任意替换消息、缺失消息和 ready 附加错误。
+  10 项可靠性用例、工作区 393 项、全目标全特性 399 项、fmt、Clippy 拒绝警告和差异检查通过。
+  90 的 make lint 缺 uv。Windows 独立工作树用 pre-commit 4.7.0 与 cbf4c3e7 对照。
+- 在 106 重新构建修复版，SHA-256 为 `fd1af4e502dd20f470e29680f9db2a57f033982496550029eaa5fb939fa4a7d5`。
+  Worker 437 对文件 49 复现相同缓存错误，日志为 outcome=error 和 invalid ModelScope cache, pin or path。
+  移除故障后，`model file retry 49 --wait --timeout 160` 耗时 15.62 秒，退出 0。
+  两路连续事件均为次数 0 的 downloading → error，次数 1 的 0 → 18 → 33 → 46 → 58 → 77 →
+  89 → 95 → 99 → 100。原 ID、创建时间、仓库、归属和 Worker 一致，CLI、GET 和列表均为 ready。
+- 恢复。临时 Worker 435–437、ModelFile 44–49 按 ID 均为 404。仅删除无引用测试元数据，
+  cleanup=false，核对归属、清单和文件后独立释放 5 份隔离下载、临时凭据和程序副本。
+  临时服务、端口和定时恢复已撤销。原 Worker 17 PID 768509 及启动时间不变，Server 和
+  原 Worker 四项探测均为 200。6 个 Worker、21 个文件、28 个 Docker 容器和 1 个 GPU 计算进程
+  的 ID 集合保持一致。首轮期间外部新增 Model 49 和实例 149，位于 Worker 22，与测试
+  ModelFile 49 属于不同资源，未操作。修复版复测前后 14 个模型、4 个实例及其他清单完全一致。
+- 证据根目录为各机的 `~/.local/state/gpustack-rust-worker/evidence/`。106 的
+  `m8dl6-106-1228a/` 保留构建、初始快照、reset、concurrent、cut、writes、两路 jsonl、
+  verify 和 after。尾字母 b 的同名目录保留第二次续传、inspect、reset、initial 两路 jsonl、
+  late-downloading、late-ready、msg-error、verify47 和 verify48。尾字母 c 保留修复版构建、
+  failed-worker、final、retry-wait、两路 jsonl、verify 和 after。三组均有 cleanup 和 release。
+  90 的 `m8dl6-106-1228a/` 保留 red、green、regular、all、clippy、fmt 和 make-lint 日志。
+- 下一步见[实施计划](implementation-plan.md)。同 ID 重试不再受本次 409 阻塞。跨租户、在用删除、
+  并发条件操作和真实断网仍未完整验收，不开放条件取消。未切换常驻 Worker 或修改 Server。

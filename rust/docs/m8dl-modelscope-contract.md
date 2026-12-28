@@ -7,7 +7,9 @@
 [直接部署](cli-design.md#m8dl-deploy)已分别验证[生成推理](execution-log.md#m8dl5-90-qwen)
 和[向量推理与文件复用](execution-log.md#m8dl5-243-bge)。
 [DL.6 离线回归](execution-log.md#m8dl6-offline-reliability)涵盖排队改派、续传和失败隔离。
-同 ID 重试、并发写入与授权仍有待联调项，条件取消暂未开放。
+
+2026-12-28 · [106 真实联调](execution-log.md#m8dl6-106-recovery)验证了同 ID 重试、旧次数写入拒绝、
+并发预下载去重及 Worker 重启续传。跨租户隔离和在用删除仍待验证，条件取消暂未开放。
 对接时请使用[给 Rust Server 开发者的完整需求](m8dl-rust-server-requirements.md)。
 
 ## 1. 已确认的设计边界
@@ -126,7 +128,8 @@ CLI 仅提交一次 `POST /v2/models`。在已有部署请求中保留集群、W
    刷新时比对、写回时原样携带、响应中再次核对。重试应递增次数，保留同一任务的快照。
    旧 Server 缺少此字段时省略，本地来源沿用原 PUT。若提供 `generation`，仍独立比对。
    先 GET 后 PUT 无法消除竞态，Server 必须在写入时原子检查归属和次数。
-   [106 重置接口](rust-server-model-file-reset-migration.md)要求数据库迁移，过期写入的实际拒绝仍待验证。
+   [106 重置复测](rust-server-model-file-reset-migration.md)中，次数 1 的 downloading 和 ready
+   均拒绝次数 0 的写入。重置前后分次提交，尚未验证并发事务的所有交错顺序。
 
 ## 5. 版本、取消和磁盘边界
 
