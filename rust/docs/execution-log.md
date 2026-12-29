@@ -11834,3 +11834,35 @@
   validate-config、镜像、端口和原进程检查通过。90 Python Server 中待定实例 53 和 55 只匹配
   离线 Worker 5，106 没有向 90 分配实例。这些是当次只读观察。尚未停服务或使用 GPU。
   正式执行需确认本次维护范围并复查两端分配和 GPU 空闲。90 上 make lint 因缺少 uv 未完成。
+
+<a id="m8dl6-file-snapshot"></a>
+### 2026-12-29 M8-DL.6 · 全量文件快照完整性校验
+
+- 状态 `m8dl6_file_snapshot_guard_verified`。上一轮 106 正常返回完整列表。
+  检查异常响应处理时发现，控制面全量同步与 CLI 普通列表直接使用 items，
+  运行时和重复创建后的查询才检查总数。相同 ID 还会在按 ID 建表时静默覆盖。
+  这项风险由构造响应离线复现，没有证据表明 106 实际丢失了第 101 条记录。
+- 基线 5c916fc3。新增用例先在旧版复现两项失败。客户端接受重复 ID，CLI 对总数 2、
+  实收 1 的响应正常输出。修复提交 `f31fd94b7e6c0201ccb1ea727c2216a6f94654ba`。
+  `ServerClient::list_model_files` 在本地过滤前核对 total 和原始条数，另用集合检测重复 ID。
+  校验失败返回契约错误。已运行的 Worker 沿用全量同步失败处理，保留上次有效快照，
+  CLI 不展示不完整的成功结果。移除两处重复检查。无新增依赖，未修改 API、数据库或命令参数。
+- 正例覆盖 101 条唯一记录、每页元数据仍为 100 的全量响应。反例覆盖重复 ID、
+  total 大于及小于实际长度、CLI 缺项。调整两组旧夹具的总数与唯一 ID，保留跨节点、
+  跨归属的本地二次过滤和敏感字段清理断言。异常校验仅限 ModelFile 全量列表，
+  无法识别服务端同时少报条数和 total 且其余 ID 均唯一的情况。
+- Rust 1.99.1、锁定依赖、离线。90 常规工作区 395 项和全目标全特性 401 项通过，
+  两组均无失败或忽略，fmt、Clippy -D warnings 与 git diff --check 均通过。
+  make lint 因缺 uv 未完成。Windows 独立工作树另用 pre-commit 检查。
+- 106 单独构建同提交的 CLI，以运维身份只读对照 Server。对节点 17、22、24 分别按 ID 和精确名称
+  调用 model file list，4、5、3 条记录的 ID、状态和所属节点全部与原始 HTTP 一致。
+  两台主机均保留原有调试二进制，常驻 Rust Worker 进程可执行文件校验不变。
+- 证据在两台主机的 `~/.local/state/gpustack-rust-worker/evidence/m8dl6-sync-1229a/`。
+  90 包括 red/green-client、red/green-cli、regular、all、clippy、fmt、build 和 make-lint 日志。
+  106 包括 verify.py、verify.log 和 verified.json。两端保留 version.json 和 binaries.sha256。
+  本次准备的 90 worker-test SHA-256 为 `6855ca29c41dca3f927b60f0cd54d2060b41e213c13518e3c1fd1faf65d27160`，
+  106 gpustack-rs 为 `9b76301563cc1c44d9482fcee4cdc213e1d9d2cc2874066e3439288544371008`。
+- GPU 回归改用这两个 f31fd94b 构建。90 的 host.sh 和 106 的 base.py 均已更新路径，
+  仍在各自 `evidence/m8dl6-gpu-1229a/`。原 881ce422 构建只作准备记录。
+  90 新程序已通过配置验证和现场预检。尚未设置本轮维护定时器，未暂停任何服务。
+  开窗前重查两台 Server 分配、进程身份、设备和网络，先准备超时恢复，再进入 BGE 冷启动。
