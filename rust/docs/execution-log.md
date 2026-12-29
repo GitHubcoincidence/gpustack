@@ -11794,3 +11794,43 @@
 - 按[实施计划](implementation-plan.md)进入真实 GPU 回归准备。90 和 243 均有可见同一物理 GPU
   的 Python Worker。执行前需满足[设备隔离要求](charter.md)并核实停止与恢复范围。
   在用删除已覆盖，跨租户授权、条件取消、生产推理回归仍单独验收。
+
+<a id="m8dl6-file-pages"></a>
+### 2026-12-29 M8-DL.6 · 超过 100 条的文件分页与同租户节点隔离
+
+- 状态 `m8dl6_file_pagination_and_worker_scope_verified`。源码与远端均为
+  `881ce422f07dc579cb45d76bd5e95c31aa505384`。106 Rust Server 自报 v2.2.3、cadc745。
+  106 CLI 自报 137e0c3d463b，SHA-256 为 `fd1af4e502dd20f470e29680f9db2a57f033982496550029eaa5fb939fa4a7d5`，
+  至 881ce422 的产品代码一致。本轮只做真实 Server 和 CLI 联调，无产品源码或依赖变动。
+- 在 106 新建非默认 Docker Cluster 16，注册处于维护状态的模拟 Worker 439、440，均为主体 1。
+  用受保护的运维身份创建 102 条测试元数据，分别关联 101 条和 1 条。文件 ID 57–158，
+  其中 58 属于 440。测试仓库名仅用于区分元数据，未启动下载、模型、实例或 GPU 工作负载。
+- 运维身份和两个节点各自的凭据直连 Server。按 worker_id 查询，439 每页 100 条时返回
+  100、1、0，每页 37 条时返回 37、37、27、0，440 均返回 1、0。两种页宽的总数、页数、
+  越界空页、逐项内容和合并 ID 集合与创建结果一致。page=-1 全量回读 101 和 1。
+  用真实 `model file list --worker` 按 ID 与精确名称各查一遍，结果一致。只看 CLI 会受到
+  客户端二次过滤的影响，原始 HTTP 也单独比对。删除各一条后，默认分页总数为 100 和 0。
+- 运维与节点身份分别订阅两个 worker_id，共四条 HTTP Watch。439 回放 101 条，
+  收到文件 158 的 37% 和 57 的 62% 更新、158 删除。440 只收到 58 的初始记录、11% 更新和删除。
+  每个节点的两路事件按类型、文件 ID、节点 ID、进度逐条一致。共 104 和 3 条，未见另一节点的事件。
+- 同集群内 440 身份指定 439 查询，返回 200 空集合和 total=0，单项 GET 57 返回 404。
+  以两个临时节点身份对 57 发送相同的进度 PUT，440 返回 404，运维回读完整对象未变。
+  439 返回 200，进度与运维回读一致。只使用隔离记录。未覆盖跨租户身份、跨节点 reset、
+  删除授权、改派或重连，A09 仍有未验项。
+- 取证修正。临时工具早期将第二节点请求的身份标签记成 operator，旧标签不作身份判据。
+  修正后一次复测写入 64%，断言仍要求 63%，丢弃该次断言结果。单项回读确认 64% 后，
+  使用 finalput.py 完成 65% 对照，见 finalput.log 及标明 worker-440、worker-439 的 http.log。
+- 清理。删除只针对已核对来源、归属、ID 和创建时间的临时对象，文件使用 cleanup=false。
+  102 个文件、2 个 Worker 和 1 个集群逐项 GET 均为 404。移除临时凭据目录，撤销恢复定时器。
+  4 个集群、6 个 Worker、14 个模型、1 个实例、21 个文件、28 个 Docker 容器、1 个 GPU 计算
+  进程的前后 ID 集合一致。原 Worker 17 启动时间不变，Server 和 Worker 的 4 个健康探测均为 200。
+- 证据位于 106 的 `~/.local/state/gpustack-rust-worker/evidence/m8dl6-pages-1229a/`。
+  before/after.json、pages.log、cli-*.json、四路 jsonl、streams.log、access.json、finalput.log、
+  cleanup.log、audit.log 和 evidence.sha256。校验清单的 SHA-256 为
+  `513bef0a1f377604ce949ce40a998dee52e7a3f01d040ff4f520d11ce1279812`。
+- 下一步准备 A04 和首次推理回归。90 使用 Rust 1.99.1 从 881ce422 按锁文件离线构建，
+  独立二进制位于 `~/.local/state/gpustack-rust-worker/evidence/m8dl6-gpu-1229a/worker-test`，
+  SHA-256 为 `f2767d2589d9bc74b813abba6d3f5c5c08bc5783975fae0ee311e245e1dcde16`。
+  validate-config、镜像、端口和原进程检查通过。90 Python Server 中待定实例 53 和 55 只匹配
+  离线 Worker 5，106 没有向 90 分配实例。这些是当次只读观察。尚未停服务或使用 GPU。
+  正式执行需确认本次维护范围并复查两端分配和 GPU 空闲。90 上 make lint 因缺少 uv 未完成。
