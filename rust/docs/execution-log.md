@@ -11866,3 +11866,63 @@
   仍在各自 `evidence/m8dl6-gpu-1229a/`。原 881ce422 构建只作准备记录。
   90 新程序已通过配置验证和现场预检。尚未设置本轮维护定时器，未暂停任何服务。
   开窗前重查两台 Server 分配、进程身份、设备和网络，先准备超时恢复，再进入 BGE 冷启动。
+
+<a id="m8dl6-gpu1-bge"></a>
+### 2026-12-29 M8-DL.6 · 90 GPU1 的 BGE 完整冷启动、缓存复用和首次推理
+
+- 状态 `m8dl6_bge_gpu1_reuse_verified_first_request_503`。A04 冷启动和 A06 的复用行为通过。
+  A12 稳态向量请求通过，首次 running 后经 Server 的两次即时推理均为 503。
+  [给 Server 开发者的说明](rust-server-inference-readiness-gap.md)含时间线、分层对照和复现方法。
+- 预检与变更。原定 GPU0 上出现独立用户会话的 vLLM PID 771397，卡占用 67,133 MiB。
+  首次检查在停止服务前退出。用户明确改用 GPU1。90 和 106 的 HEAD 均为 0358b2e4，
+  产品代码与[已校验的两个 f31fd94b 构建](#m8dl6-file-snapshot)一致。106 Server 18091
+  自报 Rust v2.2.3、cadc745，PID 4151955。90 的 Python Server 实例 53 和 55 仍为未分配的
+  pending，只选离线节点 5。106 无指向原 Worker 22 的实例。
+- 先在 106 安排 15 分钟后删除测试模型并等待 Worker 停止，再在 90 安排 18 分钟后恢复。
+  22:10:27 UTC+8 起挂起原 Rust Worker PID 3664310、停止 Python 容器 68cd9a516eb2。
+  用独立目录、24150 和 24151 端口执行 worker run，注册 Worker 441、Cluster 1。
+  两台 Server 持续运行。GPU1 UUID 为 GPU-b1f89e65-e9c4-26f5-a306-8a520df07708。
+  106 的三个 Watch 均在部署前建立。CLI 显式选择 GPU1，实例索引和 Docker DeviceRequests
+  均核对通过，两个先后运行的容器各仅绑定该 UUID。原 GPU0 进程启动时间未变。
+- 固定 BAAI/bge-small-zh-v1.5、提交 02ed473a14d4a4b3b9a61399080c77ccb485820b，
+  vLLM 0.25.1、TP 1、embedding、pooling、长度 512、显存比例 0.1、auto、eager。
+  镜像为 `quay.io/gpustack/runner@sha256:f9c58b163ec7eb537404c7d268f3d96e101cbf19e05acb8df6b7637f9e64c3af`。
+- 冷启动未预下载。一次 model deploy 创建 Model 55、实例 155。pending → analyzing →
+  scheduled → initializing → downloading → starting → running。文件 159 从创建到 ready
+  约 12.723 秒。文件与实例均收到 0、22、31、73、99、100%。四舍五入到毫秒的
+  CLI --wait 耗时 105.611 秒，退出 0。容器 4d8e522fe153。删除 55、确认实例和容器消失，
+  保留 ready 文件 159。文件与实例分属不同事件流，按各自流内顺序和单项响应判定。
+- 复用。Model 56、实例 156 从 initializing 直接到 starting，进度 100%，随后 running。
+  CLI 等待 80.835 秒，退出 0，容器 95f1ab06689f。无新增文件事件，159 的 ID、目录、
+  更新时间、尝试次数 0 均一致。两次目录均以相同绝对路径只读挂载。清单 SHA-256 为
+  `a16a3c36b86886f890667ad716c2f78c67a43050c5af716ff565b31201928af2`。
+  14 个文件共 192,250,194 字节，冷、热、回收后三次逐项检查哈希、inode、mtime 和 ctime 一致。
+  按临时 Worker 进程及其线程的 443 连接和原始读取返回值统计，冷启动 7 个连接、
+  192,579,464 字节，含传输开销。复用轮 0 个连接、0 字节。未采集传输正文。
+- 首次请求。106 在 running 事件后约 1.05 和 0.74 毫秒分别发起请求，均返回 503。
+  同期模型列表均不可见。两轮收到 ready_replicas=1 分别晚 4.004 和 2.156 秒。
+  热复用时 90 独立 Watch 触发的 Worker 直连首次即为 200。106 后续三次探测为
+  `No healthy deployment target`，+2.459 秒发出的探测返回 200。上线前需单独复测该时间差。
+- 两轮后续 CLI 批量 float 和单条 Base64 均一次成功。每条 512 维且有限，两条不同。
+  Base64 解码 2,048 字节，第一条与其 float 结果最大绝对差约 1.39e-17。
+  冷热首批第一条完全相同，第二条最大绝对差 0.0002965182，余弦相似度 0.999999584。
+  热部署再请求两次同批文本，均与冷启动逐值一致。不承诺逐位可重复。
+  infer.py 的两轮末尾断言因即时 503 失败，保留失败记录，稳态成功未替代首次结果。
+- 回收。删除 156 时观察到一次协调 HTTP 404。确认容器已消失后即停止临时 Worker，
+  当时 156 的本地 manifest、缓存、日志仍在。未等到第二次完整清理事件，不能判定自动回收全部完成。
+  22:19:44 前已恢复原进程和精确容器，两端定时器和实验服务均已撤销。
+  55、56、155、156、159、441 逐项查询均为 404。文件只删元数据。106 资源 ID 与测试前相同。
+  再次核对临时 Worker 身份、容器归属、路径和文件指纹后，显式清理本次 90 隔离目录与临时凭据。
+  GPU1 显存回到 0 MiB，GPU0 原任务仍在，五个服务探测均为 200。
+- 现场变化。首次比较 Docker 全量集合时发现新增无 GPU 请求的外部容器，暂停并核对后
+  改为检查基线容器全部仍在、实验容器为零、目标卡空闲。只调整取证脚本 observe.py 的集合判断。
+  回收快照 24 个基线容器都在，另有 8 个新增 ID，未操作任何外部容器。保留初始和最终脚本摘要。
+- 双端证据在各自 `~/.local/state/gpustack-rust-worker/evidence/m8dl6-gpu-1229a/`。
+  106 的 evidence.sha256 摘要为 `ea2059dbfe034d57c546c1ad20cf041e240c2d4d854ede063990323668d6bb63`，
+  含 Watch、timing.log、CLI 原始结果、delta.json、audit.log。90 为
+  `9a0cfeb03926dd7fd5d740cd87ecfb3231ec4f1d791cd11e33a0692bc4e28126`，
+  包括 enter/resume、worker.log、route.log、传输统计、容器摘要、三次文件校验、
+  remaining-manifest.json 和 release.log。90 的 make lint 仍缺 uv，本轮无产品代码变更。
+- 本次维护窗口已关闭。下一步对照 Server 的健康目标选择与事件发布时序，在修复或明确信号后
+  复测冷、热首次推理。下轮回收须等完整清理结果和本地状态消失后再结束 Worker。
+  原有跨租户、真实故障、大文件及本地部署共存等未验项仍独立跟踪。

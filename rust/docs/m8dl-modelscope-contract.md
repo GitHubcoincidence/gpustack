@@ -11,6 +11,9 @@
 2026-12-28 · [106 真实联调](execution-log.md#m8dl6-106-recovery)验证了同 ID 重试、旧次数写入拒绝、
 并发预下载去重及 Worker 重启续传。[隔离集群联调](execution-log.md#m8dl6-reference-protection)验证了
 共享进度、在用删除保护及删除与新引用的两种先后顺序。跨租户隔离仍待验证，条件取消暂未开放。
+2026-12-29 · [90 GPU1 冷启动与复用](execution-log.md#m8dl6-gpu1-bge)覆盖真实 BGE 下载与向量推理。
+两轮实例 running 后首次经 Server 请求均返回 503，见[推理就绪时间差](rust-server-inference-readiness-gap.md)。
+
 对接时请使用[给 Rust Server 开发者的完整需求](m8dl-rust-server-requirements.md)。
 
 ## 1. 已确认的设计边界

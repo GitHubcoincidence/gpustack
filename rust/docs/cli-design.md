@@ -191,7 +191,10 @@ gpustack-rs model file retry "$FILE_ID" --wait --timeout 600
 <a id="m8dl-deploy"></a>
 ### M8-DL.5 通过 Server 部署公开 ModelScope 仓库
 
-生成模型已在 90 和 106 之间完成冷启动与缓存复用推理。向量示例仍需实测。
+生成模型和向量模型均已在 90 和 106 之间完成冷启动与缓存复用推理。
+[GPU1 实测](execution-log.md#m8dl6-gpu1-bge)中两次部署在 running 后立即推理均短暂返回 503。
+进行演示时，等 `gpustack-rs inference models` 列出目标模型后再发送请求，并单独检查推理结果。
+列表可见性是辅助判断，最终以请求结果为准。见[时序记录](rust-server-inference-readiness-gap.md)。
 真实部署前先核验 Server 的文件关联、设备空闲情况、镜像及恢复范围。
 `WORKER` 为目标 Worker，GPU 序号仅作示例。当前本地和远程部署都要求显式传入不可变镜像。
 `IMAGE` 使用目标节点上可用的 `仓库名@sha256:完整摘要` 或 `sha256:本地镜像ID`，其中十六进制部分为 64 位。

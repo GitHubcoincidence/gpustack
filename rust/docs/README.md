@@ -15,6 +15,7 @@
 - [implementation-plan.md](implementation-plan.md)：带门禁的里程碑、验证矩阵、证据要求与回滚约束。
 - [m8dl-modelscope-contract.md](m8dl-modelscope-contract.md) 汇总 M8-DL 已确认的 Worker 架构、CLI 使用方式和六阶段验收计划。
 - [m8dl-rust-server-requirements.md](m8dl-rust-server-requirements.md) 是可独立转发给 Rust Server 开发者的 ModelScope 对接需求，包含接口样例、职责、兼容边界与验收清单。
+- [rust-server-inference-readiness-gap.md](rust-server-inference-readiness-gap.md) 记录实例 running 后首次推理 503 的复现、Worker 对照和复测建议。
 - [environment-baseline.md](environment-baseline.md)：M1 验证过的 90 主机、GPU、Docker、部署、镜像、模型与网络身份。
 - [decisions.md](decisions.md)：已接受的架构决策与被否决的替代方案。
 - [execution-log.md](execution-log.md)：关键检查点、当前停止位置与下一项允许执行的工作。
