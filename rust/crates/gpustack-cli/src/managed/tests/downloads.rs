@@ -230,6 +230,21 @@ async fn duplicate_recovers_one_authorized_exact_match_and_fetches_fresh_state()
 }
 
 #[tokio::test]
+async fn list_rejects_a_truncated_model_file_snapshot() {
+    let mock = MockTransport::default();
+    respond(&mock, page(vec![worker()]));
+    let mut partial = page(vec![record("downloading", 37)]);
+    partial["pagination"]["total"] = json!(2);
+    respond(&mock, partial);
+
+    let err = invoke(&mock, "list --worker node --output json", &mut vec![])
+        .await
+        .unwrap_err();
+    assert!(err.is_control_plane());
+    assert_eq!(mock.requests().len(), 2);
+}
+
+#[tokio::test]
 async fn duplicate_with_no_unique_visible_match_never_resets_or_reposts() {
     let first = record("ready", 100);
     let mut second = first.clone();
@@ -548,9 +563,11 @@ async fn status_get_and_list_do_not_print_server_extensions_or_signed_urls() {
         if command.starts_with("list") {
             respond(&mock, page(vec![worker()]));
             let mut foreign = record("downloading", 1);
+            foreign["id"] = json!(52);
             foreign["worker_id"] = json!(204);
             foreign["model_scope_model_id"] = json!("foreign/file");
             let mut other_owner = file.clone();
+            other_owner["id"] = json!(53);
             other_owner["owner_principal_id"] = json!(4);
             other_owner["model_scope_model_id"] = json!("foreign/file");
             respond(&mock, page(vec![foreign, other_owner, file.clone()]));

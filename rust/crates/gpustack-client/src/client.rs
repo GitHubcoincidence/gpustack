@@ -1,6 +1,6 @@
 //! Endpoint orchestration for the GPUStack v2.2.3 Worker control plane.
 
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -567,7 +567,20 @@ impl<T: Transport> ServerClient<T> {
                 JSON_CONTENT_TYPE,
             )?)
             .await?;
-        self.decode_json(response, "ModelFile full sync", Some(worker_token))
+        let page: Paginated<ModelFilePublic> =
+            self.decode_json(response, "ModelFile full sync", Some(worker_token))?;
+        // A page=-1 response replaces the Worker's ID-indexed snapshot. Check it
+        // before local filtering so missing files cannot look like removals.
+        if page.pagination.total != page.items.len() as u64 {
+            return Err(ClientError::Contract("incomplete ModelFile list".into()));
+        }
+        let mut ids = HashSet::with_capacity(page.items.len());
+        if page.items.iter().any(|file| !ids.insert(file.id)) {
+            return Err(ClientError::Contract(
+                "duplicate ModelFile ID in list".into(),
+            ));
+        }
+        Ok(page)
     }
 
     pub async fn get_model_file(

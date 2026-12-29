@@ -335,11 +335,6 @@ async fn download<T: Transport>(
             ..
         }) if reason == "AlreadyExists" => {
             let page = client.list_model_files(token, worker.id).await?;
-            if page.pagination.total != page.items.len() as u64 {
-                return Err(contract(
-                    "incomplete ModelFile list after duplicate creation",
-                ));
-            }
             let mut matches = page
                 .items
                 .into_iter()

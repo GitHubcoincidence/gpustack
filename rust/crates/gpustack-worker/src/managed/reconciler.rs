@@ -177,13 +177,7 @@ where
         token: &SecretToken,
         worker: i64,
     ) -> Result<Vec<ModelFilePublic>, ClientError> {
-        let page = self.list_model_files(token, worker).await?;
-        if page.pagination.total != page.items.len() as u64 {
-            return Err(ClientError::Contract(
-                "incomplete ModelFile list for runtime".into(),
-            ));
-        }
-        Ok(page.items)
+        Ok(self.list_model_files(token, worker).await?.items)
     }
 
     fn get_model<'a>(

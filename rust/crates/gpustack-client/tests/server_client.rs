@@ -346,6 +346,47 @@ async fn client_uses_the_frozen_control_plane_contract() {
 }
 
 #[tokio::test]
+async fn model_file_full_sync_requires_every_distinct_record_even_beyond_one_page() {
+    let transport = MockTransport::default();
+    let client = ServerClient::new(
+        Url::parse("http://example.invalid/").unwrap(),
+        transport.clone(),
+    )
+    .unwrap();
+    let token = SecretToken::new("worker-secret").unwrap();
+    let mut page: Value = serde_json::from_str(MODEL_FILES_FULL_SYNC).unwrap();
+    let mut file = page["items"][0].clone();
+    for id in 402..=501 {
+        file["id"] = json!(id);
+        page["items"].as_array_mut().unwrap().push(file.clone());
+    }
+    page["pagination"]["total"] = json!(101);
+    page["pagination"]["totalPage"] = json!(2);
+    transport.push_response(200, page.to_string());
+    let complete = client.list_model_files(&token, 101).await.unwrap();
+    assert_eq!(complete.items.len(), 101);
+    assert_eq!(complete.items[100].id, 501);
+
+    // A repeated ID also hides a missing file when the snapshot is indexed by ID.
+    page["items"][100]["id"] = json!(401);
+    transport.push_response(200, page.to_string());
+    assert!(matches!(
+        client.list_model_files(&token, 101).await,
+        Err(ClientError::Contract(_))
+    ));
+
+    page["items"].as_array_mut().unwrap().pop();
+    for total in [101, 99] {
+        page["pagination"]["total"] = json!(total);
+        transport.push_response(200, page.to_string());
+        assert!(matches!(
+            client.list_model_files(&token, 101).await,
+            Err(ClientError::Contract(_))
+        ));
+    }
+}
+
+#[tokio::test]
 async fn errors_are_bounded_and_redact_the_active_token() {
     let transport = MockTransport::default();
     let token = SecretToken::new("do-not-print-this").expect("token");

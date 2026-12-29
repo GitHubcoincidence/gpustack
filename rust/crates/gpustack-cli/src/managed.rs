@@ -3086,6 +3086,7 @@ mod tests {
         second["id"] = json!(402);
         second["local_path"] = json!("/srv/models/second");
         page["items"] = json!([second, first]);
+        page["pagination"]["total"] = json!(2);
         transport.push_json(200, serde_json::to_vec(&page).expect("ModelFile page"));
 
         let client = ServerClient::new(
