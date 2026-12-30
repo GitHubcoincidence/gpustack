@@ -11962,3 +11962,53 @@
   部署本地模型。连续调用 chat，向同一 Worker 提交一次不存在仓库的独立预下载，比较前后
   实例、容器、路由和原始文件。独立预下载不覆盖远程部署失败的完整调度路径。
   回收须等 deleted 结果、容器及实例三类文件消失，再结束临时 Worker 并复核服务恢复。
+
+<a id="m8dl6-local-failure"></a>
+### 2026-12-30 M8-DL.6 · GPU1 本地 Qwen 与独立预下载失败共存
+
+- 状态 `m8dl6_local_chat_and_cleanup_verified`。A12 的本地模型共存与本地实例自动清理通过。
+  本次用户确认的窗口已关闭。双端源码 7afa07bf，复用[双端 f31fd94b 构建](#m8dl6-file-snapshot)，
+  Rust Server v2.2.3、cadc745。90 原常驻程序和工作树调试二进制均未替换。
+- 相对[准备阶段](#m8dl6-cleanup-recovery)，243 上 Model 57 的实例 158 已被 159 替换，
+  新增 ready 文件 162。核对实例、文件、仓库和绑定的 GPU UUID 后保留最初发现快照
+  before-discovery.json，并以开窗时的 before.json 为恢复基线。原实例 133、159 正在运行。
+  90 的 GPU0 由独立 tmux 会话占用，GPU1 空闲，Python Server 实例 53、55 未分配且仅选择
+  离线 Worker 5。两台 Server 全程保留。
+- 时间均为 UTC+8。106 在 10:19:27 启用 15 分钟回滚，90 在暂停前启用 18 分钟恢复。
+  10:19:41 挂起原 Rust Worker 22 的 PID 3664310，停止 Python 容器 68cd9a516eb2。
+  临时 Worker 442 通过 worker run 注册，端口 24150、24151。106 在部署前打开三个 Watch。
+- 106 执行 model deploy --local-path，固定 `/home/wujiaxing2/flowscale-system-validation/models/Qwen2.5-0.5B-Instruct`。
+  镜像沿用[上一轮 vLLM 0.25.1 摘要](#m8dl6-gpu1-bge)，TP 1、长度 1024、显存比例 0.15、
+  auto、eager。Model 58、实例 160、文件 163。实例 pending → scheduled → initializing →
+  starting → running。Server 创建本地文件记录时已为 ready，进度和大小为空，解析路径正确。
+  CLI --wait 用时 94.834 秒，退出 0。容器 a646401df401 仅绑定 GPU1
+  `GPU-b1f89e65-e9c4-26f5-a306-8a520df07708`，模型目录同路径只读挂载。
+- 先调用 inference chat 和 HTTP，再向同一 Worker 执行一次 model file download --wait，
+  仓库为预期不存在的 GPUStackTest/m8dl6-missing-1230a-8de40ba3。文件 164 的 Watch
+  从 downloading 到 error 间隔 1.998 秒，进度 0，未发布路径。Worker 上报通用失败消息，
+  单项 GET 确认 error，CLI 等待 3.567 秒，退出 30。没有将上游具体 HTTP 状态作为结论。
+- 经 106 Server 的 2 次 CLI 对话和 9 次 HTTP 探测均返回非空文本，vLLM 记录 11 次
+  POST /v1/chat/completions，全部 200。按 106 同一时钟，5 次探测在下载命令等待期内发起，
+  3 次与 downloading 至 error 的事件区间重叠，其中 2 次完整落在区间内。故障前后本地模型、
+  实例及文件的选定字段相同。按临时 Worker 的 UUID 过滤 Docker 事件，仅一次 create/start，
+  容器 ID、启动时间一致，重启 0 次。Docker 事件模板首次使用 .ID 取值报错，改用 .Actor.ID
+  从开窗时间重新读取事件，不重新部署。
+- 删除 Model 58 后，90 按约半秒间隔采样。10:24:51.906 Docker 报告 destroy，
+  10:24:52.136 容器已消失，manifest、实例缓存和日志仍在，尚无 deleted 结果。
+  10:24:52.653 三类文件均消失，Worker 已记录 `outcome=deleted container_removed=true`。
+  0.517 秒为两次采样的间隔。实际清理完成时间位于其间。确认后才终止临时 Worker。
+  该现象印证了单独等待容器消失的风险，不能确定[实例 156 的历史 404](#m8dl6-gpu1-bge)来自哪个请求。
+- 10:25:06 开始恢复，10:25:37 两个原 Worker 健康。106 对文件 163、164 使用 cleanup=false
+  删除元数据，再删 Worker 442。模型、实例、两个文件和节点的单项 GET 均为 404。
+  6 节点、15 模型、2 实例、23 文件的 ID 集合与开窗前相同，133 和 159 仍在运行。
+  90 的 10 个源文件 SHA-256 未变，GPU0 原进程 PID 2653404 启动时间未变，GPU1 为 0 MiB。
+  两端定时器和监听均已停止，临时运行目录与凭据已清理。两台 Server、原 Rust Worker、
+  Python Worker 和指标端点复查均为 HTTP 200。
+- 证据位于两台主机各自的 `~/.local/state/gpustack-rust-worker/evidence/m8dl6-local-1230a/`。
+  90 的 runtime.sha256 摘要为 `04a5d83ece8c0f62e3504a63d82e8712ffb46a029987e56ae94e39bf1527200b`，
+  含 docker.events、前后容器记录、cleanup.jsonl、worker.log、resume.log 及源文件摘要。
+  106 为 `285eb02f1bc745820058ef9d4c81e8292b994e5446c11ee0b0a3fa4d89438d4a`，
+  含 Watch、probes.jsonl、timing.log、concluded.log、audit.log 和两次 CLI 对话。
+- 本次只验证独立预下载失败与本地模型共存。未测远程 model deploy 在下载失败时的调度全链路，
+  未在 running 事件到达后立即调用 embeddings。首次推理 503 保留跟踪。下一步优先复核跨租户
+  测试身份与访问范围，随后安排受控故障和大文件验证。不得复用本次已结束的维护窗口。
