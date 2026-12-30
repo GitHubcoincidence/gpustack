@@ -1844,6 +1844,7 @@ mod tests {
         list_failures: usize,
         start_failures: usize,
         delay_running_state: bool,
+        block_reads_after_remove: Option<FakeApi>,
     }
 
     #[derive(Default)]
@@ -2017,6 +2018,9 @@ mod tests {
                 state.containers.remove(id).ok_or(RuntimeError::NotFound {
                     operation: "remove",
                 })?;
+                if let Some(api) = state.block_reads_after_remove.take() {
+                    api.state.lock().expect("API lock").block_instance_reads = true;
+                }
                 Ok(())
             })
         }
@@ -3446,6 +3450,112 @@ mod tests {
                 .expect("Managed route")
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn stale_running_snapshot_cannot_authorize_cleanup_on_a_single_not_found() {
+        let mut fixture = Fixture::new(true);
+        fixture.start_and_promote().await;
+        fixture.api.state.lock().expect("API lock").instance = None;
+
+        // A fresh GET can observe deletion before the watch removes the running instance.
+        let ManagedRuntimeOutcome::Failed { message } = fixture.create().await else {
+            panic!("the stale running snapshot must fail its refresh")
+        };
+        assert!(message.contains("404"));
+        assert!(
+            fixture
+                .data_dir
+                .join("managed/manifests/301.json")
+                .is_file()
+        );
+        {
+            let runtime = fixture.runtime.state.lock().expect("runtime lock");
+            assert_eq!((runtime.stops, runtime.removes), (0, 0));
+        }
+
+        fixture.desired.model_instances.remove(&301);
+        assert_eq!(
+            fixture.create().await,
+            ManagedRuntimeOutcome::Deleted {
+                container_removed: true
+            }
+        );
+        assert!(!fixture.data_dir.join("managed/manifests/301.json").exists());
+        assert!(fixture.registry.route(301).expect("route").is_none());
+    }
+
+    #[tokio::test]
+    async fn interrupted_deletion_rechecks_server_and_finishes_without_a_second_remove() {
+        let fixture = Fixture::new(false);
+        fixture.create().await;
+        let manifest = fixture.data_dir.join("managed/manifests/301.json");
+        let cache = fixture.data_dir.join("managed/cache/301");
+        let log = fixture.log_dir.join("serve/301.0.log");
+        let other = fixture.log_dir.join("serve/302.0.log");
+        fs::write(&other, b"unrelated").expect("other log");
+        let instance = fixture.api.state.lock().expect("API lock").instance.take();
+        fixture
+            .runtime
+            .state
+            .lock()
+            .expect("runtime lock")
+            .block_reads_after_remove = Some(fixture.api.clone());
+        let desired = DesiredState {
+            revision: 2,
+            ..DesiredState::default()
+        };
+
+        // Shutdown can interrupt the final Server check after Docker has removed the container.
+        {
+            let (_desired_tx, desired_rx) = watch::channel(desired.clone());
+            let (shutdown_tx, shutdown_rx) = watch::channel(false);
+            let run = fixture.coordinator.run(desired_rx, shutdown_rx, |_| {
+                panic!("deletion completed before the final check")
+            });
+            tokio::pin!(run);
+            assert!(futures_util::poll!(&mut run).is_pending());
+            assert!(
+                fixture
+                    .runtime
+                    .state
+                    .lock()
+                    .expect("runtime lock")
+                    .containers
+                    .is_empty()
+            );
+            shutdown_tx.send_replace(true);
+            tokio::time::timeout(Duration::from_secs(1), run)
+                .await
+                .expect("shutdown");
+        }
+        assert!(manifest.is_file() && cache.is_dir() && log.is_file());
+
+        // A missing container alone never authorizes local deletion.
+        {
+            let mut api = fixture.api.state.lock().expect("API lock");
+            api.block_instance_reads = false;
+            api.instance = instance;
+        }
+        let result = fixture.coordinator.reconcile_snapshot(&desired).await;
+        assert!(matches!(
+            result[0].outcome,
+            ManagedRuntimeOutcome::Noop { .. }
+        ));
+        assert!(manifest.is_file() && cache.is_dir() && log.is_file());
+
+        fixture.api.state.lock().expect("API lock").instance = None;
+        let result = fixture.coordinator.reconcile_snapshot(&desired).await;
+        assert_eq!(
+            result[0].outcome,
+            ManagedRuntimeOutcome::Deleted {
+                container_removed: false
+            }
+        );
+        assert!(!manifest.exists() && !cache.exists() && !log.exists());
+        assert_eq!(fs::read(other).expect("other log"), b"unrelated");
+        let runtime = fixture.runtime.state.lock().expect("runtime lock");
+        assert_eq!((runtime.stops, runtime.removes), (1, 1));
     }
 
     #[tokio::test]
