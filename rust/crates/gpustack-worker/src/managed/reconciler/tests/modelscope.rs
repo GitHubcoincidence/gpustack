@@ -99,6 +99,53 @@ async fn ready_reuse_mounts_the_verified_directory_read_only_and_waits_for_healt
 }
 
 #[tokio::test]
+async fn replacement_instance_reuses_the_published_model_after_runtime_cleanup() {
+    let (mut f, path) = remote(true).await;
+    let artifact = path.join("model.bin");
+    let original = fs::read(&artifact).unwrap();
+    let mut replacement = f.desired.model_instances[&301].clone();
+    f.start_and_promote().await;
+    f.api.state.lock().unwrap().instance = None;
+    f.desired.model_instances.remove(&301);
+
+    // Instance cleanup must leave the verified repository available to other consumers.
+    assert_eq!(
+        f.create().await,
+        ManagedRuntimeOutcome::Deleted {
+            container_removed: true
+        }
+    );
+    assert!(f.registry.route(301).unwrap().is_none());
+    assert!(!f.data_dir.join("managed/manifests/301.json").exists());
+    assert!(!f.data_dir.join("managed/cache/301").exists());
+    assert!(!f.log_dir.join("serve/301.0.log").exists());
+    assert_eq!(fs::read(&artifact).unwrap(), original);
+
+    replacement.id = 302;
+    replacement.name = "replacement".into();
+    f.api.state.lock().unwrap().instance = Some(replacement.clone());
+    f.desired.model_instances.insert(302, replacement);
+    assert!(matches!(
+        f.create().await,
+        ManagedRuntimeOutcome::Starting { created: true, .. }
+    ));
+    assert!(matches!(
+        f.create().await,
+        ManagedRuntimeOutcome::Running { .. }
+    ));
+    assert!(f.registry.route(302).unwrap().is_some());
+    assert!(f.registry.route(301).unwrap().is_none());
+    let runtime = f.runtime.state.lock().unwrap();
+    assert_eq!((runtime.starts, runtime.stops, runtime.removes), (2, 1, 1));
+    assert!(
+        runtime.created_specs[1]
+            .mounts
+            .iter()
+            .any(|m| m.source == path && m.target == path && m.read_only)
+    );
+}
+
+#[tokio::test]
 async fn cold_and_join_wait_for_server_handoff_before_starting() {
     for progress in [0.0, 33.0] {
         let (mut f, path) = from_transfer(false, progress > 0.0).await;
